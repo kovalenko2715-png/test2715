@@ -6,6 +6,7 @@ apply plugin: 'com.android.application'
 // CMake entry: the root editor build, not the standalone engine build).
 def jasperengineRoot = "../../.."
 def jasperengineRootAbs = file(jasperengineRoot).toString()
+def jasperengineEngineRootAbs = file(jasperengineRootAbs + "/engine").toString()
 
 android {
     compileSdk 36
@@ -26,7 +27,7 @@ android {
                 arguments "-DAPI_BACKEND=android", "-DGRAPHIC_BACKEND=gles3", "-DJASPERENGINE_PCH=OFF"
 
                 // the arguments a game build passes too (engine/workspaces/androidstudio/cmake-args.txt)
-                file(jasperengineRootAbs + "/workspaces/androidstudio/cmake-args.txt").eachLine { line ->
+                file(jasperengineEngineRootAbs + "/workspaces/androidstudio/cmake-args.txt").eachLine { line ->
                     def argument = line.trim()
                     if (argument && !argument.startsWith("#")) arguments argument
                 }
@@ -76,7 +77,7 @@ android {
             // JasperPlatform (the editor host's device services) from the engine's Java
             // side, and this workspace's own MainActivity; the player's MainActivity,
             // JasperHttp and UserSettings belong to the player and stay out
-            java.srcDirs = [jasperengineRootAbs + '/platform/android/java', file("../../android/java").toString()]
+            java.srcDirs = [jasperengineEngineRootAbs + '/platform/android/java', file("../../android/java").toString()]
             java.exclude '**/MainActivity.java'
             java.exclude '**/JasperHttp.java'
             java.exclude '**/UserSettings.java'
