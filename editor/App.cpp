@@ -1409,7 +1409,7 @@ void editor::App::executeMenuCommand(const PlatformMenuCommand& command){
             const bool multiViewport = !AppSettings::getMultiViewportEnabled();
             AppSettings::setMultiViewportEnabled(multiViewport);
             AppSettings::saveSettings();
-            if (multiViewport && !Backend::isRunningOnWayland())
+            if (multiViewport && Backend::supportsViewports())
                 ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
             else
                 ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_ViewportsEnable;
@@ -2985,7 +2985,7 @@ void editor::App::setup() {
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;      // Enable Docking
     // Activate only where it works: on Wayland the backend can't reposition windows,
     // so the feature stays off this session until a restart forces the X11 backend.
-    if (AppSettings::getMultiViewportEnabled() && !Backend::isRunningOnWayland())
+    if (AppSettings::getMultiViewportEnabled() && Backend::supportsViewports())
         io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;  // Multi-Viewport / Platform Windows (toggle in View menu)
 
     io.ConfigWindowsMoveFromTitleBarOnly = true;
