@@ -22,6 +22,7 @@
 
 #include "AndroidTextInput.h"
 #include "Engine.h"
+#include "HostServices.h"
 #include "MicrophoneAndroid.h"
 #include "Log.h"
 #include "System.h"
@@ -348,11 +349,11 @@ float androidEditorUiScale() {
     return std::clamp(dpi / 160.0f, 1.0f, 4.0f);
 }
 
-void androidEditorClipboardSet(void*, const char* text) {
+void androidEditorClipboardSet(ImGuiContext*, const char* text) {
     if (text) androidhost::setClipboardText(text);
 }
 
-const char* androidEditorClipboardGet(void*) {
+const char* androidEditorClipboardGet(ImGuiContext*) {
     static std::string clipboard;
     clipboard = androidhost::getClipboardText();
     return clipboard.c_str();
