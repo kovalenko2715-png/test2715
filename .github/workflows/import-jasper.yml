@@ -62,4 +62,6 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Import JasperEngine pinned source base"
+          git fetch origin jasper-base
+          git rebase FETCH_HEAD
           git push origin HEAD:jasper-base
