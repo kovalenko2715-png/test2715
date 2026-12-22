@@ -25,19 +25,20 @@ jobs:
           JASPER_SHA: dbf87e6639566f98cbd5cae395f5c52890ba8248
         run: |
           set -euo pipefail
-          mkdir jasper-src
+          SOURCE_DIR="$RUNNER_TEMP/jasper-src"
+          mkdir -p "$SOURCE_DIR"
           curl --fail --location --retry 5 --retry-all-errors \
             "https://codeload.github.com/Arakuma-Studio/JasperEngine/tar.gz/${JASPER_SHA}" \
-            --output /tmp/jasper.tar.gz
-          tar -xzf /tmp/jasper.tar.gz --strip-components=1 -C jasper-src
-          test -f jasper-src/CMakeLists.txt
-          test -f jasper-src/NOTICE.md
-          test -f jasper-src/LICENSE
+            --output "$RUNNER_TEMP/jasper.tar.gz"
+          tar -xzf "$RUNNER_TEMP/jasper.tar.gz" --strip-components=1 -C "$SOURCE_DIR"
+          test -f "$SOURCE_DIR/CMakeLists.txt"
+          test -f "$SOURCE_DIR/NOTICE.md"
+          test -f "$SOURCE_DIR/LICENSE"
 
       - name: Replace branch contents with the engine source
         run: |
           set -euo pipefail
-          rsync -a --delete --exclude='/.git/' --exclude='/.github/' jasper-src/ ./
+          rsync -a --delete --exclude='/.git/' --exclude='/.github/' "$RUNNER_TEMP/jasper-src/" ./
           cat > README.md <<'EOF'
           # Our Mobile Game Engine
 
