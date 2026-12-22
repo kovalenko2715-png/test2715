@@ -14,13 +14,13 @@ float g_appliedDpiScale = 0.0f;
 float g_uiScale = 1.0f;
 bool g_playModeTint = false;
 
-// Unity dark skin swatch, 0xRRGGBB.
+// Custom graphite-and-teal studio palette, 0xRRGGBB.
 ImVec4 hex(unsigned int rgb, float alpha = 1.0f) {
     return ImVec4(((rgb >> 16) & 0xFF) / 255.0f, ((rgb >> 8) & 0xFF) / 255.0f, (rgb & 0xFF) / 255.0f, alpha);
 }
 
 // Surfaces that take the play-mode tint. Text, accents and the selection keep
-// their colour so the editor stays readable, as with Unity's tint.
+// their colour so the editor stays readable, with a consistent editor tint.
 const ImGuiCol_ kTintedColors[] = {
     ImGuiCol_WindowBg, ImGuiCol_PopupBg, ImGuiCol_Border,
     ImGuiCol_FrameBg, ImGuiCol_FrameBgHovered, ImGuiCol_FrameBgActive,
@@ -109,12 +109,12 @@ void jasperengine::editor::Theme::apply() {
     ImGuiStyle& style = ImGui::GetStyle();
     ImVec4* colors = style.Colors;
 
-    const ImVec4 panel     = hex(0x383838); // panel background
-    const ImVec4 darkStrip = hex(0x282828); // tab strip and title bars
-    const ImVec4 border    = hex(0x191919); // outlines and the gaps between panels
-    const ImVec4 field     = hex(0x2A2A2A); // input fields
-    const ImVec4 selection = hex(0x2C5D87); // Unity selection blue
-    const ImVec4 accent    = hex(0x3A79BB); // focus accents: active tab line, nav, drops
+    const ImVec4 panel     = hex(0x202832); // panel background
+    const ImVec4 darkStrip = hex(0x151D26); // tab strip and title bars
+    const ImVec4 border    = hex(0x0D141B); // outlines and the gaps between panels
+    const ImVec4 field     = hex(0x18232D); // input fields
+    const ImVec4 selection = hex(0x155B68); // teal selection
+    const ImVec4 accent    = hex(0x28B6A5); // focus accents: active tab line, nav, drops
 
     colors[ImGuiCol_Text]                       = hex(0xD2D2D2);
     // hints and secondary lines are drawn in it, so it keeps 4.5:1 on the panel (WCAG AA; 0x808080
@@ -197,7 +197,7 @@ void jasperengine::editor::Theme::apply() {
     Colors::PlayModeTint = ImVec4(0.78f, 0.80f, 0.87f, 1.00f);
     Colors::PhysicsAccent = hex(0xC8701E);
     Colors::PhysicsAccentHovered = hex(0xD98232);
-    // Unity's Timeline audio track green, and a mixer purple
+    // Timeline audio green and mixer purple.
     Colors::AnimationAudio = hex(0x3E9E5B);
     Colors::AnimationSnapshot = hex(0x8A63C9);
 
@@ -221,7 +221,7 @@ void jasperengine::editor::Theme::apply() {
     Colors::SubSelectionText = ImVec4(1.00f, 0.60f, 0.00f, 1.00f);
     Colors::WarningText = hex(0xFFC83D);
 
-    // main: Unity is dense, rows of 18-20px with little padding
+    // Compact editor layout: readable rows with restrained padding.
     style.WindowPadding = ImVec2(6, 5);
     style.FramePadding = ImVec2(6, 3);
     style.ItemSpacing = ImVec2(6, 4);
@@ -239,7 +239,7 @@ void jasperengine::editor::Theme::apply() {
     style.TabBorderSize = 0;
     style.TabBarBorderSize = 1;
     style.TabBarOverlineSize = 2;
-    // Unity tabs carry no close cross; show it only under the mouse
+    // Keep tab chrome compact; show close controls only on hover.
     style.TabCloseButtonMinWidthSelected = 0;
     style.TabCloseButtonMinWidthUnselected = 0;
 
@@ -268,7 +268,7 @@ void jasperengine::editor::Theme::apply() {
     style.SeparatorTextPadding = ImVec2(12, 0);
     style.LogSliderDeadzone = 4;
 
-    // docking: thin dark gaps between panels, as in Unity
+    // Docking: subtle dark gaps between panels.
     style.DockingSeparatorSize = 2;
 
     g_baseStyle = style;
