@@ -792,6 +792,12 @@ endif()
 if(GRAPHIC_BACKEND STREQUAL "vulkan")
     target_link_libraries(jasperengine PUBLIC Vulkan::Vulkan)
 endif()
+if(API_BACKEND STREQUAL "android")
+    # the shared engine's sokol GLES3 backend calls GL directly and Android's linker
+    # refuses undefined symbols in a shared library (a game build links GLESv3 into
+    # its app target instead, the editor's shared engine needs its own)
+    target_link_libraries(jasperengine PRIVATE GLESv3)
+endif()
 
 # The engine directory set the standard for its own targets; the editor's, and the
 # libraries below (which pick a standard of their own when none is set), use it too
