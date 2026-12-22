@@ -23,6 +23,10 @@
 #include <bcrypt.h>
 #elif defined(__APPLE__)
 #include <stdlib.h>
+#elif defined(__ANDROID__)
+// getrandom() is only declared from API 34 in Bionic; /dev/urandom is the same source
+#include <fcntl.h>
+#include <unistd.h>
 #else
 #include <sys/random.h>
 #include <sys/types.h>
@@ -41,6 +45,25 @@ namespace {
         return BCryptGenRandom(nullptr, bytes, static_cast<ULONG>(count), BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0;
 #elif defined(__APPLE__)
         arc4random_buf(bytes, count);
+        return true;
+#elif defined(__ANDROID__)
+        const int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+        if (fd < 0) return false;
+        size_t got = 0;
+        while (got < count) {
+            const ssize_t n = read(fd, bytes + got, count - got);
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                close(fd);
+                return false;
+            }
+            if (n == 0) {
+                close(fd);
+                return false;
+            }
+            got += static_cast<size_t>(n);
+        }
+        close(fd);
         return true;
 #else
         size_t got = 0;
