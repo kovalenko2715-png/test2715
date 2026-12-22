@@ -190,7 +190,7 @@ namespace {
         // the pipe at once, and the capture below reads empty, as a failed spawn did.
         pid = ::fork();
         if (pid == 0) {
-            ::setpgroup(0, 0);
+            ::setpgid(0, 0);
             const int devNullIn = ::open("/dev/null", O_RDONLY);
             if (devNullIn >= 0) ::dup2(devNullIn, STDIN_FILENO);
             const int devNullOut = ::open("/dev/null", O_WRONLY);

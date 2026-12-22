@@ -1007,7 +1007,7 @@ bool editor::CommandRunner::run(const std::vector<std::string>& argv, const fs::
             // under the same spawn lock (the lock is what makes the fork safe here)
             pid = ::fork();
             if (pid == 0) {
-                ::setpgroup(0, 0);
+                ::setpgid(0, 0);
                 ::dup2(pipefd[1], STDOUT_FILENO);
                 ::dup2(pipefd[1], STDERR_FILENO);
                 ::close(pipefd[0]);
