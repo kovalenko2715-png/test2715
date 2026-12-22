@@ -393,7 +393,13 @@ std::string editor::Platform::getDeviceModel(){
 }
 
 DeviceType editor::Platform::getDeviceType(){
+#if defined(__ANDROID__)
+    // The editor's real host is a handheld device; the simulated Game view
+    // profile remains an override on desktop, not a prerequisite on Android.
+    return DeviceType::Handheld;
+#else
     return simulation.device ? DeviceType::Handheld : DeviceType::Desktop;
+#endif
 }
 
 int editor::Platform::getSystemMemorySize(){
