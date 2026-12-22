@@ -1,0 +1,102 @@
+BLAFT ERGIN — ПЕРЕДАЧА РАБОТЫ ДРУГОМУ AI
+Дата: 2026-12-22
+Репозиторий: kovalenko2715-png/test2715
+Рабочая ветка: blaftergin-mobile
+Базовая ветка: jasper-base (НЕ ИЗМЕНЯТЬ)
+
+ВАЖНО ДЛЯ ПРОДОЛЖЕНИЯ
+Пользователь просит не задавать много вопросов и не придумывать новый движок. Нужно продолжать автономно реализовывать мобильный редактор BlaftErgin поверх уже существующего JasperEngine. Пользователь работает с Android-телефона, поэтому приоритет — Android APK и сенсорное управление. Не выдавать планы за готовую реализацию. Не утверждать, что APK собран или тесты пройдены, пока это реально не подтверждено. Работать небольшими этапами, не отправлять в чат огромные технические дампы — предыдущие длинные сообщения вызывали ошибки/обрывы чата.
+
+1. ЧТО ТАКОЕ ПРОЕКТ
+BlaftErgin — полноценный мобильный игровой движок/редактор на базе исходников JasperEngine из этого репозитория. Не создавать отдельный игрушечный редактор и не заменять существующий движок выдуманной архитектурой. Изучать имеющиеся системы, подключать и адаптировать их под Android. Все изменения делать только в blaftergin-mobile. jasper-base — исходная база, её не трогать.
+
+2. ОСНОВНЫЕ ТРЕБОВАНИЯ ПОЛЬЗОВАТЕЛЯ
+- Android-first, управление и интерфейс рассчитаны на телефон и планшет.
+- Полноценный редактор, а не WebView, не макет и не набор фальшивых кнопок.
+- Использовать реальные функции и подсистемы JasperEngine. Если функция пока не подключена/не поддерживается — честно обозначить это.
+- Главный экран: логотип BlaftErgin, создание проекта, список проектов, продолжение последнего открытого проекта (восстановить последний проект и состояние), открытие проекта из памяти телефона, импорт/экспорт, GitHub clone/pull/push/sync, настройки, документация и обновления.
+- Проекты хранить в документах телефона, например Documents/BlaftErgin/Projects; использовать Android Storage Access Framework там, где требуется системный выбор папок/файлов.
+- Интерфейс редактора адаптировать под портрет/альбомную ориентацию и разные экраны.
+- Верхняя панель: переключение 2D/3D, выбор, перемещение, вращение, масштаб, сцена/объект, камера/вид, анимация, undo/redo, сохранение, запуск/пауза/стоп, сборка/экспорт. Не терять инструменты: допустимо убирать второстепенные действия в меню.
+- Нижняя панель/доки: файлы, иерархия сцены, инспектор, скрипты, анимация, консоль, отладчик, профайлер, ресурсы, плагины, AI Agent. Панели должны открываться/закрываться, сворачиваться/разворачиваться, перемещаться/доковаться и изменять размер, если это поддерживает выбранная архитектура.
+- 3D viewport, XYZ gizmo, иерархия объектов, CRUD объектов и компонентов, инспектор на основе настоящих компонентов JasperEngine.
+- Сенсорное управление в viewport: левый виртуальный стик для движения (вперёд/назад/влево/вправо/вверх/вниз) с ускорением; правый — поворот камеры по горизонтали и наклон вверх/вниз. Жесты перетаскивания/масштабирования/панорамирования, настройка чувствительности. Не мешать редактированию сцены.
+- AI Agent должен иметь реальный доступ к проекту и инструментам редактора: создавать/редактировать сцены, узлы, скрипты, файлы; диагностировать и исправлять ошибки с разрешениями пользователя. Поддержать провайдеры OpenAI, Gemini, Claude, DeepSeek, OpenRouter и пользовательский OpenAI-compatible endpoint; выбор модели не должен быть жёстко привязан к одной модели.
+- Плагины: панели, вкладки, toolbar, команды, компоненты инспектора, API, зависимости, совместимость, установка/обновление пакетов, среда разработки плагинов.
+- Настройки: темы/раскладка, язык, ориентация, графика/производительность, ввод, скрипты, сборка/экспорт, GitHub, AI, плагины/ресурсы, горячие клавиши, резервные копии. Не добавлять диагностику при первом запуске — пользователь это отверг.
+- Документация и интерактивные уроки должны быть доступны из редактора и пригодны для поиска; AI Agent должен иметь возможность обращаться к документации.
+- Логотип: чёрный фон, белые терминальные символы формируют игровой мир. Один и тот же знак — логотип и иконка приложения. Без кубов, цветных украшений и лишнего декора.
+
+3. РЕПОЗИТОРИЙ И ПРАВИЛА GIT
+- Репозиторий: kovalenko2715-png/test2715
+- Рабочая ветка: blaftergin-mobile
+- Базовая ветка: jasper-base — никогда не коммитить туда.
+- Перед изменением файла получить его актуальную версию и SHA. После записи проверить содержимое и commit.
+- Не затирать пользовательские изменения и не делать массовых переписываний без аудита.
+- Ветка создана от jasper-base. Последнее подтверждённое сравнение было ahead_by=5 относительно jasper-base.
+- Не заявлять о сборке APK без реальной сборки.
+
+4. ЧТО УЖЕ СДЕЛАНО (ПОДТВЕРЖДЁННЫЕ ИЗМЕНЕНИЯ)
+Ветка blaftergin-mobile содержит:
+- d406930 — аудит архитектуры редактора.
+- 0f477cb8842ef914bbdede6446b79bffc8fcf0f5 — аудит desktop-зависимостей.
+- 46c42a582e6836fcf90851a5d264af2c6ecbff63 — изменён editor/backend/renderer/Renderer.h:
+  - добавлено/используется поле GLSL version, по умолчанию desktop "#version 410";
+  - добавлен флаг supportsViewports;
+  - идея: Android/embedded использует один surface и GLES-совместимый shader syntax, desktop сохраняет multi-viewport.
+- 50a85c8ca9fdb12d30dde6446b79bd016bbba036 — изменён editor/backend/renderer/RendererGL.cpp:
+  - ImGui_ImplOpenGL3_Init получает state->platform.glslVersion с fallback "#version 410";
+  - callback-ы multi-viewport регистрируются/очищаются только если supportsViewports;
+  - renderViewports прекращает работу, если supportsViewports=false или ImGui multi-viewport выключен.
+ВАЖНО: последние два изменения — подготовка renderer abstraction, это ещё НЕ полноценный Android editor host и НЕ APK.
+
+5. ЧТО ВЫЯСНЕНО ПРИ АУДИТЕ КОДА
+- editor/Platform.cpp уже имеет Android-ветку: Platform::isTouchDevice() возвращает true при __ANDROID__. Не дублировать эту работу.
+- Root CMakeLists.txt пока не поддерживает API_BACKEND=android: автоопределение знает Linux/Windows/macOS; неизвестный backend приводит к fatal error. Linux backend нельзя просто использовать на Android.
+- CMake добавляет EditorFrame.cpp и RendererGL.cpp/Vulkan.cpp только для Linux/Windows; macOS имеет отдельный путь. Android должен получить отдельную конфигурацию/host и корректные зависимости.
+- Desktop editor target связывает desktop backend libs, OpenGL libraries, NFD и прочие зависимости. Нельзя слепо переносить NFD, X11 или desktop OpenGL на Android.
+- SOKOL_GLCORE определяется глобально в обычном desktop-пути; Android должен получить корректную GLES-конфигурацию, проверить, какие define и backend реально ожидает Sokol.
+- editor/backend/BackendLinux.cpp — полноценный Linux host, но содержит X11, native menu, NFD, desktop event loop. Его нельзя переименовать в Android.
+- BackendLinux.cpp содержит реализацию статических Backend методов: getApp, cursor/mouse, closeWindow, penPressure, supportsViewports, sceneRenderScale, setMainMenu, native menu, texture/environment/swapchain, updateWindowTitle, NFD handle. Android host должен корректно реализовать нужный контракт Backend.h, не оставляя фиктивные заглушки.
+- editor/App.cpp: App::engineInit вызывает Engine::systemInit(..., new editor::Platform(&project)), ставит cleanup jobs, запускает SystemFonts search, ставит паузу игровым событиям и регистрирует command history callbacks. Android bootstrap обязан пройти корректный lifecycle App, не ограничиваться созданием ImGui context.
+- App.cpp: multi-viewport включается только если AppSettings::getMultiViewportEnabled() и Backend::supportsViewports().
+- editor/EditorFrame.cpp — общий цикл редактора, потенциально пригоден для Android, нужно изучить его интерфейс и зависимости.
+- editor/util/FileDialogs.h использует NFD через EditorFilePicker::ask(request). EditorFilePicker умеет OpenFile/OpenFiles/OpenFolder/OpenFolders/SaveFile, default path/name/extensions, Native/Agent/Cancel. Android SAF асинхронен: не блокировать UI thread и не подменять системный picker фиктивным диалогом. Изучить все call sites и выбрать безопасный async bridge.
+- Clipboard в editor/util/Clipboard.cpp опирается на ImGui clipboard, если context существует, иначе системный clipboard. Нативные реализации в основном X11/Win32/macOS; Android нужен Java/JNI bridge.
+- engine/platform/android/NativeEngine.cpp/.h — Android PLAYER runtime (GameActivity/EGL/GLES3/JNI, player::launch, Engine::systemInit). Это не Android editor host. Не переименовывать и не выдавать за редактор.
+- libs/imgui/examples/example_android_opengl3 содержит официальный пример Android NativeActivity + EGL + GLES3 + ImGui_ImplAndroid + ImGui_ImplOpenGL3_Init("#version 300 es"), обработку APP_CMD_INIT_WINDOW/TERM_WINDOW и touch. Использовать как reference для lifecycle, не копировать демо как готовый редактор.
+- engine/CMakeLists.txt имеет Android поддержку для engine/player, но editor target пока не подключён.
+
+6. ГДЕ ОСТАНОВИЛИСЬ / СЛЕДУЮЩИЕ ТЕХНИЧЕСКИЕ ШАГИ
+ПЕРВЫЙ ПРИОРИТЕТ — продолжить исследование и сделать настоящий Android editor host:
+1) Изучить editor/Backend.h полностью — точный обязательный контракт backend.
+2) Изучить editor/EditorFrame.h и editor/EditorFrame.cpp — сигнатуры, frame loop, init/teardown и зависимости.
+3) Изучить editor/App.h и соответствующие App.cpp методы: initializeSettings, setup, engineInit, engineViewLoaded, loadStartupProject, beforeFrame, shutdown/cleanup и требования к порядку вызовов.
+4) Изучить Android app project/tree: engine/workspaces/androidstudio, GameActivity bootstrap, Gradle/CMake files, manifest, NativeEngine. Найти правильную точку расширения для editor activity/host, не ломая player.
+5) Изучить root CMakeLists.txt по блокам: backend selection, source lists, editor target, linking, Sokol, OpenGL/GLES, NFD, YAML/zstd и Android toolchain. Добавить отдельный API_BACKEND=android только после полного dependency audit.
+6) Создать Android host, который:
+   - корректно обрабатывает Activity/window lifecycle и EGL context;
+   - инициализирует ImGui Android backend и OpenGL3 backend с "#version 300 es";
+   - прокидывает touch/motion/key/text input;
+   - вызывает полный жизненный цикл editor::App и общий EditorFrame, если архитектура это допускает;
+   - корректно обрабатывает surface lost/restored, pause/resume, shutdown;
+   - отключает multi-viewport на Android;
+   - реализует обязательный Backend contract без desktop NFD/X11.
+7) Реализовать системный Android SAF picker через Java/JNI асинхронно; clipboard bridge; back button; keyboard/IME; safe area/insets; сохранение состояния и файловые permissions.
+8) Настроить CMake/Gradle/Android manifest/ABI/API levels, линковку GLESv3/EGL/android/log/GameActivity и прочих реально нужных библиотек. Не тащить desktop dependencies.
+9) Добавить тесты/проверки конфигурации и собрать Android APK в доступной CI/build среде. Только после фактического результата говорить, что APK собран.
+10) После появления запускаемого host перейти к мобильной адаптации настоящих панелей/toolbar, viewport, docking и touch controls; затем проекты/home screen, AI Agent, plugins, docs и прочие пользовательские требования.
+11) По завершении каждого небольшого этапа: проверить diff, убедиться, что jasper-base не изменена, записать статус/commit SHA в этот handoff файл.
+
+7. ЧТО НЕ ДЕЛАТЬ
+- Не создавать новый движок с нуля и не подменять JasperEngine демонстрационным UI.
+- Не называть Android player полноценным редактором.
+- Не делать пустые Backend методы, фальшивые кнопки, заглушки с обещанием функциональности.
+- Не переносить Linux backend на Android без удаления/замены X11/NFD/native menu и проверки всех зависимостей.
+- Не включать multi-viewport на Android.
+- Не утверждать, что SAF/clipboard/IME/GitHub/AI/плагины работают, пока это не реализовано и не проверено.
+- Не изменять jasper-base.
+- Не заваливать пользователя огромными сообщениями и множеством уточняющих вопросов.
+
+8. ИНСТРУКЦИЯ ДЛЯ MUSE EMBER 1.1
+Продолжи работу в репозитории kovalenko2715-png/test2715, ветка blaftergin-mobile. Сначала прочитай этот файл и docs/blaftergin-editor-concept-ru.md, затем самостоятельно проверь актуальное состояние ветки и историю коммитов — этот handoff является снимком на 2026-12-22, не считай его автоматически актуальным, если в репозитории уже есть новые коммиты. Не спрашивай пользователя то, что можно выяснить из исходников. Продолжай с пункта 6, шаг 1: исследуй Backend.h, EditorFrame и App lifecycle; после аудита реализуй настоящий Android editor host и интеграцию в build system. Сохраняй все пользовательские требования выше. Работай итеративно, коммить только в blaftergin-mobile, проверяй каждое изменение. Не ограничивайся документацией: главная цель — работающий Android редактор на основе реального JasperEngine.
