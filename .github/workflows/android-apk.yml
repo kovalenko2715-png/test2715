@@ -1,0 +1,50 @@
+name: Build Android test APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [jasper-base]
+    paths:
+      - ".github/workflows/android-apk.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  android-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check out engine
+        uses: actions/checkout@v4
+        with:
+          ref: jasper-base
+
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android/sdk/ndk /usr/local/share/boost /usr/share/dotnet
+          df -h
+
+      - name: Build Android debug APK with JasperEngine
+        env:
+          JOBS: "2"
+          PLAYER_ANDROID_ABIS: "arm64-v8a"
+        run: |
+          set -euo pipefail
+          tools/build.sh android
+          mapfile -t apks < <(find build -type f -name '*.apk' -size +0c | sort)
+          if [ "${#apks[@]}" -eq 0 ]; then
+            echo "Build completed but no APK was found under build/."
+            exit 1
+          fi
+          printf '%s\n' "${apks[@]}" | tee build/android-apk-files.txt
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: jasperengine-android-arm64-debug
+          path: |
+            build/**/*.apk
+            build/android-apk-files.txt
+          if-no-files-found: error
+          retention-days: 14
