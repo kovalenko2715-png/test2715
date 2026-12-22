@@ -44,6 +44,8 @@
         #endif
         #include <windows.h>
         #include <GL/gl.h>
+    #elif defined(__ANDROID__)
+        #include <GLES3/gl3.h>
     #else
         #define GL_GLEXT_PROTOTYPES
         #include <GL/gl.h>

@@ -365,6 +365,7 @@ elseif(API_BACKEND STREQUAL "android")
     list(APPEND BACKEND_SOURCES
         ${EDITOR_DIR}/backend/BackendAndroid.cpp
         ${JASPERENGINE_ROOT}/platform/android/HostServicesAndroid.cpp
+        ${JASPERENGINE_ROOT}/platform/android/MicrophoneAndroid.cpp
     )
     list(APPEND BACKEND_LIBS
         EGL

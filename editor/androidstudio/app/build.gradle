@@ -24,7 +24,9 @@ android {
                 // the phone's ABI first: arm64-v8a (x86_64 joins with the emulator check)
                 abiFilters "arm64-v8a"
 
-                arguments "-DAPI_BACKEND=android", "-DGRAPHIC_BACKEND=gles3", "-DJASPERENGINE_PCH=OFF"
+                // AUDIO_CAPTURE is off for Android games (no harness reads it there); the editor is
+                // the harness (audio_session), so its build turns it on like the desktop editor's
+                arguments "-DAPI_BACKEND=android", "-DGRAPHIC_BACKEND=gles3", "-DJASPERENGINE_PCH=OFF", "-DJASPERENGINE_AUDIO_CAPTURE=ON"
 
                 // the arguments a game build passes too (engine/workspaces/androidstudio/cmake-args.txt)
                 file(jasperengineEngineRootAbs + "/workspaces/androidstudio/cmake-args.txt").eachLine { line ->

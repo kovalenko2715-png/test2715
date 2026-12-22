@@ -22,6 +22,7 @@
 
 #include "AndroidTextInput.h"
 #include "Engine.h"
+#include "MicrophoneAndroid.h"
 #include "Log.h"
 #include "System.h"
 #include "hub/ProjectHubWindow.h"
@@ -1078,6 +1079,8 @@ extern "C" void android_main(android_app* app) {
         if (vm && vm->AttachCurrentThread(&env, nullptr) == JNI_OK) {
             state.env = env;
             androidhost::setup(env, app->activity->javaGameActivity);
+            // the microphone backend's permission JNI (the player's own setup)
+            jasperengine::microphoneAndroidSetup(env, app->activity->javaGameActivity);
         } else {
             BLAFT_LOG_ERROR("could not attach the editor thread to JNI");
         }
