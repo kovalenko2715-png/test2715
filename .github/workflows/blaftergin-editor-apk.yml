@@ -54,16 +54,23 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up the Android SDK
-        uses: android-actions/setup-android@v3
-
+      # the runner image already carries the SDK (cmdline-tools included): only the
+      # pinned platform/NDK/CMake of the Gradle template are installed, as in
+      # android-apk.yml (setup-android's extra "tools" package no longer exists)
       - name: Install the pinned SDK pieces (platform 36, NDK and CMake of the Gradle template)
         run: |
           set -euo pipefail
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [[ -z "$SDKMANAGER" ]]; then
+            SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -maxdepth 3 -name sdkmanager -type f | head -n 1)"
+          fi
+          [[ -n "$SDKMANAGER" && -x "$SDKMANAGER" ]] || { echo "no sdkmanager under $ANDROID_HOME/cmdline-tools" >&2; find "$ANDROID_HOME/cmdline-tools" | head -n 50 >&2; exit 1; }
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
           sdk_install() {
             for try in 1 2 3 4 5; do
-              if yes | sdkmanager --licenses >/dev/null 2>&1; then :; fi
-              sdkmanager "$@" >/dev/null && return 0
+              "$SDKMANAGER" "$@" >/dev/null && return 0
               echo "sdkmanager $* failed (try $try of 5); retrying" >&2
               sleep $((try * 10))
             done
