@@ -126,7 +126,12 @@ sg_swapchain editor::Platform::getSokolSwapchain(){
 }
 
 bool editor::Platform::isTouchDevice(){
+#if defined(__ANDROID__)
+    // The editor itself runs on a touch device; project simulation only affects Play.
+    return true;
+#else
     return project->isSimulateTouch();
+#endif
 }
 
 void editor::Platform::setClipboardText(const std::string& utf8){
