@@ -7,7 +7,12 @@
 #include <vector>
 #include <string>
 #include "Backend.h"
+#if !defined(__ANDROID__)
+// Android has no NFD build and no desktop window handle to parent one on: the
+// Android editor branch below answers every dialog honestly as cancelled until
+// the Storage Access Framework bridge lands (docs/blaftergin-editor-concept-ru.md).
 #include "nfd.hpp"
+#endif
 #include "diag/HangWatchdog.h"
 #include "window/EditorFilePicker.h"
 
@@ -40,6 +45,51 @@ namespace jasperengine::editor{
         FILE_DIALOG_UNITY_ANIMATION = 1 << 19
     };
 
+#if defined(__ANDROID__)
+    // No native file dialog on Android yet: SAF returns content URIs, not the
+    // filesystem paths every caller here expects, so picking one needs the SAF
+    // bridge (copy in/out under the internal data path) rather than an NFD call.
+    // Until then every dialog is cancelled, loudly in the log; projects live in
+    // the internal data path and the Project Hub opens them from there.
+    class FileDialogs{
+    private:
+        static void warnUnsupported() {
+            std::fprintf(stderr, "BlaftErgin Editor: native file dialogs are not available on Android yet (SAF bridge pending); the dialog was cancelled\n");
+        }
+
+    public:
+        inline static std::string openFileDialog(std::string = "", int = FILE_DIALOG_ALL, bool = false) {
+            warnUnsupported();
+            return std::string();
+        }
+
+        inline static std::string saveFileDialog(std::string = "", std::string = "", int = FILE_DIALOG_ALL) {
+            warnUnsupported();
+            return std::string();
+        }
+
+        inline static std::string openFileDialogFiltered(const std::string&, const char*, const char*) {
+            warnUnsupported();
+            return std::string();
+        }
+
+        inline static std::string saveFileDialog(const std::string&, const std::string&,
+                                                 const char*, const char*) {
+            warnUnsupported();
+            return std::string();
+        }
+
+        inline static std::vector<std::string> openFileDialogMultiple(){
+            warnUnsupported();
+            return {};
+        }
+
+        inline static std::vector<std::string> pickFolderDialogMultiple(){
+            warnUnsupported();
+            return {};
+        }
+    };
+#else
     class FileDialogs{
 
     private:
@@ -372,5 +422,6 @@ namespace jasperengine::editor{
         }
 
     };
+#endif
 
 }

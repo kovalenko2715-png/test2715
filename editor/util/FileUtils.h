@@ -78,6 +78,16 @@ public:
             return {};
         }
         executablePath = std::string(buffer.data(), pathLength);
+#elif defined(__ANDROID__)
+        // There is no editor executable file in an APK (/proc/self/exe is the app
+        // process): the Android host points this at its internal editor directory,
+        // so getEngineDir() and friends resolve under the writable internal data
+        // path instead of the system bin directory.
+        const char* editorDir = std::getenv("JASPERENGINE_EDITOR_DIR");
+        if (!editorDir || !*editorDir) {
+            return {};
+        }
+        executablePath = fs::path(editorDir) / "jasperengine-editor";
 #elif defined(__linux__)
         std::error_code readLinkError;
         executablePath = fs::read_symlink("/proc/self/exe", readLinkError);

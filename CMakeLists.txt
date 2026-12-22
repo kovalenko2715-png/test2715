@@ -80,8 +80,10 @@ if(NOT API_BACKEND)
         set(API_BACKEND "win")
     elseif(APPLE)
         set(API_BACKEND "mac")
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Android")
+        set(API_BACKEND "android")
     else()
-        message(FATAL_ERROR "No native editor backend for ${CMAKE_SYSTEM_NAME} (expected Linux, Windows, or macOS)")
+        message(FATAL_ERROR "No native editor backend for ${CMAKE_SYSTEM_NAME} (expected Linux, Windows, macOS, or Android)")
     endif()
 endif()
 message(STATUS "API backend is set to ${API_BACKEND}")
@@ -94,6 +96,13 @@ if(API_BACKEND STREQUAL "linux" OR API_BACKEND STREQUAL "win")
     if(NOT GRAPHIC_BACKEND STREQUAL "vulkan" AND NOT GRAPHIC_BACKEND STREQUAL "glcore")
         message(FATAL_ERROR "API_BACKEND=${API_BACKEND} supports GRAPHIC_BACKEND vulkan or glcore")
     endif()
+elseif(API_BACKEND STREQUAL "android")
+    # the editor host renders through OpenGL ES 3 in one GameActivity surface (the
+    # engine's sokol GLES3 backend), never a desktop GL/Vulkan/Metal context
+    if(DEFINED GRAPHIC_BACKEND AND NOT GRAPHIC_BACKEND STREQUAL "gles3")
+        message(FATAL_ERROR "API_BACKEND=android supports GRAPHIC_BACKEND gles3 only (got '${GRAPHIC_BACKEND}')")
+    endif()
+    set(GRAPHIC_BACKEND "gles3")
 else()
     set(GRAPHIC_BACKEND "metal")
 endif()
@@ -345,12 +354,33 @@ elseif(API_BACKEND STREQUAL "mac")
         ${EDITOR_DIR}/util/GraphicUtils.cpp
         PROPERTIES LANGUAGE OBJCXX
     )
+elseif(API_BACKEND STREQUAL "android")
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Android")
+        message(FATAL_ERROR "API_BACKEND=android is only available on Android")
+    endif()
+    # GameActivity (window, lifecycle, input buffers, the native_app_glue android_main
+    # links against) comes from Gradle's prefab packages, as for a game build
+    find_package(game-activity REQUIRED CONFIG)
+
+    list(APPEND BACKEND_SOURCES
+        ${EDITOR_DIR}/backend/BackendAndroid.cpp
+        ${JASPERENGINE_ROOT}/platform/android/HostServicesAndroid.cpp
+    )
+    list(APPEND BACKEND_LIBS
+        EGL
+        GLESv3
+        log
+        android
+        OpenSLES
+        mediandk
+        game-activity::game-activity_static
+    )
 else()
-    message(FATAL_ERROR "Unknown API_BACKEND '${API_BACKEND}' (expected linux, win, or mac)")
+    message(FATAL_ERROR "Unknown API_BACKEND '${API_BACKEND}' (expected linux, win, mac, or android)")
 endif()
 
 # The native backends share the frame loop and pick a renderer by GRAPHIC_BACKEND
-if(API_BACKEND STREQUAL "linux" OR API_BACKEND STREQUAL "win")
+if(API_BACKEND STREQUAL "linux" OR API_BACKEND STREQUAL "win" OR API_BACKEND STREQUAL "android")
     list(APPEND BACKEND_SOURCES ${EDITOR_DIR}/EditorFrame.cpp)
     if(GRAPHIC_BACKEND STREQUAL "vulkan")
         list(APPEND BACKEND_SOURCES ${EDITOR_DIR}/backend/renderer/RendererVulkan.cpp)
@@ -373,8 +403,19 @@ if(GRAPHIC_BACKEND STREQUAL "vulkan")
     add_definitions("-DSOKOL_VULKAN")
 elseif(GRAPHIC_BACKEND STREQUAL "metal")
     add_definitions("-DSOKOL_METAL")
+elseif(GRAPHIC_BACKEND STREQUAL "gles3")
+    add_definitions("-DSOKOL_GLES3")
 else()
     add_definitions("-DSOKOL_GLCORE")
+endif()
+if(API_BACKEND STREQUAL "android")
+    # the same defines an Android game of the standalone engine build compiles with
+    # (engine/CMakeLists.txt), so the shared engine library and the editor agree on
+    # the platform and on Lua's locale handling
+    add_definitions("-DJASPERENGINE_ANDROID")
+    add_definitions("-D\"lua_getlocaledecpoint()='.'\"")
+    add_definitions("-DLUA_ANSI")
+    add_definitions("-DLUA_USE_C89")
 endif()
 if(NATIVE_MENU)
     add_definitions("-DJASPERENGINE_NATIVE_MENU")
@@ -695,6 +736,10 @@ elseif(API_BACKEND STREQUAL "mac")
     # WindowMac.h for BackendMac, JasperEngineGameController.h from the shared Apple path
     include_directories (${JASPERENGINE_ROOT}/platform/mac)
     include_directories (${JASPERENGINE_ROOT}/platform/apple)
+elseif(API_BACKEND STREQUAL "android")
+    # HostServicesAndroid.h and AndroidTextInput.h for BackendAndroid
+    include_directories (${JASPERENGINE_ROOT}/platform/android)
+    include_directories (${JASPERENGINE_ROOT}/platform/common)
 endif()
 include_directories (${JASPERENGINE_ROOT}/renders)
 
@@ -766,7 +811,11 @@ if(MSVC OR CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
     string(REPLACE "/EHsc" "/EHs" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
 endif()
 
-add_subdirectory(libs/nfd)
+# NFD has no Android build (and no parent window to give one): FileDialogs'
+# Android branch links nothing, so the editor build skips the library entirely
+if(NOT API_BACKEND STREQUAL "android")
+    add_subdirectory(libs/nfd)
+endif()
 add_subdirectory(libs/yaml-cpp)
 add_subdirectory(libs/ufbx)
 add_subdirectory(libs/tinyexr)
@@ -775,13 +824,19 @@ add_subdirectory(libs/xatlas)
 # WebP images of glTF files, which the model cook transcodes
 add_subdirectory(editor/libs/draco)
 add_subdirectory(editor/libs/libwebp)
-jasperengine_apply_cxx_standard(nfd yaml-cpp tinyexr xatlas draco_decoder)
+if(NOT API_BACKEND STREQUAL "android")
+    jasperengine_apply_cxx_standard(nfd)
+endif()
+jasperengine_apply_cxx_standard(yaml-cpp tinyexr xatlas draco_decoder)
 # The standards the project setting offers (editor/util/CxxStandards.h) and the compiler floors
 # the Play plugin checks (Generator::getToolchainFloorCheck), from the engine's definitions
 get_directory_property(JASPERENGINE_CXX_STANDARDS DIRECTORY ${JASPERENGINE_ROOT} DEFINITION JASPERENGINE_CXX_STANDARDS)
 string(REPLACE ";" "," JASPERENGINE_CXX_STANDARD_LIST "${JASPERENGINE_CXX_STANDARDS}")
 
 foreach(lib IN ITEMS nfd yaml-cpp ufbx tinyexr xatlas draco_decoder webp_decoder)
+    if(NOT TARGET ${lib})
+        continue()
+    endif()
     target_compile_options(${lib} PRIVATE ${EXTERNAL_WARNING_FLAG})
     # Reaches the headers they export to the editor, which ImGui gets below
     get_target_property(lib_includes ${lib} INTERFACE_INCLUDE_DIRECTORIES)
@@ -805,6 +860,11 @@ elseif(GRAPHIC_BACKEND STREQUAL "metal")
     list(APPEND IMGUI_SOURCES ${IMGUI_DIR}/backends/imgui_impl_metal.mm)
 else()
     list(APPEND IMGUI_SOURCES ${IMGUI_DIR}/backends/imgui_impl_opengl3.cpp)
+endif()
+if(API_BACKEND STREQUAL "android")
+    # the Android platform backend (display size/timing new frame; the GameActivity
+    # input buffer is translated to ImGui events by BackendAndroid itself)
+    list(APPEND IMGUI_SOURCES ${IMGUI_DIR}/backends/imgui_impl_android.cpp)
 endif()
 
 # tinyexpr evaluates the expressions typed into numeric fields (editor/util/NumericExpression):
@@ -842,6 +902,7 @@ set_property(
         ${IMGUI_SOURCES}
         ${IMGUI_DIR}/backends/imgui_impl_win32.cpp
         ${IMGUI_DIR}/backends/imgui_impl_osx.mm
+        ${IMGUI_DIR}/backends/imgui_impl_android.cpp
     APPEND PROPERTY COMPILE_OPTIONS ${EXTERNAL_WARNING_FLAG}
 )
 
@@ -2136,6 +2197,12 @@ function(configure_jasperengine_editor_target target_name)
         "JASPERENGINE_CXX_FLOOR_MSVC=\"${JASPERENGINE_CXX_FLOOR_MSVC}\""
     )
 
+    # Android has no nfd target (FileDialogs' Android branch needs none)
+    set(jasperengineEditorNfdLib nfd)
+    if(API_BACKEND STREQUAL "android")
+        set(jasperengineEditorNfdLib "")
+    endif()
+
     target_link_libraries(
         ${target_name}
 
@@ -2145,7 +2212,7 @@ function(configure_jasperengine_editor_target target_name)
         ${OPENGL_LIBRARIES}
         Threads::Threads
         jasperengine
-        nfd
+        ${jasperengineEditorNfdLib}
         yaml-cpp
         zstd
         bc7enc_rdo
@@ -2232,14 +2299,27 @@ add_library(jasperengine-editor-objects OBJECT ${JASPERENGINE_EDITOR_OBJECT_SOUR
 configure_jasperengine_editor_target(jasperengine-editor-objects)
 jasperengine_target_pch(jasperengine-editor-objects EDITOR)
 
-add_executable(
-    jasperengine-editor
+if(API_BACKEND STREQUAL "android")
+    # An APK loads the editor as a shared library whose android_main is the host
+    # (BackendAndroid.cpp); editor/main.cpp's CLI dispatch is desktop-only and
+    # stays unlinked, so the library is the editor objects alone
+    add_library(
+        jasperengine-editor
 
-    ${PLATFORM_EXEC_FLAGS}
+        SHARED
 
-    ${EDITOR_DIR}/main.cpp
-    ${JASPERENGINE_EDITOR_ICON_OBJECTS}
-)
+        ${JASPERENGINE_EDITOR_ICON_OBJECTS}
+    )
+else()
+    add_executable(
+        jasperengine-editor
+
+        ${PLATFORM_EXEC_FLAGS}
+
+        ${EDITOR_DIR}/main.cpp
+        ${JASPERENGINE_EDITOR_ICON_OBJECTS}
+    )
+endif()
 
 configure_jasperengine_editor_target(jasperengine-editor)
 target_link_libraries(jasperengine-editor PRIVATE jasperengine-editor-objects)
@@ -2324,6 +2404,10 @@ else()
     set(JASPERENGINE_CLEAN_STALE_ENGINE)
 endif()
 
+# Android stages nothing beside the shared library: there is no folder next to
+# an APK's .so, and the editor resolves its writable paths under the internal
+# data path instead (BackendAndroid). The copies below are desktop staging only.
+if(NOT API_BACKEND STREQUAL "android")
 add_custom_target(copy_jasperengine_editor_engine
     ${JASPERENGINE_CLEAN_STALE_ENGINE}
     COMMAND ${CMAKE_COMMAND}
@@ -2399,6 +2483,7 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/editor/resources/vfx/thumbnails)
     add_custom_command(TARGET jasperengine-editor POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/editor/resources/vfx/thumbnails ${JASPERENGINE_EDITOR_VFX_THUMBNAILS_DIR}
         VERBATIM)
+endif()
 endif()
 
 set(JASPERENGINE_EDITOR_INSTALL_TARGETS jasperengine-editor)

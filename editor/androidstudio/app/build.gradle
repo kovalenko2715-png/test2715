@@ -1,0 +1,93 @@
+apply plugin: 'com.android.application'
+
+// The BlaftErgin Editor APK: the existing C++/Dear ImGui editor (the repository root's
+// CMakeLists.txt with API_BACKEND=android) as a GameActivity app, separate from the game
+// player's engine/workspaces/androidstudio project (different application, library and
+// CMake entry: the root editor build, not the standalone engine build).
+def jasperengineRoot = "../../.."
+def jasperengineRootAbs = file(jasperengineRoot).toString()
+
+android {
+    compileSdk 36
+    // The NDK AGP 9.4.1 installs by default, pinned as in the player template
+    // (docker/android.Dockerfile installs it; .github/workflows/blaftergin-editor-apk.yml too)
+    ndkVersion = "28.2.13676358"
+    defaultConfig {
+        applicationId "com.blaftergin.editor"
+        minSdkVersion 24
+        targetSdkVersion 36
+        versionCode 1
+        versionName "0.1.0"
+        externalNativeBuild {
+            cmake {
+                // the phone's ABI first: arm64-v8a (x86_64 joins with the emulator check)
+                abiFilters "arm64-v8a"
+
+                arguments "-DAPI_BACKEND=android", "-DGRAPHIC_BACKEND=gles3", "-DJASPERENGINE_PCH=OFF"
+
+                // the arguments a game build passes too (engine/workspaces/androidstudio/cmake-args.txt)
+                file(jasperengineRootAbs + "/workspaces/androidstudio/cmake-args.txt").eachLine { line ->
+                    def argument = line.trim()
+                    if (argument && !argument.startsWith("#")) arguments argument
+                }
+
+                // CI sets this to ccache when it wants it.
+                def launcher = System.getenv("CMAKE_CXX_COMPILER_LAUNCHER")
+                if (launcher) {
+                    arguments "-DCMAKE_C_COMPILER_LAUNCHER="+launcher, "-DCMAKE_CXX_COMPILER_LAUNCHER="+launcher
+                }
+            }
+        }
+    }
+
+    buildTypes {
+        // a debug package runs at full speed: optimised native code with its symbols
+        debug {
+            externalNativeBuild {
+                cmake {
+                    arguments "-DCMAKE_BUILD_TYPE=RelWithDebInfo", "-DJASPERENGINE_DEVELOPMENT_BUILD=ON", "-DJASPERENGINE_HTMLUI_DEBUGGER=ON"
+                }
+            }
+        }
+        release {
+            debuggable false
+            ndk {
+                debugSymbolLevel = 'FULL'
+            }
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            // the editor's own root build (API_BACKEND=android), not engine/CMakeLists.txt
+            path file(jasperengineRootAbs + "/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+
+    buildFeatures {
+        prefab = true
+    }
+
+    sourceSets {
+        main {
+            // JasperPlatform (the editor host's device services) from the engine's Java
+            // side, and this workspace's own MainActivity; the player's MainActivity,
+            // JasperHttp and UserSettings belong to the player and stay out
+            java.srcDirs = [jasperengineRootAbs + '/platform/android/java', file("../../android/java").toString()]
+            java.exclude '**/MainActivity.java'
+            java.exclude '**/JasperHttp.java'
+            java.exclude '**/UserSettings.java'
+            java.exclude '**/SwappyDisplayManager.java'
+        }
+    }
+
+    namespace = 'com.jaspergameengine.jasperengine'
+}
+
+dependencies {
+    implementation "androidx.appcompat:appcompat:1.6.1"
+    implementation "androidx.games:games-activity:3.0.5"
+}

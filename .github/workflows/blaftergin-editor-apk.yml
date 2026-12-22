@@ -1,0 +1,99 @@
+name: Build BlaftErgin Editor Android APK
+
+# The editor host APK (editor/androidstudio + API_BACKEND=android): the full C++/Dear
+# ImGui editor in a GameActivity app. Separate from android-apk.yml, which builds the
+# player/test-game APK and stays untouched. Manual dispatch builds the current branch;
+# pushes to blaftergin-mobile that touch the editor, the Android platform layer, the
+# root CMake or this workflow build it automatically.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [blaftergin-mobile]
+    paths:
+      - ".github/workflows/blaftergin-editor-apk.yml"
+      - "CMakeLists.txt"
+      - "CMakePresets.json"
+      - "CopyEditorEngine.cmake"
+      - "CopySoundLibrary.cmake"
+      - "editor/**"
+      - "engine/CMakeLists.txt"
+      - "engine/cmake/**"
+      - "engine/core/**"
+      - "engine/libs/**"
+      - "engine/platform/android/**"
+      - "engine/platform/common/**"
+      - "engine/renders/**"
+      - "engine/shaderlib/**"
+      - "engine/shaders/**"
+      - "engine/workspaces/androidstudio/**"
+      - "libs/imgui/**"
+      - "libs/nfd/**"
+      - "libs/yaml-cpp/**"
+      - "docs/blaftergin-editor-concept-ru.md"
+
+permissions:
+  contents: read
+
+jobs:
+  blaftergin-editor-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Check out the branch
+        uses: actions/checkout@v4
+
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android/sdk/ndk /usr/share/dotnet /usr/local/share/boost
+          df -h
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up the Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install the pinned SDK pieces (platform 36, NDK and CMake of the Gradle template)
+        run: |
+          set -euo pipefail
+          sdk_install() {
+            for try in 1 2 3 4 5; do
+              if yes | sdkmanager --licenses >/dev/null 2>&1; then :; fi
+              sdkmanager "$@" >/dev/null && return 0
+              echo "sdkmanager $* failed (try $try of 5); retrying" >&2
+              sleep $((try * 10))
+            done
+            return 1
+          }
+          sdk_install "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          sdk_install "ndk;28.2.13676358" "cmake;3.22.1"
+          df -h
+
+      - name: Build the BlaftErgin Editor debug APK (arm64-v8a)
+        env:
+          # the engine caps its compiles at this many on Android (engine/CMakeLists.txt)
+          JASPERENGINE_ANDROID_JOBS: "3"
+        run: |
+          set -euo pipefail
+          cd editor/androidstudio
+          ./gradlew --no-daemon assembleDebug 2>&1 | tee ../../blaftergin-editor-gradle.log
+          mapfile -t apks < <(find app/build/outputs/apk -type f -name '*.apk' -size +0c | sort)
+          if [ "${#apks[@]}" -eq 0 ]; then
+            echo "Build completed but no APK was found under editor/androidstudio/app/build/outputs/apk."
+            exit 1
+          fi
+          printf '%s\n' "${apks[@]}"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: blaftergin-editor-android-arm64-debug
+          path: |
+            editor/androidstudio/app/build/outputs/apk/**/*.apk
+            blaftergin-editor-gradle.log
+          if-no-files-found: error
+          retention-days: 14

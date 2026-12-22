@@ -608,3 +608,32 @@ Android backend должен реализовать тот же контракт
 
 Продолжай непосредственно в репозитории `kovalenko2715-png/test2715`, ветка `blaftergin-mobile`. Сначала прочитай весь этот документ и проверь актуальный HEAD/дерево ветки. Сохраняй `jasper-base` нетронутой. Не начинай с нового дизайна, нового движка или повторного сбора требований. Не трать время на повторный аудит уже описанных фактов — проверь только те сигнатуры/файлы, которые нужны для следующего шага. Реализуй настоящий Android host для существующего редактора, небольшими проверяемыми коммитами. Пользователь ждёт реальный продукт, а не только концепцию, отчёты или демонстрационный экран. Не заявляй сборку/успех без фактического результата.
 
+---
+
+## Реализация Android editor host — первый срез (22.12.2026)
+
+Следующий этап после аудита реализован кодом в ветке `blaftergin-mobile` (этот раздел описывает, что написано; статус сборки фиксируется отдельно по фактическому запуску CI, см. ниже).
+
+### Что добавлено
+
+- `editor/backend/BackendAndroid.cpp` — настоящий Android-хост существующего редактора по контракту `editor/Backend.h` (тот же, что у Linux/Windows/macOS backend): `android_main` на GameActivity (`android_native_app_glue` из prefab `game-activity`, как у player), один EGL/GLES3-контекст на ImGui-рендерер редактора и sokol-движок, общий `EditorFrame` и полный жизненный цикл существующего `App` (`initializeSettings` → `setup` → `engineInit` → `engineViewLoaded` → `loadStartupProject` → кадры `beforeFrame`/`run` → `shutdownBackgroundWork`/`engineViewDestroyed`/`engineShutdown`). Surface уничтожается и пересоздаётся на `TERM_WINDOW`/`INIT_WINDOW`, контекст и GL-объекты живут дальше (pbuffer для скрытых кадров) — как в `NativeEngine` игрового runtime; worker-контекст шейдеров регистрируется тем же способом. Multi-viewport отключён (`supportsViewports()==false`, GLSL `#version 300 es` из платформенной настройки renderer).
+- Ввод: буфер событий GameActivity переводится в ImGui напрямую — касания/стилус/мышь в позицию и кнопки, колесо мыши, аппаратная клавиатура (коды клавиш Android → `ImGuiKey`, символы — `unicodeChar` при скрытой программной клавиатуре), программная клавиатура через `GameTextInput` с существующим диффом `android::ComponentTextInput` из `engine/platform/android/AndroidTextInput.h` (показ/скрытие по `io.WantTextInput`, клавиша действия IME — Enter), системная Back — Escape (JNI-колбэк активити, как у player). Давление пера — `Backend::penPressure()`. Захват курсора в Play (`CAPTURED`/`CONFINED`) на Android-эквивалента пока не имеет и не имитируется: честный no-op поверх `enable/disableMouseCursor`.
+- `engine/platform/android/HostServicesAndroid.{h,cpp}` — реализация контракта `HostServices` для редактора через те же статики `JasperPlatform`, что использует игровой runtime (открытие URL, локали, модель устройства, память, достижимость сети, DPI, частота обновления), плюс clipboard активити (`ClipboardManager`) для ImGui и флаг keep-screen-on. Игровой `JasperEngineAndroid` не тронут.
+- Пути: хост ставит `HOME`/`TMPDIR`/`JASPERENGINE_EDITOR_DIR` и рабочий каталог в internal data path приложения; настройки, логи, layout и проекты Project Hub живут там же и доступны без разрешений. Для этого в `FileUtils::getExecutablePath()` добавлена Android-ветка по переменной окружения (на desktop поведения не меняет).
+- `editor/util/FileDialogs.h` — Android-ветка: без NFD (target не собирается и не линкуется) все диалоги честно отвечают «отменено» с записью в лог; настоящий SAF-мост — следующий шаг (см. ограничения). Проекты открываются из Project Hub во внутреннем хранилище.
+- Сборка: в корневом `CMakeLists.txt` добавлен `API_BACKEND=android` (`GRAPHIC_BACKEND=gles3`, `SOKOL_GLES3`, те же Android-defines, что у standalone engine-сборки игр; `EditorFrame`+`RendererGL` подключены; редактор собирается общей `.so` вместо executable, desktop-staging копий у бинаря для Android пропущено). Gradle-воркспейс редактора — `editor/androidstudio/` (своя активити `editor/android/java/.../MainActivity.java` грузит `jasperengine-editor`, переиспользует `JasperPlatform` движка, applicationId `com.blaftergin.editor`, только `arm64-v8a`, те же пины SDK/NDK/CMake, что у player). Workflow `.github/workflows/blaftergin-editor-apk.yml` собирает debug APK в CI и публикует артефакт; существующий `android-apk.yml` (APK тестовой игры) не изменён.
+
+### Известные ограничения этого среза
+
+- Сборка APK и запуск на устройстве подтверждаются только фактическим прогоном workflow/устройства; до этого статус — «реализовано в коде, сборка проверяется», а не «работает».
+- SAF для файловых диалогов, доступ к `Documents/BlaftErgin/Projects` и GitHub-интеграция из раздела 1 ещё не реализованы (диалоги пока отменённые; проекты — во внутреннем хранилище).
+- Мобильная компоновка панелей, два стика камеры, жесты сцены, ориентации и темы — следующие этапы после запуска базового редактора (разделы 2–3); multi-touch второго пальца в ImGui-мышь пока не превращается (один указатель — «мышь» ImGui).
+- Игровой геймпад в UI не подключён; `engine/` рядом с бинарём (нужен экспорту/Play-компиляции на desktop) в APK не кладётся — эти возможности на Android пока недоступны и не эмулируются.
+- Процесс редактора завершается при окончании сессии (`_exit` после штатного shutdown, как End Process On Quit у player): повторный запуск — новый процесс с чистым статическим `App`.
+
+### Следующие шаги после подтверждения сборки
+
+1. SAF-мост для `FileDialogs` (выбор/сохранение через Activity Result API с копированием в internal path) и место проектов в документах телефона.
+2. Проверка на устройстве: запуск, Project Hub, создание и открытие проекта, сцена 2D/3D, pause/resume и пересоздание surface, программная клавиатура в полях.
+3. Мобильная адаптация панелей и ввод сцены (разделы 2–3), затем AI Agent и плагины.
+
