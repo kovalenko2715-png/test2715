@@ -154,7 +154,14 @@ static bool readRenderPixels(FramebufferRender& render, unsigned int textureWidt
         // wait for them, Mesa's llvmpipe (the headless editor's driver) did not always (p4-gaps)
         glFinish();
         const GlFramebufferCalls& fbo = glFramebufferCalls();
-        if (whole || !fbo.available()) {
+        // GLES3 has no glGetTexImage: every readback goes through the FBO + glReadPixels path below
+        const bool useGetTexImage =
+#if defined(SOKOL_GLES3)
+            false;
+#else
+            whole || !fbo.available();
+#endif
+        if (useGetTexImage) {
             std::vector<uint8_t> all;
             uint8_t* target = pixels;
             if (!whole) {
@@ -162,7 +169,9 @@ static bool readRenderPixels(FramebufferRender& render, unsigned int textureWidt
                 target = all.data();
             }
             glBindTexture(GL_TEXTURE_2D, render.getColorTexture().getGLHandler());
+#if !defined(SOKOL_GLES3)
             glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, target);
+#endif
             glBindTexture(GL_TEXTURE_2D, 0);
             for (unsigned int row = 0; !whole && row < height; row++) {
                 std::memcpy(pixels + (size_t)row * width * 4, all.data() + ((size_t)(y + row) * textureWidth + x) * 4, (size_t)width * 4);
