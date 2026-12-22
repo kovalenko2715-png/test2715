@@ -1228,6 +1228,10 @@ float editor::Backend::penPressure() {
     return nativePenPressure;
 }
 
+bool editor::Backend::supportsViewports() {
+    return true;
+}
+
 bool editor::Backend::isRunningOnWayland() {
     return false;
 }
