@@ -483,7 +483,7 @@ StdioClient::StdioClient(const fs::path& executable, const std::vector<std::stri
             ::execve(exePath.c_str(), argv.data(), envp.data());
         } else {
             const char* pathEnv = nullptr;
-            for (char* const* entry : envp) {
+            for (char* entry : envp) {
                 if (entry && std::strncmp(entry, "PATH=", 5) == 0) {
                     pathEnv = entry + 5;
                     break;
