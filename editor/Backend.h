@@ -34,6 +34,8 @@ namespace jasperengine::editor{
             // (Wayland). In that case toggling multi-viewport needs an app restart to
             // take effect, since the backend is chosen at startup from the saved setting.
             static bool isRunningOnWayland();
+            // Whether this host can create and position secondary native editor windows.
+            static bool supportsViewports();
 
             // The latest pointer event's pen pressure: 0..1 for a pen or stylus, -1 for a mouse
             // (each reading also goes to Input::setPenPressure, for a game in Play)
