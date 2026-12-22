@@ -33,6 +33,10 @@ namespace jasperengine::editor{
         GLProc (*getProcAddress)(const char* name) = nullptr;
         // only true once createContext() has made a context that reports resets
         bool (*hasResetNotification)() = nullptr;
+        // Android and other embedded hosts use a single surface and GLES shader syntax.
+        // Desktop keeps its multi-viewport behavior and GLSL 4.10 default.
+        const char* glslVersion = "#version 410";
+        bool supportsViewports = true;
         #endif
     };
 
