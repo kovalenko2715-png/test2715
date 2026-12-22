@@ -64,22 +64,24 @@ bool Renderer::init(const RendererPlatform& platform, int, int, bool synchronize
         }
     }
     updateTarget(0, 0, synchronized);
-    if (!ImGui_ImplOpenGL3_Init("#version 410")){
+    if (!ImGui_ImplOpenGL3_Init(state->platform.glslVersion ? state->platform.glslVersion : "#version 410")){
         return false;
     }
 
-    // ImGui_ImplOpenGL3 draws the viewports, but the context switch and the
-    // presentation are up to the platform
-    ImGuiPlatformIO& platformIo = ImGui::GetPlatformIO();
-    ImGui::GetMainViewport()->RendererUserData = this;
-    platformIo.Renderer_CreateWindow = [](ImGuiViewport* viewport){
-        viewport->RendererUserData = ImGui::GetMainViewport()->RendererUserData;
-    };
-    platformIo.Renderer_DestroyWindow = [](ImGuiViewport* viewport){
-        viewport->RendererUserData = nullptr;
-    };
-    platformIo.Platform_RenderWindow = &State::renderWindow;
-    platformIo.Platform_SwapBuffers = &State::swapBuffers;
+    // Desktop hosts may expose secondary native windows. Embedded hosts such as
+    // Android render into one Activity surface and must not advertise multi-viewports.
+    if (state->platform.supportsViewports){
+        ImGuiPlatformIO& platformIo = ImGui::GetPlatformIO();
+        ImGui::GetMainViewport()->RendererUserData = this;
+        platformIo.Renderer_CreateWindow = [](ImGuiViewport* viewport){
+            viewport->RendererUserData = ImGui::GetMainViewport()->RendererUserData;
+        };
+        platformIo.Renderer_DestroyWindow = [](ImGuiViewport* viewport){
+            viewport->RendererUserData = nullptr;
+        };
+        platformIo.Platform_RenderWindow = &State::renderWindow;
+        platformIo.Platform_SwapBuffers = &State::swapBuffers;
+    }
 
     return true;
 }
@@ -87,10 +89,12 @@ bool Renderer::init(const RendererPlatform& platform, int, int, bool synchronize
 void Renderer::shutdownImGui(){
     ImGui_ImplOpenGL3_Shutdown();
 
-    ImGuiPlatformIO& platformIo = ImGui::GetPlatformIO();
-    platformIo.Platform_RenderWindow = nullptr;
-    platformIo.Platform_SwapBuffers = nullptr;
-    ImGui::GetMainViewport()->RendererUserData = nullptr;
+    if (state->platform.supportsViewports){
+        ImGuiPlatformIO& platformIo = ImGui::GetPlatformIO();
+        platformIo.Platform_RenderWindow = nullptr;
+        platformIo.Platform_SwapBuffers = nullptr;
+        ImGui::GetMainViewport()->RendererUserData = nullptr;
+    }
 }
 
 bool Renderer::updateTarget(int, int, bool synchronized){
@@ -125,7 +129,7 @@ void Renderer::present(){
 }
 
 void Renderer::renderViewports(bool render){
-    if (!(ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable)){
+    if (!state->platform.supportsViewports || !(ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable)){
         return;
     }
     ImGui::UpdatePlatformWindows();
