@@ -980,19 +980,9 @@ bool editor::CommandRunner::run(const std::vector<std::string>& argv, const fs::
         int flags = fcntl(pipefd[0], F_GETFL, 0);
         fcntl(pipefd[0], F_SETFL, flags | O_NONBLOCK);
 
-        posix_spawn_file_actions_t actions;
-        posix_spawn_file_actions_init(&actions);
-        posix_spawn_file_actions_addclose(&actions, pipefd[0]);
-        posix_spawn_file_actions_adddup2(&actions, pipefd[1], STDOUT_FILENO);
-        posix_spawn_file_actions_adddup2(&actions, pipefd[1], STDERR_FILENO);
-        posix_spawn_file_actions_addclose(&actions, pipefd[1]);
-
         pid_t pid = 0;
         const std::string workDirStr = workingDir.string();
         // the program runs in workingDir without a shell: chdir in the child before exec
-        if (!workDirStr.empty()) {
-            posix_spawn_file_actions_addchdir_np(&actions, workDirStr.c_str());
-        }
 
         // argv passed verbatim to the program: no /bin/sh, so no word-splitting or substitution
         std::vector<char*> cargv;
@@ -1000,15 +990,6 @@ bool editor::CommandRunner::run(const std::vector<std::string>& argv, const fs::
         for (const std::string& a : argv) cargv.push_back(const_cast<char*>(a.c_str()));
         cargv.push_back(nullptr);
 
-        // Place the child in its own process group so cancellation can signal
-        // the whole tree: killing only it would orphan cmake and the
-        // compilers it spawned, leaving them running (and holding build locks).
-        posix_spawnattr_t attr;
-        posix_spawnattr_init(&attr);
-        posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP);
-        posix_spawnattr_setpgroup(&attr, 0);
-
-        // posix_spawnp searches PATH for a bare program name; an absolute path is used as given
         // an environment given: the child's whole environment (PATH lookup of argv[0] still uses ours)
         std::vector<std::string> envStrings;
         std::vector<char*> envp;
@@ -1021,10 +1002,69 @@ bool editor::CommandRunner::run(const std::vector<std::string>& argv, const fs::
         int spawnResult = 0;
         {
             std::lock_guard<std::mutex> spawning(spawnMutex());
+#if defined(__ANDROID__)
+            // Bionic does not declare posix_spawn at this API level: fork + execve
+            // under the same spawn lock (the lock is what makes the fork safe here)
+            pid = ::fork();
+            if (pid == 0) {
+                ::setpgroup(0, 0);
+                ::dup2(pipefd[1], STDOUT_FILENO);
+                ::dup2(pipefd[1], STDERR_FILENO);
+                ::close(pipefd[0]);
+                ::close(pipefd[1]);
+                if (!workDirStr.empty()) ::chdir(workDirStr.c_str());
+                char* const* childEnv = environment ? envp.data() : environ;
+                const char* program = cargv[0];
+                if (std::strchr(program, '/') != nullptr) {
+                    ::execve(program, cargv.data(), childEnv);
+                } else {
+                    // posix_spawnp's PATH search uses our environment, as above
+                    const char* pathEnv = nullptr;
+                    for (char* const* entry = environ; entry && *entry; ++entry) {
+                        if (std::strncmp(*entry, "PATH=", 5) == 0) {
+                            pathEnv = *entry + 5;
+                            break;
+                        }
+                    }
+                    const std::string path = pathEnv ? pathEnv : "/bin:/usr/bin";
+                    size_t start = 0;
+                    while (start <= path.size()) {
+                        const size_t colon = path.find(':', start);
+                        const std::string dir = path.substr(start, colon == std::string::npos ? std::string::npos : colon - start);
+                        const std::string candidate = (dir.empty() ? std::string(".") : dir) + "/" + program;
+                        ::execve(candidate.c_str(), cargv.data(), childEnv);
+                        if (colon == std::string::npos) break;
+                        start = colon + 1;
+                    }
+                }
+                ::_exit(127);
+            }
+            if (pid < 0) spawnResult = errno;
+#else
+            posix_spawn_file_actions_t actions;
+            posix_spawn_file_actions_init(&actions);
+            posix_spawn_file_actions_addclose(&actions, pipefd[0]);
+            posix_spawn_file_actions_adddup2(&actions, pipefd[1], STDOUT_FILENO);
+            posix_spawn_file_actions_adddup2(&actions, pipefd[1], STDERR_FILENO);
+            posix_spawn_file_actions_addclose(&actions, pipefd[1]);
+            if (!workDirStr.empty()) {
+                posix_spawn_file_actions_addchdir_np(&actions, workDirStr.c_str());
+            }
+
+            // Place the child in its own process group so cancellation can signal
+            // the whole tree: killing only it would orphan cmake and the
+            // compilers it spawned, leaving them running (and holding build locks).
+            posix_spawnattr_t attr;
+            posix_spawnattr_init(&attr);
+            posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP);
+            posix_spawnattr_setpgroup(&attr, 0);
+
+            // posix_spawnp searches PATH for a bare program name; an absolute path is used as given
             spawnResult = posix_spawnp(&pid, cargv[0], &actions, &attr, cargv.data(), environment ? envp.data() : environ);
+            posix_spawnattr_destroy(&attr);
+            posix_spawn_file_actions_destroy(&actions);
+#endif
         }
-        posix_spawnattr_destroy(&attr);
-        posix_spawn_file_actions_destroy(&actions);
         close(pipefd[1]);
 
         if (spawnResult != 0) {

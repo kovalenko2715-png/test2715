@@ -175,6 +175,36 @@ namespace {
         int pipefd[2];
         if (pipe(pipefd) != 0) return "";
 
+        std::vector<char*> argv;
+        argv.push_back(const_cast<char*>(shell.c_str()));
+        for (const auto& arg : args) {
+            argv.push_back(const_cast<char*>(arg.c_str()));
+        }
+        argv.push_back(nullptr);
+
+        pid_t pid = 0;
+        int spawnResult = 0;
+#if defined(__ANDROID__)
+        // Bionic does not declare posix_spawn at this API level: fork + execve. A
+        // shell that does not exist here (no /bin/sh in an app sandbox) just ends
+        // the pipe at once, and the capture below reads empty, as a failed spawn did.
+        pid = ::fork();
+        if (pid == 0) {
+            ::setpgroup(0, 0);
+            const int devNullIn = ::open("/dev/null", O_RDONLY);
+            if (devNullIn >= 0) ::dup2(devNullIn, STDIN_FILENO);
+            const int devNullOut = ::open("/dev/null", O_WRONLY);
+            if (devNullOut >= 0) ::dup2(devNullOut, STDERR_FILENO);
+            ::dup2(pipefd[1], STDOUT_FILENO);
+            ::close(pipefd[0]);
+            ::close(pipefd[1]);
+            if (devNullIn > STDERR_FILENO) ::close(devNullIn);
+            if (devNullOut > STDERR_FILENO) ::close(devNullOut);
+            ::execve(shell.c_str(), argv.data(), environ);
+            ::_exit(127);
+        }
+        if (pid < 0) spawnResult = errno;
+#else
         posix_spawn_file_actions_t actions;
         posix_spawn_file_actions_init(&actions);
         posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
@@ -183,13 +213,6 @@ namespace {
         posix_spawn_file_actions_adddup2(&actions, pipefd[1], STDOUT_FILENO);
         posix_spawn_file_actions_addclose(&actions, pipefd[1]);
 
-        std::vector<char*> argv;
-        argv.push_back(const_cast<char*>(shell.c_str()));
-        for (const auto& arg : args) {
-            argv.push_back(const_cast<char*>(arg.c_str()));
-        }
-        argv.push_back(nullptr);
-
         // Own process group, so a startup file that hangs can be killed along
         // with anything it spawned instead of leaving strays behind.
         posix_spawnattr_t attr;
@@ -197,10 +220,10 @@ namespace {
         posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP);
         posix_spawnattr_setpgroup(&attr, 0);
 
-        pid_t pid = 0;
-        const int spawnResult = posix_spawn(&pid, shell.c_str(), &actions, &attr, argv.data(), environ);
+        spawnResult = posix_spawn(&pid, shell.c_str(), &actions, &attr, argv.data(), environ);
         posix_spawnattr_destroy(&attr);
         posix_spawn_file_actions_destroy(&actions);
+#endif
         close(pipefd[1]);
 
         if (spawnResult != 0) {

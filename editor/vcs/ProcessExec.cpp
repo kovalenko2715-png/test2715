@@ -185,6 +185,56 @@ namespace {
         if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
     }
 
+#if defined(__ANDROID__)
+    // Bionic does not declare posix_spawn (or its file actions) at this API level, so
+    // the child is made with fork + execve on Android: its own session (the process
+    // group the timeout kills), an empty signal mask with the usual defaults restored,
+    // the three descriptors dup2'ed onto 0/1/2 and everything else in closeFds closed
+    // before the exec. The pid, or -1 with errno from the failed fork.
+    pid_t forkExecProcess(const std::string& exe, char* const argv[], char* const envp[],
+                          const std::string& cwd, int stdinFd, int stdoutFd, int stderrFd,
+                          const int* closeFds, size_t closeCount) {
+        const pid_t pid = fork();
+        if (pid != 0) return pid;
+        setsid();
+        sigset_t noSignals;
+        sigemptyset(&noSignals);
+        sigprocmask(SIG_SETMASK, &noSignals, nullptr);
+        for (int sig : {SIGPIPE, SIGINT, SIGQUIT, SIGTERM, SIGHUP, SIGCHLD, SIGALRM, SIGUSR1, SIGUSR2})
+            signal(sig, SIG_DFL);
+        if (stdinFd >= 0) dup2(stdinFd, STDIN_FILENO);
+        if (stdoutFd >= 0) dup2(stdoutFd, STDOUT_FILENO);
+        if (stderrFd >= 0) dup2(stderrFd, STDERR_FILENO);
+        for (size_t i = 0; i < closeCount; ++i) {
+            if (closeFds[i] > STDERR_FILENO) close(closeFds[i]);
+        }
+        if (!cwd.empty()) chdir(cwd.c_str());
+        if (exe.find('/') != std::string::npos) {
+            execve(exe.c_str(), argv, envp);
+        } else {
+            // PATH search over the environment the child runs with (execvp semantics)
+            const char* pathEnv = nullptr;
+            for (char* const* entry = envp; entry && *entry; ++entry) {
+                if (std::strncmp(*entry, "PATH=", 5) == 0) {
+                    pathEnv = *entry + 5;
+                    break;
+                }
+            }
+            const std::string path = pathEnv ? pathEnv : "/bin:/usr/bin";
+            size_t start = 0;
+            while (start <= path.size()) {
+                const size_t colon = path.find(':', start);
+                const std::string dir = path.substr(start, colon == std::string::npos ? std::string::npos : colon - start);
+                const std::string candidate = (dir.empty() ? std::string(".") : dir) + "/" + exe;
+                execve(candidate.c_str(), argv, envp);
+                if (colon == std::string::npos) break;
+                start = colon + 1;
+            }
+        }
+        _exit(127);
+    }
+#endif
+
     char** currentEnvironment() {
 #if defined(__APPLE__)
         return *_NSGetEnviron();
@@ -283,12 +333,22 @@ ProcessResult runProcess(const ProcessSpec& spec) {
     }
     const int stdinFd = feedStdin ? inPipe[0] : devNull;
 
+    const std::string cwd = spec.cwd.string();
+    pid_t pid = -1;
+    int spawned = 0;
+#if defined(__ANDROID__)
+    {
+        const int closeFds[] = {outPipe[0], outPipe[1], errPipe[0], errPipe[1], inPipe[0], inPipe[1], devNull};
+        pid = forkExecProcess(exe, argv.data(), envp.data(), cwd, stdinFd, outPipe[1], errPipe[1],
+                              closeFds, sizeof(closeFds) / sizeof(closeFds[0]));
+        if (pid < 0) spawned = errno;
+    }
+#else
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
     posix_spawn_file_actions_adddup2(&actions, stdinFd, 0);
     posix_spawn_file_actions_adddup2(&actions, outPipe[1], 1);
     posix_spawn_file_actions_adddup2(&actions, errPipe[1], 2);
-    const std::string cwd = spec.cwd.string();
     if (!cwd.empty()) posix_spawn_file_actions_addchdir_np(&actions, cwd.c_str());
 
     posix_spawnattr_t attr;
@@ -314,10 +374,10 @@ ProcessResult runProcess(const ProcessSpec& spec) {
     for (int signal : {SIGPIPE, SIGINT, SIGQUIT, SIGTERM, SIGHUP, SIGCHLD, SIGALRM, SIGUSR1, SIGUSR2}) sigaddset(&defaults, signal);
     posix_spawnattr_setsigdefault(&attr, &defaults);
 
-    pid_t pid = -1;
-    const int spawned = posix_spawn(&pid, exe.c_str(), &actions, &attr, argv.data(), envp.data());
+    spawned = posix_spawn(&pid, exe.c_str(), &actions, &attr, argv.data(), envp.data());
     posix_spawn_file_actions_destroy(&actions);
     posix_spawnattr_destroy(&attr);
+#endif
     closeFd(outPipe[1]);
     closeFd(errPipe[1]);
     closeFd(inPipe[0]);
@@ -927,12 +987,22 @@ bool ProcessStream::start(const ProcessSpec& spec, Callbacks callbacks, std::str
     };
     if (!makePipe(inPipe) || !makePipe(outPipe) || !makePipe(errPipe)) return fail(std::string("pipe: ") + std::strerror(errno));
 
+    const std::string cwd = spec.cwd.string();
+    pid_t pid = -1;
+    int spawned = 0;
+#if defined(__ANDROID__)
+    {
+        const int closeFds[] = {inPipe[0], inPipe[1], outPipe[0], outPipe[1], errPipe[0], errPipe[1]};
+        pid = forkExecProcess(exe, argv.data(), envp.data(), cwd, inPipe[0], outPipe[1], errPipe[1],
+                              closeFds, sizeof(closeFds) / sizeof(closeFds[0]));
+        if (pid < 0) spawned = errno;
+    }
+#else
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
     posix_spawn_file_actions_adddup2(&actions, inPipe[0], 0);
     posix_spawn_file_actions_adddup2(&actions, outPipe[1], 1);
     posix_spawn_file_actions_adddup2(&actions, errPipe[1], 2);
-    const std::string cwd = spec.cwd.string();
     if (!cwd.empty()) posix_spawn_file_actions_addchdir_np(&actions, cwd.c_str());
     posix_spawnattr_t attr;
     posix_spawnattr_init(&attr);
@@ -954,10 +1024,10 @@ bool ProcessStream::start(const ProcessSpec& spec, Callbacks callbacks, std::str
     sigemptyset(&defaults);
     for (int signal : {SIGPIPE, SIGINT, SIGQUIT, SIGTERM, SIGHUP, SIGCHLD, SIGALRM, SIGUSR1, SIGUSR2}) sigaddset(&defaults, signal);
     posix_spawnattr_setsigdefault(&attr, &defaults);
-    pid_t pid = -1;
-    const int spawned = posix_spawn(&pid, exe.c_str(), &actions, &attr, argv.data(), envp.data());
+    spawned = posix_spawn(&pid, exe.c_str(), &actions, &attr, argv.data(), envp.data());
     posix_spawn_file_actions_destroy(&actions);
     posix_spawnattr_destroy(&attr);
+#endif
     closeFd(inPipe[0]);
     closeFd(outPipe[1]);
     closeFd(errPipe[1]);

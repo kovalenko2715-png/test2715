@@ -443,15 +443,6 @@ StdioClient::StdioClient(const fs::path& executable, const std::vector<std::stri
     if (::pipe(input) != 0 || ::pipe(output) != 0) throw ClientError(Connection, "can't create the pipes to start the editor");
     for (int fd : {input[1], output[0]}) ::fcntl(fd, F_SETFD, FD_CLOEXEC);
 
-    posix_spawn_file_actions_t actions;
-    posix_spawn_file_actions_init(&actions);
-    posix_spawn_file_actions_adddup2(&actions, input[0], STDIN_FILENO);
-    posix_spawn_file_actions_adddup2(&actions, output[1], STDOUT_FILENO);
-    posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, stderrLog.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    posix_spawn_file_actions_addclose(&actions, input[0]);
-    posix_spawn_file_actions_addclose(&actions, output[1]);
-    posix_spawn_file_actions_addchdir_np(&actions, workdir.c_str());
-
     // headless: the editor starts its own Xvfb instead of opening a window on the user's display
     std::vector<std::string> envStrings;
     for (char** item = environ; item && *item; item++) {
@@ -471,8 +462,59 @@ StdioClient::StdioClient(const fs::path& executable, const std::vector<std::stri
     argv.push_back(nullptr);
 
     pid_t pid = -1;
-    const int status = posix_spawn(&pid, executable.c_str(), &actions, nullptr, argv.data(), envp.data());
+    int status = 0;
+#if defined(__ANDROID__)
+    // Bionic does not declare posix_spawn at this API level: fork + execve, with the
+    // pipes, the stderr log and the working directory set up in the child
+    pid = ::fork();
+    if (pid == 0) {
+        ::dup2(input[0], STDIN_FILENO);
+        ::dup2(output[1], STDOUT_FILENO);
+        const int errFd = ::open(stderrLog.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (errFd >= 0) ::dup2(errFd, STDERR_FILENO);
+        ::chdir(workdir.c_str());
+        ::close(input[0]);
+        ::close(input[1]);
+        ::close(output[0]);
+        ::close(output[1]);
+        if (errFd > STDERR_FILENO) ::close(errFd);
+        const std::string exePath = executable.string();
+        if (exePath.find('/') != std::string::npos) {
+            ::execve(exePath.c_str(), argv.data(), envp.data());
+        } else {
+            const char* pathEnv = nullptr;
+            for (char* const* entry : envp) {
+                if (entry && std::strncmp(entry, "PATH=", 5) == 0) {
+                    pathEnv = entry + 5;
+                    break;
+                }
+            }
+            const std::string path = pathEnv ? pathEnv : "/bin:/usr/bin";
+            size_t start = 0;
+            while (start <= path.size()) {
+                const size_t colon = path.find(':', start);
+                const std::string dir = path.substr(start, colon == std::string::npos ? std::string::npos : colon - start);
+                const std::string candidate = (dir.empty() ? std::string(".") : dir) + "/" + exePath;
+                ::execve(candidate.c_str(), argv.data(), envp.data());
+                if (colon == std::string::npos) break;
+                start = colon + 1;
+            }
+        }
+        ::_exit(127);
+    }
+    if (pid < 0) status = errno;
+#else
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_adddup2(&actions, input[0], STDIN_FILENO);
+    posix_spawn_file_actions_adddup2(&actions, output[1], STDOUT_FILENO);
+    posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, stderrLog.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    posix_spawn_file_actions_addclose(&actions, input[0]);
+    posix_spawn_file_actions_addclose(&actions, output[1]);
+    posix_spawn_file_actions_addchdir_np(&actions, workdir.c_str());
+    status = posix_spawn(&pid, executable.c_str(), &actions, nullptr, argv.data(), envp.data());
     posix_spawn_file_actions_destroy(&actions);
+#endif
     ::close(input[0]);
     ::close(output[1]);
     if (status != 0) {
