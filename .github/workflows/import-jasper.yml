@@ -1,0 +1,63 @@
+name: Import pinned JasperEngine source
+
+on:
+  push:
+    branches: [jasper-base]
+    paths:
+      - ".github/workflows/import-jasper.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out our repository branch
+        uses: actions/checkout@v4
+        with:
+          ref: jasper-base
+          fetch-depth: 1
+
+      - name: Download the pinned JasperEngine source
+        env:
+          JASPER_SHA: dbf87e6639566f98cbd5cae395f5c52890ba8248
+        run: |
+          set -euo pipefail
+          mkdir jasper-src
+          curl --fail --location --retry 5 --retry-all-errors \
+            "https://codeload.github.com/Arakuma-Studio/JasperEngine/tar.gz/${JASPER_SHA}" \
+            --output /tmp/jasper.tar.gz
+          tar -xzf /tmp/jasper.tar.gz --strip-components=1 -C jasper-src
+          test -f jasper-src/CMakeLists.txt
+          test -f jasper-src/NOTICE.md
+          test -f jasper-src/LICENSE
+
+      - name: Replace branch contents with the engine source
+        run: |
+          set -euo pipefail
+          rsync -a --delete --exclude='/.git/' --exclude='/.github/' jasper-src/ ./
+          cat > README.md <<'EOF'
+          # Our Mobile Game Engine
+
+          This repository contains our own working branch based on JasperEngine.
+
+          - Upstream project: https://github.com/Arakuma-Studio/JasperEngine
+          - Pinned upstream commit: `dbf87e6639566f98cbd5cae395f5c52890ba8248`
+          - Graphics target for Android: OpenGL ES 3
+          - Android export: ARM64 and other upstream-supported ABIs
+          - Original license and third-party notices are retained in this repository.
+
+          This is the starting point for our own engine: branding, Android-focused defaults,
+          mobile performance work, and features will be developed in this repository.
+          EOF
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No source changes to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Import JasperEngine pinned source base"
+          git push origin HEAD:jasper-base
