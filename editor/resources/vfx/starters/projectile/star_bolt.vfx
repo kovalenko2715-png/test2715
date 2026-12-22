@@ -1,0 +1,664 @@
+{
+  "format": "jasperengine.vfx",
+  "version": 1,
+  "guid": "8f70cb85240f48bc87255ce1a382f7ba",
+  "duration": 2.4,
+  "seed": 1,
+  "markers": {
+    "impact": 1.2
+  },
+  "paths": {
+    "flight": {
+      "knots": [
+        [-3.4, 0.5, 0.8],
+        [-1.8, 1.9, -0.6],
+        [0, 1.1, 0.9],
+        [1.6, 2, -0.4],
+        [3.2, 0.9, 0]
+      ],
+      "type": "catmullRom"
+    }
+  },
+  "gradients": {
+    "main": {
+      "colorKeys": [
+        [0, 0.165, 0.071, 0.788],
+        [0.35, 0.541, 0.169, 1],
+        [0.7, 1, 0.31, 0.847],
+        [1, 1, 0.945, 0.984]
+      ],
+      "alphaKeys": []
+    },
+    "accent": {
+      "colorKeys": [
+        [0, 1, 1, 1],
+        [0.5, 1, 0.545, 0.902],
+        [1, 0.478, 0.231, 1]
+      ],
+      "alphaKeys": []
+    },
+    "smoke": {
+      "colorKeys": [
+        [0, 1, 0.608, 0.918],
+        [0.5, 0.541, 0.231, 1],
+        [1, 0.165, 0.086, 0.439]
+      ],
+      "alphaKeys": []
+    }
+  },
+  "layers": {
+    "tail": {
+      "name": "Tail",
+      "type": "ribbon",
+      "order": 0,
+      "start": 0,
+      "duration": 1.5,
+      "placement": {
+        "path": "flight"
+      },
+      "width": 0.62,
+      "widthCurve": [
+        [0, 0.55, 5.625, 5.625],
+        [0.08, 1, 0, 0],
+        [1, 0, -1.087, -1.087]
+      ],
+      "travel": 0.8,
+      "tailDelay": 0.2,
+      "tailErode": 0.7,
+      "edgePower": 1.6,
+      "tiling": [2.2, 1],
+      "scroll": [3, 0],
+      "distortion": 0.35,
+      "distortionTiling": [1.5, 1],
+      "distortionScroll": [1.2, 0.3],
+      "cutoff": 0.24,
+      "fill": 0.2,
+      "core": 0.7,
+      "coreThreshold": 0.72,
+      "intensity": 2.3,
+      "gradient": "main"
+    },
+    "helix": {
+      "name": "Helix Threads",
+      "type": "ribbon",
+      "order": 1,
+      "start": 0,
+      "duration": 1.5,
+      "placement": {
+        "path": "flight"
+      },
+      "width": 0.06,
+      "widthCurve": [
+        [0, 0, 8.3333, 8.3333],
+        [0.12, 1, 0, 0],
+        [1, 0, -1.1364, -1.1364]
+      ],
+      "travel": 0.8,
+      "tailDelay": 0.16,
+      "tailErode": 0.2,
+      "strands": 2,
+      "helixRadius": 0.24,
+      "helixTurns": 6,
+      "helixSpin": 7,
+      "pattern": "none",
+      "fill": 1,
+      "core": 0.9,
+      "coreThreshold": 0.4,
+      "gradientSource": "life",
+      "intensity": 3.2,
+      "gradient": {
+        "colorKeys": [
+          [0, 1, 1, 1],
+          [0.5, 0.498, 0.914, 1],
+          [1, 0.353, 0.42, 1]
+        ],
+        "alphaKeys": []
+      }
+    },
+    "core": {
+      "name": "Core",
+      "type": "mesh",
+      "order": 2,
+      "start": 0,
+      "duration": 1.2,
+      "placement": {
+        "path": "flight",
+        "ease": "inOut"
+      },
+      "shape": "sphere",
+      "size": [0.3, 0.3, 0.3],
+      "sizeCurve": [
+        [0, 0, 12.5, 12.5],
+        [0.08, 1, 0, 0],
+        [0.92, 1, 0, 0],
+        [1, 1.4, 5, 5]
+      ],
+      "visibilityCurve": [
+        [0, 1, 0, 0],
+        [0.9, 1, 0, 0],
+        [1, 0, -10, -10]
+      ],
+      "wobble": 0.12,
+      "wobbleSpeed": 3,
+      "fresnel": -0.5,
+      "fresnelPower": 1.5,
+      "fadeStart": 0,
+      "fadeEnd": 0,
+      "tiling": [3, 2],
+      "scroll": [1.5, 0],
+      "cutoff": 0,
+      "fill": 0.8,
+      "core": 1,
+      "coreThreshold": 0.5,
+      "intensity": 4,
+      "gradient": {
+        "colorKeys": [
+          [0, 1, 0.31, 0.847],
+          [0.5, 1, 0.816, 0.957],
+          [1, 1, 1, 1]
+        ],
+        "alphaKeys": []
+      }
+    },
+    "stardust": {
+      "name": "Stardust",
+      "type": "particles",
+      "order": 3,
+      "start": 0,
+      "duration": 1.2,
+      "inline": {
+        "version": 1,
+        "duration": 1.2,
+        "looping": false,
+        "simulationMode": "analytic",
+        "maxParticles": 320,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 0.45,
+              "constantMax": 1
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 0.15,
+              "constantMax": 0.9
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.1,
+              "constantMax": 0.3
+            },
+            "startRotation": {
+              "mode": "twoConstants",
+              "constant": 0,
+              "constantMax": 360
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 266.6667
+          },
+          {
+            "type": "shape",
+            "shape": "path",
+            "radius": 0,
+            "arcMode": "loop",
+            "arcSpeed": 0.8333
+          },
+          {
+            "type": "limitVelocity",
+            "dampen": 0,
+            "drag": 2.2,
+            "multiplyBySize": false
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 1],
+                  [0.7, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 0, 6.6667, 6.6667],
+                [0.15, 1, 0, 0],
+                [1, 0, -1.1765, -1.1765]
+              ]
+            }
+          },
+          {
+            "type": "rotationOverLifetime",
+            "angularVelocity": 143.2394
+          },
+          {
+            "type": "renderer",
+            "renderMode": "billboard",
+            "texture": "vfx/sprites/star.png",
+            "blend": "additive"
+          }
+        ]
+      },
+      "path": "flight",
+      "colorRole": "accent"
+    },
+    "smoke": {
+      "name": "Smoke Puffs",
+      "type": "particles",
+      "order": 4,
+      "start": 0.05,
+      "duration": 1.15,
+      "inline": {
+        "version": 1,
+        "duration": 1.15,
+        "looping": false,
+        "simulationMode": "analytic",
+        "maxParticles": 46,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 0.5,
+              "constantMax": 0.9
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 0.05,
+              "constantMax": 0.3
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.32,
+              "constantMax": 0.68
+            },
+            "startRotation": {
+              "mode": "twoConstants",
+              "constant": 0,
+              "constantMax": 360
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 40
+          },
+          {
+            "type": "shape",
+            "shape": "path",
+            "radius": 0,
+            "arcMode": "loop",
+            "arcSpeed": 0.8696
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 0.9],
+                  [0.6, 0.7],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 0.3, 2.3333, 2.3333],
+                [0.3, 1, 0, 0],
+                [1, 1, 0, 0]
+              ]
+            }
+          },
+          {
+            "type": "renderer",
+            "renderMode": "billboard",
+            "texture": "vfx/sprites/smoke.png",
+            "blend": "alpha"
+          }
+        ]
+      },
+      "path": "flight",
+      "colorRole": "smoke"
+    },
+    "flash": {
+      "name": "Impact Flash",
+      "type": "screen",
+      "order": 5,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.3,
+      "flashColor": [1, 0.769, 0.945],
+      "flashAmount": 0.14,
+      "shakeAmplitude": 0.09
+    },
+    "ring": {
+      "name": "Impact Ring",
+      "type": "mesh",
+      "order": 6,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.55,
+      "placement": {
+        "path": "flight",
+        "at": 1,
+        "align": "camera"
+      },
+      "size": [2.3, 1, 2.3],
+      "innerRadius": 0.72,
+      "sizeCurve": [
+        [0, 0.05, 2.5, 2.5],
+        [0.3, 0.8, 1.3929, 0.8397],
+        [1, 1, 0.1722, 0.1722]
+      ],
+      "visibilityCurve": [
+        [0, 1, -0.4, -0.4],
+        [0.25, 0.9, -0.8, -0.8],
+        [1, 0, -1.2, -1.2]
+      ],
+      "fadeStart": 0.5,
+      "fadeEnd": 0.15,
+      "tiling": [10, 1],
+      "scroll": [0, 1.2],
+      "cutoff": 0.22,
+      "core": 0.6,
+      "intensity": 3,
+      "gradient": "main"
+    },
+    "spikes": {
+      "name": "Impact Spikes",
+      "type": "mesh",
+      "order": 7,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.32,
+      "placement": {
+        "path": "flight",
+        "at": 1
+      },
+      "shape": "spikes",
+      "size": [2.1, 2.1, 2.1],
+      "innerRadius": 0.12,
+      "spikeCount": 34,
+      "sizeCurve": [
+        [0, 0.1, 3, 3],
+        [0.3, 1, 1.6071, 0.6372],
+        [1, 1.15, 0.085, 0.085]
+      ],
+      "visibilityCurve": [
+        [0, 1, 0, 0],
+        [0.35, 1, 0, 0],
+        [1, 0, -1.5385, -1.5385]
+      ],
+      "fadeStart": 0,
+      "fadeEnd": 0.6,
+      "pattern": "none",
+      "fill": 1,
+      "core": 0.8,
+      "coreThreshold": 0.2,
+      "gradientSource": "v",
+      "intensity": 3.6,
+      "gradient": "accent"
+    },
+    "sparks": {
+      "name": "Impact Sparks",
+      "type": "particles",
+      "order": 8,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.1,
+      "placement": {
+        "path": "flight",
+        "at": 1
+      },
+      "inline": {
+        "version": 1,
+        "duration": 1,
+        "looping": false,
+        "simulationMode": "analytic",
+        "maxParticles": 130,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 0.35,
+              "constantMax": 0.85
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 2.5,
+              "constantMax": 7.5
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.07,
+              "constantMax": 0.18
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 0,
+            "bursts": [
+              {
+                "time": 0,
+                "count": 130
+              }
+            ]
+          },
+          {
+            "type": "shape",
+            "shape": "sphere",
+            "radius": 0.05
+          },
+          {
+            "type": "limitVelocity",
+            "dampen": 0,
+            "drag": 3.6,
+            "multiplyBySize": false
+          },
+          {
+            "type": "forceOverLifetime",
+            "y": -2.5,
+            "space": "world"
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 1],
+                  [0.7, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 1, -1, -1],
+                [1, 0, -1, -1]
+              ]
+            }
+          },
+          {
+            "type": "renderer",
+            "renderMode": "stretchedBillboard",
+            "speedScale": 0.1,
+            "lengthScale": 1,
+            "texture": "vfx/sprites/streak.png",
+            "blend": "additive"
+          }
+        ]
+      },
+      "colorRole": "accent"
+    },
+    "afterglow": {
+      "name": "Afterglow",
+      "type": "particles",
+      "order": 9,
+      "start": {
+        "at": "impact",
+        "offset": 0.05
+      },
+      "duration": 0.1,
+      "placement": {
+        "path": "flight",
+        "at": 1
+      },
+      "inline": {
+        "version": 1,
+        "duration": 1,
+        "looping": false,
+        "simulationMode": "analytic",
+        "maxParticles": 28,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 0.5,
+              "constantMax": 1.1
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 0.3,
+              "constantMax": 1.4
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.16,
+              "constantMax": 0.4
+            },
+            "startRotation": {
+              "mode": "twoConstants",
+              "constant": 0,
+              "constantMax": 360
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 0,
+            "bursts": [
+              {
+                "time": 0,
+                "count": 28
+              }
+            ]
+          },
+          {
+            "type": "shape",
+            "shape": "sphere",
+            "radius": 0.05
+          },
+          {
+            "type": "limitVelocity",
+            "dampen": 0,
+            "drag": 2,
+            "multiplyBySize": false
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 1],
+                  [0.7, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 0, 3.3333, 3.3333],
+                [0.3, 1, 0, 0],
+                [1, 0, -1.4286, -1.4286]
+              ]
+            }
+          },
+          {
+            "type": "rotationOverLifetime",
+            "angularVelocity": 114.5916
+          },
+          {
+            "type": "renderer",
+            "renderMode": "billboard",
+            "texture": "vfx/sprites/star.png",
+            "blend": "additive"
+          }
+        ]
+      },
+      "colorRole": "accent"
+    }
+  },
+  "preview": {
+    "camera": {
+      "yaw": 17.2,
+      "pitch": 21.2,
+      "distance": 9.5
+    },
+    "look": "look/anime_glow"
+  },
+  "library": {
+    "id": "projectile/star_bolt",
+    "name": {
+      "en": "Star Bolt",
+      "ja": "スターボルト"
+    },
+    "tags": ["projectile", "magic", "orb", "trail", "sparkle", "impact", "arcane"],
+    "synonyms": ["magic missile", "comet", "homing orb", "spell bolt", "energy ball", "shooting star"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "renamed; constants ported"
+    }
+  }
+}

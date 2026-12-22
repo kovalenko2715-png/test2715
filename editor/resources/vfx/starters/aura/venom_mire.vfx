@@ -1,0 +1,430 @@
+{
+  "format": "jasperengine.vfx",
+  "version": 1,
+  "guid": "02528359b7f84798a843cdf07ecdac7b",
+  "duration": 3.6,
+  "loop": true,
+  "seed": 1,
+  "gradients": {
+    "main": {
+      "colorKeys": [
+        [0, 0.114, 0.353, 0.133],
+        [0.5, 0.435, 0.839, 0.184],
+        [1, 0.918, 1, 0.541]
+      ],
+      "alphaKeys": []
+    },
+    "accent": {
+      "colorKeys": [
+        [0, 1, 1, 1],
+        [0.5, 0.918, 1, 0.541],
+        [1, 0.435, 0.839, 0.184]
+      ],
+      "alphaKeys": []
+    },
+    "smoke": {
+      "colorKeys": [
+        [0, 0.722, 0.949, 0.29],
+        [0.5, 0.31, 0.682, 0.165],
+        [1, 0.114, 0.353, 0.133]
+      ],
+      "alphaKeys": []
+    }
+  },
+  "layers": {
+    "puddle": {
+      "name": "Puddle",
+      "type": "mesh",
+      "order": 0,
+      "start": 0,
+      "duration": 3.6,
+      "placement": {
+        "position": [0, 0.03, 0]
+      },
+      "shape": "disc",
+      "size": [2, 1, 2],
+      "sizeCurve": [
+        [0, 0.3, 4.6667, 4.6667],
+        [0.15, 1, 0, 0],
+        [1, 1, 0, 0]
+      ],
+      "visibilityCurve": [
+        [0, 0, 8.3333, 8.3333],
+        [0.12, 1, 0, 0],
+        [0.85, 1, 0, 0],
+        [1, 0, -6.6667, -6.6667]
+      ],
+      "fadeStart": 0,
+      "pattern": "waves",
+      "tiling": [6, 2],
+      "scroll": [0.05, -0.25],
+      "contrast": 1.6,
+      "distortion": 0.4,
+      "cutoff": 0.28,
+      "fill": 0.15,
+      "softness": 0.02,
+      "edgeBoost": 0.6,
+      "bands": 4,
+      "additive": 0.5,
+      "intensity": 1.5,
+      "gradient": {
+        "colorKeys": [
+          [0, 0.071, 0.239, 0.078],
+          [0.5, 0.31, 0.682, 0.165],
+          [1, 0.722, 0.949, 0.29]
+        ],
+        "alphaKeys": []
+      }
+    },
+    "warningRing": {
+      "name": "Warning ring",
+      "type": "mesh",
+      "order": 1,
+      "start": 0,
+      "duration": 3.6,
+      "placement": {
+        "position": [0, 0.05, 0]
+      },
+      "size": [2.15, 1, 2.15],
+      "innerRadius": 0.93,
+      "visibilityCurve": [
+        [0, 0, 8.3333, 8.3333],
+        [0.12, 1, 0, 0],
+        [0.85, 1, 0, 0],
+        [1, 0, -6.6667, -6.6667]
+      ],
+      "spin": -30,
+      "fadeStart": 0.2,
+      "fadeEnd": 0.2,
+      "pattern": "dots",
+      "tiling": [24, 1],
+      "scroll": [0, 0],
+      "contrast": 1.2,
+      "fill": 0.2,
+      "gradientSource": "life",
+      "intensity": 2.2,
+      "gradient": {
+        "colorKeys": [
+          [0, 0.918, 1, 0.541],
+          [1, 0.541, 0.886, 0.204]
+        ],
+        "alphaKeys": []
+      }
+    },
+    "fumeColumn": {
+      "name": "Fume column",
+      "type": "mesh",
+      "order": 2,
+      "start": 0.1,
+      "duration": 3.4,
+      "shape": "cylinder",
+      "size": [1.1, 2.6, 1.1],
+      "taper": 1.5,
+      "visibilityCurve": [
+        [0, 0, 8.3333, 8.3333],
+        [0.12, 1, 0, 0],
+        [0.85, 1, 0, 0],
+        [1, 0, -6.6667, -6.6667]
+      ],
+      "twist": 0.6,
+      "fadeStart": 0.05,
+      "fadeEnd": 0.9,
+      "tiling": [5, 1],
+      "scroll": [0.15, 0.55],
+      "contrast": 1.2,
+      "distortion": 0.6,
+      "cutoff": 0.4,
+      "fill": 0,
+      "softness": 0.08,
+      "additive": 0.7,
+      "intensity": 0.9,
+      "gradient": "main"
+    },
+    "gas": {
+      "name": "Gas",
+      "type": "particles",
+      "order": 3,
+      "start": 0,
+      "duration": 3.6,
+      "placement": {
+        "position": [0, 0.5, 0]
+      },
+      "inline": {
+        "version": 1,
+        "duration": 3.6,
+        "looping": true,
+        "prewarm": true,
+        "simulationMode": "analytic",
+        "maxParticles": 64,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 1.6,
+              "constantMax": 2.6
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 0.2,
+              "constantMax": 0.7
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.9,
+              "constantMax": 1.8
+            },
+            "startRotation": {
+              "mode": "twoConstants",
+              "constant": 0,
+              "constantMax": 360
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 11.667
+          },
+          {
+            "type": "shape",
+            "shape": "cone",
+            "emitFrom": "base",
+            "radius": 1.2,
+            "angle": 40
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 0],
+                  [0.2, 0.85],
+                  [0.7, 0.7],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 0.4, 1.2, 1.2],
+                [0.5, 1, 0, 0],
+                [1, 1, 0, 0]
+              ]
+            }
+          },
+          {
+            "type": "renderer",
+            "renderMode": "billboard",
+            "texture": "vfx/sprites/smoke.png",
+            "blend": "alpha"
+          }
+        ]
+      },
+      "colorRole": "smoke"
+    },
+    "bubbles": {
+      "name": "Bubbles",
+      "type": "particles",
+      "order": 4,
+      "start": 0,
+      "duration": 3.6,
+      "placement": {
+        "position": [0, 0.1, 0]
+      },
+      "inline": {
+        "version": 1,
+        "duration": 3.6,
+        "looping": true,
+        "prewarm": true,
+        "simulationMode": "analytic",
+        "maxParticles": 32,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 0.8,
+              "constantMax": 1.7
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 0.5,
+              "constantMax": 1.4
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.12,
+              "constantMax": 0.34
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 15
+          },
+          {
+            "type": "shape",
+            "shape": "cone",
+            "emitFrom": "base",
+            "radius": 1.3,
+            "angle": 10
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 0],
+                  [0.15, 1],
+                  [0.9, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 0.3, 0.8235, 0.8235],
+                [0.85, 1, 0, 0],
+                [1, 1, 0, 0]
+              ]
+            }
+          },
+          {
+            "type": "renderer",
+            "renderMode": "billboard",
+            "texture": "vfx/sprites/ring.png",
+            "blend": "additive"
+          }
+        ]
+      },
+      "colorRole": "accent"
+    },
+    "spores": {
+      "name": "Spores",
+      "type": "particles",
+      "order": 5,
+      "start": 0,
+      "duration": 3.6,
+      "placement": {
+        "position": [0, 0.4, 0]
+      },
+      "inline": {
+        "version": 1,
+        "duration": 3.6,
+        "looping": true,
+        "prewarm": true,
+        "simulationMode": "analytic",
+        "maxParticles": 96,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 1.2,
+              "constantMax": 2.2
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 0.1,
+              "constantMax": 0.6
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.04,
+              "constantMax": 0.11
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 30.556
+          },
+          {
+            "type": "shape",
+            "shape": "hemisphere",
+            "radius": 1.5,
+            "scale": [1, 0.6, 1]
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 1],
+                  [0.7, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 0, 3.3333, 3.3333],
+                [0.3, 1, 0, 0],
+                [1, 0, -1.4286, -1.4286]
+              ]
+            }
+          },
+          {
+            "type": "renderer",
+            "renderMode": "billboard",
+            "texture": "vfx/sprites/glow.png",
+            "blend": "additive"
+          }
+        ]
+      },
+      "colorRole": "accent"
+    }
+  },
+  "preview": {
+    "camera": {
+      "target": [0, 1.2, 0],
+      "yaw": 25.8,
+      "pitch": 21.2,
+      "distance": 9.5
+    },
+    "look": "look/cel_shade"
+  },
+  "library": {
+    "id": "aura/venom_mire",
+    "name": {
+      "en": "Venom Mire",
+      "ja": "毒の沼"
+    },
+    "tags": ["aura", "poison", "zone", "ground", "loop", "gas"],
+    "synonyms": ["poison pool", "toxic swamp", "acid puddle", "miasma", "hazard zone", "poison area"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "renamed; constants ported"
+    }
+  }
+}

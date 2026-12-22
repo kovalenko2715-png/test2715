@@ -1,0 +1,132 @@
+{
+  "format": "jasperengine.vfx.layerPreset",
+  "version": 1,
+  "library": {
+    "id": "spark_burst",
+    "name": {
+      "en": "Spark Burst",
+      "ja": "火花の爆発"
+    },
+    "tags": ["particles", "sparks", "impact", "burst"],
+    "synonyms": ["sparks", "spark spray", "hit sparks"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "A4 4.3 Spark burst as Analytic S20 modules: count 130-210 -> 170, outward speed [2-4, 6-11] -> [3, 8.5], gravity 2.5-9 -> 5.8 as a constant force, drag 1.3-3.6 -> 2.4, size [.03, .1] shrinking (down), stretch .045-.05 as Stretched Billboard speed scale .05, life [.35, .95] (presets.js:205, :245); the streak sprite is the built-in vfx/sprites/streak.png"
+    }
+  },
+  "layer": {
+    "name": "Spark Burst",
+    "type": "particles",
+    "start": {
+      "at": "impact"
+    },
+    "duration": 0.1,
+    "placement": {
+      "position": [0, 1.2, 0]
+    },
+    "colorRole": "accent",
+    "inline": {
+      "version": 1,
+      "duration": 1,
+      "looping": false,
+      "simulationMode": "analytic",
+      "maxParticles": 256,
+      "modules": [
+        {
+          "type": "main",
+          "startLifetime": {
+            "mode": "twoConstants",
+            "constant": 0.35,
+            "constantMax": 0.95
+          },
+          "startSpeed": {
+            "mode": "twoConstants",
+            "constant": 3,
+            "constantMax": 8.5
+          },
+          "startSize": {
+            "mode": "twoConstants",
+            "constant": 0.06,
+            "constantMax": 0.2
+          },
+          "startColor": [1, 1, 1, 1]
+        },
+        {
+          "type": "emission",
+          "rateOverTime": 0,
+          "bursts": [
+            {
+              "time": 0,
+              "count": 170
+            }
+          ]
+        },
+        {
+          "type": "shape",
+          "shape": "sphere",
+          "radius": 0.1
+        },
+        {
+          "type": "limitVelocity",
+          "dampen": 0,
+          "drag": 2.4,
+          "multiplyBySize": false
+        },
+        {
+          "type": "forceOverLifetime",
+          "y": -5.8,
+          "space": "world"
+        },
+        {
+          "type": "colorOverLifetime",
+          "color": {
+            "mode": "gradient",
+            "gradient": {
+              "colorKeys": [
+                [0, 1, 1, 1],
+                [1, 1, 1, 1]
+              ],
+              "alphaKeys": [
+                [0, 1],
+                [0.7, 1],
+                [1, 0]
+              ]
+            }
+          }
+        },
+        {
+          "type": "sizeOverLifetime",
+          "size": {
+            "mode": "curve",
+            "curve": [
+              [0, 1, -1, -1],
+              [1, 0, -1, -1]
+            ]
+          }
+        },
+        {
+          "type": "renderer",
+          "renderMode": "stretchedBillboard",
+          "speedScale": 0.1,
+          "lengthScale": 1,
+          "texture": "vfx/sprites/streak.png",
+          "blend": "additive"
+        }
+      ]
+    }
+  },
+  "gradients": {
+    "accent": {
+      "colorKeys": [
+        [0, 1, 1, 1],
+        [0.22, 0.561, 0.953, 1],
+        [0.6, 0.184, 0.49, 1],
+        [1, 0.082, 0.133, 0.722]
+      ],
+      "alphaKeys": []
+    }
+  }
+}

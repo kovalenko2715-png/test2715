@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "name": "world",
+  "next_value": 3,
+  "next_id": 10,
+  "values": [
+    {"value": 1, "name": "Solid", "color": "#8a6a3f", "collision": "solid"},
+    {"value": 2, "name": "Water", "color": "#3a6fd8", "collision": "sensor"}
+  ],
+  "layers": [
+    {"name": "Walls", "tileset": {"path": "assets/tiles/world.tileset", "guid": "dc762ce27265253eeef254f9ed9e2d73"}, "outside": "extend", "groups": [
+      {"name": "Ground", "color": "#8a6a3f", "template": {"name": "block_3x3", "origin": [0, 0], "value": "Solid"}, "rules": [
+        {"id": 0, "salt": 2317251047, "piece": "corner_ne", "pattern": [". !Solid .", ". Solid !Solid", ". . ."], "tiles": [2]},
+        {"id": 1, "salt": 2024745183, "piece": "corner_nw", "pattern": [". !Solid .", "!Solid Solid .", ". . ."], "tiles": [0]},
+        {"id": 2, "salt": 3743859830, "piece": "corner_se", "pattern": [". . .", ". Solid !Solid", ". !Solid ."], "tiles": [10]},
+        {"id": 3, "salt": 2996753286, "piece": "corner_sw", "pattern": [". . .", "!Solid Solid .", ". !Solid ."], "tiles": [8]},
+        {"id": 4, "salt": 2340411532, "piece": "edge_e", "pattern": [". . .", ". Solid !Solid", ". . ."], "tiles": [6]},
+        {"id": 5, "salt": 945440351, "piece": "edge_n", "pattern": [". !Solid .", ". Solid .", ". . ."], "tiles": [1]},
+        {"id": 6, "salt": 3039640832, "piece": "edge_s", "pattern": [". . .", ". Solid .", ". !Solid ."], "tiles": [9]},
+        {"id": 7, "salt": 675173204, "piece": "edge_w", "pattern": [". . .", "!Solid Solid .", ". . ."], "tiles": [4]},
+        {"id": 8, "salt": 3451695141, "piece": "full", "pattern": ["Solid"], "tiles": [5]}
+      ]}
+    ]},
+    {"name": "Decor", "tileset": {"path": "assets/tiles/world.tileset", "guid": "dc762ce27265253eeef254f9ed9e2d73"}, "outside": "extend", "groups": [
+      {"name": "Grass", "rules": [
+        {"id": 9, "salt": 3231331777, "pattern": [". _ .", ". Solid .", ". . ."], "tiles": [12], "alpha": 0.75}
+      ]}
+    ]}
+  ]
+}

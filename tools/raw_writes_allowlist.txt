@@ -1,0 +1,75 @@
+# Writes that stay raw on purpose (tools/check_raw_writes.py, docs/data-safety.md).
+# <path> :: <code fragment found on the line> :: <reason>
+
+# append-only logs: a crash loses at most the last lines, never earlier ones
+editor/cli/CommandLine.cpp :: std::ofstream out(log, std::ios::app); :: hook log, append-only
+editor/window/TerrainEditWindow.cpp :: std::ofstream out(jasperengine::editor::FileUtils::pathFromUtf8(log), std::ios::app); :: T1 R39 JASPER_TERRAIN_STROKE_LOG, a test-only append-only log of mouse strokes
+editor/mcp/McpCallLog.cpp :: std::ofstream out; :: S99 R18 MCP call log (JASPER_MCP_LOG, Log Calls To File): append-only JSON lines written by its background thread and rotated to <path>.1; a crash loses at most the last unflushed lines, and a failed write turns the log off
+
+# not a document
+editor/AppSettings.cpp :: std::ofstream f(probe); :: write probe of the settings directory, removed at once
+editor/Project.cpp :: std::ofstream probe(file, std::ios::binary | std::ios::app); :: asset-root preflight: opens a file the change will rewrite for appending to learn it is writable, writes nothing
+editor/htmlui/HttpClient.cpp :: std::ofstream out(config, std::ios::binary); :: private temporary curl config, removed after the request
+editor/vcs/SvnProvider.cpp :: std::ofstream out(file, std::ios::binary | std::ios::trunc); :: private temporary --targets list for one svn call, removed after it
+editor/vcs/SvnProvider.cpp :: std::ofstream out(messageFile, std::ios::binary | std::ios::trunc); :: private temporary commit message file for svn commit -F, removed after it
+editor/vcs/GitProvider.cpp :: std::ofstream out(file, std::ios::binary | std::ios::trunc); :: private temporary --pathspec-from-file list for one git call, removed after it
+editor/vcs/VcsEditorOps.cpp :: if (!fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec)) { :: the revert's backup copy of a file into the editor's internal folder, never a project document
+editor/util/EditorScripts.cpp :: fs::copy_file(built, copy, fs::copy_options::overwrite_existing, ec); :: S23 hot-reload copy of the C++ editor-script library under a unique generation name (build output, not a document)
+editor/Exporter.cpp :: std::ofstream(fs::path(path.string() + ".held")) :: the marker holdForTest writes next to the hold file a test names in JASPER_TEST_EXPORT_HOLD; no other run reaches it
+editor/platform/AndroidPackager.cpp :: std::ofstream out(path, std::ios::binary); :: SecretFile: a signing password's file in the package's work folder, created empty so it is owner-only before the secret goes in (a temporary sibling would hold it with default permissions), removed after the signing
+editor/platform/AndroidPackager.cpp :: std::ofstream out(path, std::ios::binary | std::ios::trunc); :: SecretFile: the same file, now owner-only, takes the secret
+editor/platform/WindowsSigning.cpp :: std::ofstream out(path, std::ios::binary); :: PasswordFile: osslsigncode's -readpass file in the build's work folder, created empty so it is owner-only before the password goes in (a temporary sibling would hold it with default permissions), removed after the signing
+editor/platform/WindowsSigning.cpp :: std::ofstream out(path, std::ios::binary | std::ios::trunc); :: PasswordFile: the same file, now owner-only, takes the password
+editor/recorder/RecorderSession.cpp :: void writeWavHeader(std::ofstream& out, uint32_t dataBytes) { :: the stream of the Sink's audio file below
+editor/recorder/RecorderSession.cpp :: std::ofstream wav; :: a movie's audio, streamed for the mux to a temporary sibling (every write checked) and its sizes patched at the end; FFmpeg's mux writes the movie and this file is removed, never published
+
+# output to a path the user named on the command line
+editor/App.cpp :: std::ofstream file(benchmarkOut); :: --benchmark-out report
+editor/cli/CommandLine.cpp :: std::ofstream file(options.docFile :: --doc output
+
+# a stream writer published atomically with io::publishFile
+editor/Exporter.cpp :: std::ofstream out(tempPath, std::ios::binary); :: resource pack streamed to resources.pak.tmp, then io::publishFile
+engine/core/physics/ConvexDecomposition.cpp :: std::ofstream out(temporary, :: hull cache entry under the cache's own temporary name (its cross-process cleanup reads them), then io::publishFile
+
+engine/core/audio/AudioCapture.cpp :: std::ofstream file; :: a capture's WAV, streamed to its temporary sibling with its sizes patched every second, then io::publishFile
+engine/core/audio/AudioCapture.cpp :: std::ofstream events; :: a capture's append-only log inside its session: a crash loses at most the last frame's lines
+engine/core/audio/AudioCapture.cpp :: std::ofstream levels; :: a capture's append-only log inside its session: a crash loses at most the last frame's lines
+engine/core/audio/AudioCapture.cpp :: void flushText(std::ofstream& file, :: the two logs above
+
+# export staging copies (S30 owns export staging and its swap)
+editor/Exporter.cpp :: fs::copy_file(exePath, producedPath :: export staging (S30)
+editor/Exporter.cpp :: fs::copy_file(from, to, fs::copy_options::overwrite_existing, copyError); :: export staging (S30): the engine tree mirrored for a compile
+editor/Exporter.cpp :: fs::copy_file(src, threadsDir :: export staging (S30): the pthreads web build (S06)
+editor/Exporter.cpp :: fs::copy_file(from / NativePlugins::PLUGIN_MANIFEST, to / NativePlugins::PLUGIN_MANIFEST, fs::copy_options::overwrite_existing, copyError); :: export staging (S103 R19): a plugin folder's plugin.yaml copied with its platform folders into the exported project
+editor/ExporterPrebuilt.cpp :: fs::copy_file(from, stagingDir / "plugins" / FileUtils::pathFromUtf8(file), fs::copy_options::overwrite_existing, ec); :: export staging (S30): the web native plugin scripts beside the prebuilt page
+editor/util/NativeExportAndroid.cpp :: fs::copy_file(from, workspaceDir / "app" / FileUtils::pathFromUtf8(file), fs::copy_options::overwrite_existing, copyError); :: export staging (S103 R22): a Gradle plugin config file into the exported app module
+editor/Exporter.cpp :: fs::copy_file(sdkRoot / "jasperengine.py" :: export staging (S30)
+editor/Exporter.cpp :: fs::copy_file(src / "shaderlib.h" :: export staging (S30)
+editor/Exporter.cpp :: fs::copy_file(resolveProjectFile(project, source), target :: export staging (S30)
+editor/Exporter.cpp :: if (!ec) fs::copy_file(source, target :: export staging (S30)
+editor/Exporter.cpp :: fs::copy_file(resolved, to, fs::copy_options::overwrite_existing, copyError); :: export staging (S30): a native plugin link's target copied where links cannot be made
+editor/Exporter.cpp :: fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec); :: export output (S30): a macOS build's plugin dylib in Frameworks/ beside its executable, as the build copies the executable itself
+editor/export/ExportFiles.cpp :: if (!ec) fs::copy_file(longPath(from), longPath(to), fs::copy_options::overwrite_existing, ec); :: export staging (S30): every copy of an export (exportfiles::copyFile), into its build tree or staging folder, never a project document
+editor/ExporterPrebuilt.cpp :: fs::copy_file(player->dir / "THIRD-PARTY-NOTICES.txt", contentDir :: prebuilt staging, as the icon above
+
+# zip import staging: a free <name>.importing folder, removed on failure and renamed to the target whole
+editor/hub/ProjectImporter.cpp :: std::ofstream* out; :: the sink of the extraction below
+editor/hub/ProjectImporter.cpp :: std::ofstream out(target, std::ios::binary | std::ios::trunc); :: a zip entry into importZip's .importing folder; the target is only reached by the final rename
+
+# the game's own file API (File::open for writing, used by scripts): it streams
+engine/core/io/File.cpp :: platformFopen(systemPath.c_str(), "w+b") :: File, the engine's public read/write file API used by game code
+
+# the media cache (a cache: a lost file is downloaded again)
+engine/core/media/MediaCache.cpp :: handle = _wfopen(pathOf(temp).c_str(), L"wb"); :: a download's meta, to a temporary renamed over it
+engine/core/media/MediaCache.cpp :: handle = std::fopen(temp.c_str(), "wb"); :: a download's meta, to a temporary renamed over it
+
+# "Optimize for streaming": InspectorVideo hands it a temporary it publishes over the file when done
+engine/core/media/Mp4Probe.cpp :: FilePtr out(fopen(outputPath.c_str(), "wb")); :: the output is a temporary its caller publishes
+editor/export/ExporterAndroid.cpp :: fs::copy_file(it->path(), target, fs::copy_options::overwrite_existing, ec); :: export staging (S103 R6): the Android content merged into the build cache, a staging folder rewritten every build
+editor/export/ExporterAndroid.cpp :: fs::copy_file(library, symbols / library.filename(), fs::copy_options::overwrite_existing, ec); :: export staging (S103 R5): the unstripped library copied into the build tree's symbols/, which keepBuildSymbols copies on
+
+# a toolchain install (editor/toolchains): written into a temporary sibling folder that one rename puts in place complete
+editor/toolchains/ToolchainArchive.cpp :: std::ofstream out(target, std::ios::binary | std::ios::trunc); :: an archive entry unpacked into the install's temporary folder, renamed into place whole or removed
+editor/toolchains/ToolchainArchive.cpp :: if (fs::is_regular_file(source, ec) && fs::copy_file(source, link, fs::copy_options::overwrite_existing, ec)) return true; :: Windows without symlink rights: a link's target copied, inside the install's temporary folder
+editor/toolchains/Toolchains.cpp :: fs::copy_file(files[i], temp / "downloads" / FileUtils::pathFromUtf8(archives[i]->file), fs::copy_options::overwrite_existing, ec); :: a verified download staged in the emsdk install's temporary folder, removed before it is renamed into place
+editor/toolchains/Toolchains.cpp :: fs::copy_file(response.bodyFile, bootstrapper, fs::copy_options::overwrite_existing, ec); :: the Visual Studio bootstrapper into a private temporary folder, run once and removed

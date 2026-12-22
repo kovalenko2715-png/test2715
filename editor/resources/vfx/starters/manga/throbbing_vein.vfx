@@ -1,0 +1,485 @@
+{
+  "format": "jasperengine.vfx",
+  "version": 1,
+  "guid": "b955933b78cf453e9fd77ce3b6fff6e2",
+  "duration": 2.8,
+  "seed": 1,
+  "markers": {
+    "impact": 0.2
+  },
+  "gradients": {
+    "main": {
+      "colorKeys": [
+        [0, 1, 1, 1],
+        [1, 1, 1, 1]
+      ],
+      "alphaKeys": []
+    },
+    "smoke": {
+      "colorKeys": [
+        [0, 0.91, 0.91, 0.91],
+        [0.5, 0.69, 0.69, 0.69],
+        [1, 0.478, 0.478, 0.478]
+      ],
+      "alphaKeys": []
+    }
+  },
+  "layers": {
+    "tensionLines": {
+      "name": "Tension Lines",
+      "type": "overlay",
+      "order": 0,
+      "start": {
+        "at": "impact",
+        "offset": -0.05
+      },
+      "duration": 2.5,
+      "placement": {
+        "position": [0, 1.75, 0]
+      },
+      "color": [0.106, 0.102, 0.133],
+      "opacity": 0.9,
+      "visibilityCurve": [
+        [0, 0, 12.5, 12.5],
+        [0.08, 1, 0, 0],
+        [0.85, 1, 0, 0],
+        [1, 0, -6.6667, -6.6667]
+      ],
+      "density": 170,
+      "thickness": 0.4,
+      "innerRadius": 0.85,
+      "innerVariation": 0.3,
+      "skip": 0.3,
+      "boilRate": 8,
+      "anchor": "world"
+    },
+    "tremble": {
+      "name": "Tremble",
+      "type": "screen",
+      "order": 1,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 2.3,
+      "flashColor": [1, 1, 1],
+      "flashAmount": 0,
+      "shakeAmplitude": 0.02,
+      "shakeFrequency": 16,
+      "shakeCurve": [
+        [0, 0, 10, 10],
+        [0.1, 1, 0, 0],
+        [0.85, 1, 0, 0],
+        [1, 0, -6.6667, -6.6667]
+      ]
+    },
+    "steam": {
+      "name": "Steam",
+      "type": "particles",
+      "order": 2,
+      "start": {
+        "at": "impact",
+        "offset": 0.1
+      },
+      "duration": 1.5,
+      "placement": {
+        "position": [0, 1.95, 0]
+      },
+      "inline": {
+        "version": 1,
+        "duration": 1,
+        "looping": true,
+        "simulationMode": "analytic",
+        "maxParticles": 8,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 0.6,
+              "constantMax": 1
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 0.9,
+              "constantMax": 1.8
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.32,
+              "constantMax": 0.64
+            },
+            "startRotation": {
+              "mode": "twoConstants",
+              "constant": 0,
+              "constantMax": 360
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 7.2727
+          },
+          {
+            "type": "shape",
+            "shape": "cone",
+            "radius": 0.12,
+            "angle": 38
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 1],
+                  [0.6, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 0.3, 1.75, 1.75],
+                [0.4, 1, 0, 0],
+                [1, 1, 0, 0]
+              ]
+            }
+          },
+          {
+            "type": "renderer",
+            "renderMode": "billboard",
+            "texture": "vfx/sprites/smoke.png",
+            "blend": "alpha"
+          }
+        ]
+      },
+      "colorRole": "smoke"
+    },
+    "angerVein": {
+      "name": "Anger Vein",
+      "type": "particles",
+      "order": 3,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.1,
+      "placement": {
+        "position": [0.5, 1.95, 0.3]
+      },
+      "inline": {
+        "version": 1,
+        "duration": 1,
+        "looping": false,
+        "simulationMode": "analytic",
+        "maxParticles": 1,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": 2.3,
+            "startSpeed": 0,
+            "startSize": 0.72,
+            "startRotation": 45,
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 0,
+            "bursts": [
+              {
+                "time": 0,
+                "count": 1
+              }
+            ]
+          },
+          {
+            "type": "shape",
+            "shape": "sphere",
+            "radius": 0
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 1],
+                  [0.7, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 0, 16.6667, 16.6667],
+                [0.06, 1, 0, 0],
+                [0.2, 0.78, 0, 0],
+                [0.32, 1, 0, 0],
+                [0.46, 0.78, 0, 0],
+                [0.58, 1, 0, 0],
+                [0.72, 0.78, 0, 0],
+                [0.86, 1, 0, 0],
+                [1, 0, -7.1429, -7.1429]
+              ]
+            }
+          },
+          {
+            "type": "renderer",
+            "renderMode": "billboard",
+            "texture": "vfx/sprites/vein.png",
+            "blend": "additive"
+          }
+        ]
+      },
+      "colorRole": "main"
+    },
+    "secondVein": {
+      "name": "Second Vein",
+      "type": "particles",
+      "order": 4,
+      "start": {
+        "at": "impact",
+        "offset": 0.5
+      },
+      "duration": 0.1,
+      "placement": {
+        "position": [-0.48, 1.6, 0.35]
+      },
+      "inline": {
+        "version": 1,
+        "duration": 1,
+        "looping": false,
+        "simulationMode": "analytic",
+        "maxParticles": 1,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": 1.8,
+            "startSpeed": 0,
+            "startSize": 0.48,
+            "startRotation": {
+              "mode": "twoConstants",
+              "constant": 45,
+              "constantMax": 88
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 0,
+            "bursts": [
+              {
+                "time": 0,
+                "count": 1
+              }
+            ]
+          },
+          {
+            "type": "shape",
+            "shape": "sphere",
+            "radius": 0
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 1],
+                  [0.7, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 0, 16.6667, 16.6667],
+                [0.06, 1, 0, 0],
+                [0.2, 0.78, 0, 0],
+                [0.32, 1, 0, 0],
+                [0.46, 0.78, 0, 0],
+                [0.58, 1, 0, 0],
+                [0.72, 0.78, 0, 0],
+                [0.86, 1, 0, 0],
+                [1, 0, -7.1429, -7.1429]
+              ]
+            }
+          },
+          {
+            "type": "renderer",
+            "renderMode": "billboard",
+            "texture": "vfx/sprites/vein.png",
+            "blend": "additive"
+          }
+        ]
+      },
+      "colorRole": "main"
+    },
+    "sparks": {
+      "name": "Sparks",
+      "type": "particles",
+      "order": 5,
+      "start": {
+        "at": "impact",
+        "offset": 0.1
+      },
+      "duration": 1.95,
+      "placement": {
+        "position": [0, 1.75, 0]
+      },
+      "inline": {
+        "version": 1,
+        "duration": 1,
+        "looping": true,
+        "simulationMode": "analytic",
+        "maxParticles": 16,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 0.3,
+              "constantMax": 0.55
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 1,
+              "constantMax": 2.6
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.06,
+              "constantMax": 0.12
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 15
+          },
+          {
+            "type": "shape",
+            "shape": "sphere",
+            "radius": 0.5,
+            "radiusThickness": 0
+          },
+          {
+            "type": "limitVelocity",
+            "dampen": 0,
+            "drag": 3,
+            "multiplyBySize": false
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 1],
+                  [0.7, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 1, -1, -1],
+                [1, 0, -1, -1]
+              ]
+            }
+          },
+          {
+            "type": "renderer",
+            "renderMode": "stretchedBillboard",
+            "speedScale": 0.1,
+            "lengthScale": 1,
+            "texture": "vfx/sprites/streak.png",
+            "blend": "additive"
+          }
+        ]
+      },
+      "colorRole": "main"
+    },
+    "sfxMuka": {
+      "name": "SFX Muka",
+      "type": "lettering",
+      "order": 6,
+      "start": {
+        "at": "impact",
+        "offset": 0.1
+      },
+      "duration": 2.2,
+      "placement": {
+        "position": [-1.55, 2.35, 0]
+      },
+      "animation": "SFX",
+      "scale": 0.55,
+      "visibilityCurve": [
+        [0, 1, 0, 0],
+        [0.85, 1, 0, 0],
+        [1, 0, -6.6667, -6.6667]
+      ],
+      "jitterAmount": 0.06,
+      "jitterRate": 10,
+      "text": "ムカッ",
+      "template": "sfx/emote"
+    }
+  },
+  "preview": {
+    "camera": {
+      "target": [0, 1.45, 0],
+      "yaw": 20.1,
+      "pitch": 18.4,
+      "distance": 7.2
+    },
+    "figure": true,
+    "look": "look/manga_tone"
+  },
+  "library": {
+    "id": "manga/throbbing_vein",
+    "name": {
+      "en": "Throbbing Vein",
+      "ja": "怒りの青筋"
+    },
+    "tags": ["manga", "emote", "anger", "status", "comic", "monochrome", "sfx"],
+    "synonyms": ["anger mark", "angry", "irritated", "rage", "annoyed", "cross vein", "muka"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "renamed; constants ported"
+    }
+  }
+}

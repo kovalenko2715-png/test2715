@@ -1,0 +1,57 @@
+formatVersion: 12
+id: 9412
+name: Rotations v12
+scene:
+  backgroundColor: [0.25, 0.45, 0.65, 1]
+sceneType: scene_3d
+mainCamera: 0
+entities:
+  - type: Entity
+    entity: 1001
+    name: Turned
+    components:
+      transform:
+        position: [1, 2, 3]
+        rotation: [0.4823573, 0.1215465, -0.8648481, -0.0677909]
+        scale: [1, 1, 1]
+        billboardRotation: [0.9238795, 0, 0.3826834, 0]
+      rigidbody:
+        type: dynamic
+        inertiaTensorRotation: [0.9238795, 0, 0.3826834, 0]
+        colliders:
+          - type: box
+            position: [0, 0.5, 0]
+            rotation: [0.4823573, 0.1215465, -0.8648481, -0.0677909]
+            width: 1
+            height: 1
+            depth: 1
+      joint3d:
+        type: fixed
+        targetRotation: [0.4823573, 0.1215465, -0.8648481, -0.0677909]
+        motorTargetRotation: [0.9238795, 0, 0.3826834, 0]
+      rotationtween:
+        startRotation: [0.4823573, 0.1215465, -0.8648481, -0.0677909]
+        endRotation: [0.9238795, 0, 0.3826834, 0]
+      bone:
+        bindRotation: [0.4823573, 0.1215465, -0.8648481, -0.0677909]
+    children:
+      - type: Entity
+        entity: 1002
+        name: Rows
+        components:
+          transform:
+            position: [0, 0, 0]
+            rotation: [0.9238795, 0, 0.3826834, 0]
+            scale: [1, 1, 1]
+          instancedmesh:
+            instances:
+              - position: [0, 0, 0]
+                rotation: [0.4823573, 0.1215465, -0.8648481, -0.0677909]
+                scale: [1, 1, 1]
+  - type: Entity
+    entity: 1003
+    name: Sky
+    components:
+      skybox:
+        shaderUniforms:
+          rotation: [0.3, 0, 0, 0]

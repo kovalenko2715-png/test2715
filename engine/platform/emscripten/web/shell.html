@@ -1,0 +1,46 @@
+<!doctype html>
+<!-- (c) Eduardo Doria and contributors. SPDX-License-Identifier: MIT -->
+<!-- The page of a compiled web build (emcc --shell-file, engine/CMakeLists.txt): player.html's,
+     with Emscripten's script in place of the prebuilt loader and no markers (a build without
+     export-settings/apply.cmake shows it as it is). apply.cmake gives it the game's title and head,
+     and the favicon it links is the loading logo. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JasperEngine</title>
+<style>
+html, body { margin: 0; background: #1a1a1a; color: #ccc; font-family: sans-serif; }
+#canvas { display: block; margin: 0 auto; border: 0; padding: 0; outline: none; }
+#loading { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; pointer-events: none; }
+#logo { width: 128px; height: 128px; }
+#status:empty { display: none; }
+#status[data-failed] { color: #f66; }
+</style>
+</head>
+<body>
+<canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
+<div id="loading"><div id="status"></div></div>
+<script>
+// the page's icon as the loading logo: only a page that links one asks for the file
+(function () {
+    var icon = document.querySelector('link[rel="icon"]');
+    if (!icon) return;
+    var logo = document.createElement("img");
+    logo.id = "logo";
+    logo.alt = "";
+    logo.src = icon.href;
+    var loading = document.getElementById("loading");
+    loading.insertBefore(logo, loading.firstChild);
+})();
+var Module = {
+    canvas: document.getElementById("canvas"),
+    print: function (text) { console.log(text); },
+    printErr: function (text) { console.error(text); },
+    setStatus: function (text) { var status = document.getElementById("status"); if (status && !status.hasAttribute("data-failed")) status.textContent = text; },
+    onRuntimeInitialized: function () { Module.setStatus(""); var logo = document.getElementById("logo"); if (logo) logo.remove(); }
+};
+</script>
+{{{ SCRIPT }}}
+</body>
+</html>

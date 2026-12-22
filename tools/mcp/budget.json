@@ -1,0 +1,234 @@
+{
+    "_doc": [
+        "The MCP tool budget: the only place its limits live (S31 R21; rules in docs/mcp/conventions.md).",
+        "Gate: tools/mcp/tool_budget.py --check tools/mcp/budget.json (run by tools/mcp/tests/test_tool_budget.py).",
+        "A tool's size is len(name) + len(description) + len(compact JSON of its listed inputSchema), in characters.",
+        "default_listing: the core group, which every session lists. group_default: each other group unless groups",
+        "has an entry for it. tool_default: each tool unless exceptions has an entry (a higher limit for a tool that",
+        "predates the rule, or a lower cap a spec set). A spec that moves a tool into core records it in core_trades",
+        "with what core gave up for it, and the default listing must still fit.",
+        "guide: the agent guide (initialize.instructions = jasper://guide), in UTF-8 bytes: the whole text with its",
+        "generated tool groups section, and each '## ' section (the text before the first one counts as a section);",
+        "sections names a section's own limit. headroom_bytes: the whole text must stay that far under bytes, room",
+        "for the tool groups and digest lines later specs add. Area detail goes to docs/mcp/guide/<area>.md, never",
+        "into a raised limit or a smaller headroom. client_cut: the sections a client that keeps only the first chars",
+        "characters must still get whole (UTF-16 code units, as JavaScript counts), and the pointer the intro must carry."
+    ],
+    "default_listing": {
+        "chars": 99000,
+        "tools": 150
+    },
+    "group_default": {
+        "chars": 15000,
+        "tools": 12
+    },
+    "tool_default": 1500,
+    "guide": {
+        "bytes": 8192,
+        "headroom_bytes": 1500,
+        "section_bytes": 1500,
+        "sections": {},
+        "client_cut": {
+            "chars": 4096,
+            "sections": [
+                "(intro)",
+                "Addressing",
+                "The loop",
+                "Building scenes",
+                "Tool groups"
+            ],
+            "pointer": "read_file jasper://guide",
+            "reason": "Claude Code keeps the first 4096 characters of server instructions (CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH default, agent-authoring)"
+        }
+    },
+    "groups": {
+        "diagnostics": {
+            "chars": 6500,
+            "tools": 16,
+            "spec": "S06 (3 tools), S07 (4), S09 (4) and S28 (5) share it; 6500 chars: 6003 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims)"
+        },
+        "profiling": {
+            "chars": 5300,
+            "tools": 7,
+            "spec": "S15, profiler-attribution.md and cortao.md share seven tools. The profiler guard cases and ssao_inspect_game_visibility use 5277 characters after trimming the pass capture descriptions."
+        },
+        "voxels": {
+            "chars": 3500,
+            "tools": 4,
+            "spec": "T6 R66 (its 4 tools within 4,500 characters); 3500 chars: 3016 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims)"
+        },
+        "device": {
+            "chars": 1000,
+            "tools": 2,
+            "spec": "S56 (get_device_info and set_device_simulation within 1,500 characters; the tier table goes through set_project_settings); 1000 chars: 916 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims)"
+        },
+        "splines": {
+            "chars": 3000,
+            "tools": 12,
+            "spec": "S18 (within 6,000 characters); 3000 chars: 2761 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims)"
+        },
+        "scripting": {
+            "chars": 7500,
+            "tools": 13,
+            "spec": "S23's 12 (hot reload, script status and settings, editor menus, expressions, the graph tools), upstream's user_settings (PlayerPrefs, the scripts' saved data: no group fits it better; SYNC#4) and S95's edit_data_asset (Data Assets, the scripts' data classes); 6500 chars: 6400 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims); script-debugging adds list_debug_draws (eval cases guard_debug_draw_list, guard_debug_draw_off) and edit_breakpoints (guard_breakpoint_nearest_line), their text cut first (7585 to 7412 measured): 7500, up to the next 500"
+        },
+        "animation": {
+            "chars": 15500,
+            "tools": 13,
+            "spec": "S21's Animator tools, upstream's pose, Vertex Animation and lattice tools, and S77's check_animation and optimize_animation (R55): one tool more than the default count, so an agent reading clip quality need not enable two groups; mesh-space-rotation R34-R36 added fields, no tool (15,104 measured); 15500 chars: 15192 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims)"
+        },
+        "editor_ux": {
+            "chars": 15500,
+            "tools": 21,
+            "spec": "S24's 4 tools, BF1's find_ui_item, S25's 8 (search, commands, shortcuts, layouts, labels, saved searches, bookmarks), S26's 5 Scene view tools (pick_at, bookmarks, layout, measures, filters), upstream's place_with_physics and S08's get_inspector_layout (the Inspector's drawn rows; it reads the editor UI as find_ui_item does, so it stays in this group), and SYNC#4's configure_game_view (upstream ui-scaling-text and safe-area made the Game view toolbar's editor preferences a tool; out of core so the default listing fits, its options in jasper://docs/ui); 15500 chars: 15161 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims)"
+        },
+        "terrain": {
+            "chars": 14500,
+            "tools": 10,
+            "spec": "The one limit for T1-T5 (programme decision D17, T1 R74), lowered to the measured total plus 5 % when T4 lands: sculpt_terrain, set_terrain_maps, sample_terrain, T1's edit_terrain, visualize_terrain and export_terrain_heightmap, T2's generate_terrain and preview_noise_graph, T4's edit_terrain_world, and agent-authoring's edit_terrain_details; 14500 chars: 14180 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims)"
+        },
+        "particles": {
+            "chars": 10500,
+            "tools": 13,
+            "spec": "S20's 10 tools, upstream's import_unity_particles, and S91's preview_particle_effect and bake_particle_sheet (the bake follows bake_vertex_animation as a tool of its own: a preview's writes stay its save_path); 10000 chars: 9851 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims); 10500: 10127 measured with particle-limits-paths-skinned-shape's bindings (edit_particle_effect path_binding and skinned_mesh_renderer, preview_particle_effect path_endpoints and skinned_model; eval case particle_beam_between_objects) and get_particle_stats' instances, up to the next 500",
+            "reason": "R12's Bake Sprite Sheet writes two files as one undo step and runs as a job, as bake_vertex_animation does; folding it into preview_particle_effect would make that read-only tool write, so the 13th tool is the bake"
+        },
+        "tilemaps": {
+            "chars": 4000,
+            "tools": 4,
+            "spec": "S50's edit_tileset and import_tilemap, S106's edit_tile_rules (S106 §6.1: under 12 tools and 15,000 characters; its check_level moved to core, scene-check-presets-build-content R18); 4000 chars: 3873 measured on the S106 gate (branch s104/gateb, with the importer's levels, auto_layers, prefabs and upgrade), up to the next 500"
+        },
+        "rendering_fx": {
+            "chars": 9000,
+            "tools": 13,
+            "spec": "S10-S13's 11 tools, and docs/specs/scene-rendering-controls.md's edit_post_processing_profile and edit_decals (D10); 9000 chars: 8529 measured on feat/scene-rendering-controls, up to the next 500",
+            "reason": "a Post-processing Profile is a project asset edited by many operations (from, set, clear) as one undo step, as edit_fog_profile is; runtime decals are Play-only spawn, list and remove calls no existing tool takes"
+        }
+    },
+    "exceptions": {
+        "set_model_import_settings": {
+            "limit": 1797,
+            "reason": "S94 F40/F43: the normals, tangents, smoothness source and rest pose settings of the Model Importer, each a settings key of the one import tool (1681 measured + 5 %); lowered to the 1737 measured on main 50a86847a4 (the ratchet after the trains and #163's trims); raised to the 1798 measured with #95's scale_factor key (Unity's Scale Factor, a key of the same tool rather than a tool of its own); 1797 since S105 R77 opened settings (additionalProperties true) so the handler's generate_lightmap_uvs passes the CLI's check unlisted"
+        },
+        "configure_game_view": {
+            "limit": 1762,
+            "reason": "script-debugging R39: debug_draw and event_lines (the Game view's Gizmos toggle and its Event Lines; eval cases guard_debug_draw_gizmos_hidden and guard_events_trace), two bare booleans with no description, 1682 measured; physics-gameplay-volumes R26's physics_debug_color (the Physics debug view's Color By, a key of the toolbar tool that holds physics_debug; eval case guard_physics_debug_by_material), 1762 measured; before: input-device-awareness R27: its input_scheme (the Game view's Input Scheme menu: auto, or a scheme forced at Play start) on the toolbar tool that holds Simulate Touch; 1499 before, 1620 measured (eval case guard_input_scheme_forced); lowered to the 1617 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
+        },
+        "query_physics": {
+            "limit": 1720,
+            "reason": "physics-gameplay-volumes R31: mode trajectory (a launch solved and its arc swept, Edit mode too) on the query tool rather than a new one: the description's trajectory clause (eval case bad_launch_pad_jump) and its to, speed, arc, flight_time and entity (guard_trajectory_out_of_reach); the velocity input cut (Lua predictTrajectory sweeps a given velocity); 1720 measured"
+        },
+        "control_animator": {
+            "limit": 1547,
+            "reason": "#556 (owner decision 2026-12-08): trigger_max_age (0: a trigger for the next update only) on the tool that sets triggers, instead of a tool of its own; 1489 before, 1602 with it, 1547 after cutting what the schema already lists (play's state, montage's keys) from the description (eval case guard_animator_trigger_next_update)"
+        },
+        "check_animation": {
+            "limit": 1579,
+            "reason": "S77's tool (1382) plus mesh-space-rotation R36's layer_blend check: its enum entry, a free-form layer_blend (the handler checks its members, jasper://docs/animator names them), limits.layer_twist_deg and a sentence, instead of a 14th tool in the animation group (R40); 1579 measured"
+        },
+        "visualize_navigation": {
+            "limit": 1694,
+            "reason": "S74 path filter (agent_type, area_mask) and S75 R33 (frame, island / tile colours, slope and tile label flags, GameObject path ends, the Game view screenshot): 1642 measured + 5 %; lowered to the 1694 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
+        },
+        "set_scene_camera": {
+            "limit": 1534,
+            "reason": "S26 (R17-R21): the Scene view camera's projection, ortho size, axis view, Frame All and Scene Camera settings (field of view, clip planes, speed, easing, ...) on the one camera tool agents already use; lowered to the 1585 measured on main 50a86847a4 (the ratchet after the trains and #163's trims); lowered to the 1537 measured after #64's duration and trimmed parameter notes; 1534 measured with #648's orbit note in the same description (the stacked tip)"
+        },
+        "place_with_physics": {
+            "limit": 2735,
+            "reason": "upstream (Physics Placement), predates its merge into oe-port: 3609 with S31's schema conventions until upstream round 3 moved its per-argument texts to jasper://docs/physics (2890 measured, nested objects still say additionalProperties); lowered to the 2735 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
+        },
+        "synthesize_texture": {
+            "limit": 2103,
+            "reason": "upstream (Texture Synthesis), predates its merge into oe-port: 3519 with S31's schema conventions until upstream round 3 moved its per-argument texts to jasper://docs/texture-synthesis (2341 measured, nested objects still say additionalProperties); lowered to the 2103 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
+        },
+        "edit_animation": {
+            "limit": 3555,
+            "reason": "grandfathered by S31: 2699 chars when the limits were set, +5%; 3340 measured on the round-1 upstream sync, 3494 on round 2 (upstream's .anim clip mode on the same tool: clip, create, tracks by path, keys, events, cheaper than a second tool); 3578 with refs typed integer|string again (the CLI tells ids from names by it), 3606 with its free-form key items saying so (S31 conventions); 3566 with S77's root_motion (a free-form object; the guide names its members) paid for by a shorter clip sentence (the core listing had 3 characters left); 3613 with S94's create.unity and mirror_x (the Unity .anim import, extending this tool instead of a new core one), the core listing paid by a shorter guide pointer and create.humanoid's members left to the schema; 3574 once S94's merged packages put the core listing 38 over, by cutting two notes no eval case needs (scene mode's undo scope and audio actions without a clip); 3555 when S94 met S96 on main (the core listing 63 over), without \"audio: sound cues\" (the schema names the cue's keys) and with a shorter set_shader_uniform"
+        },
+        "sculpt_terrain": {
+            "limit": 2627,
+            "reason": "grandfathered by S31: 2571 chars when the limits were set, +5%; lowered to the 2627 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
+        },
+        "edit_tilemap": {
+            "limit": 2070,
+            "reason": "S31's grandfathered limit lowered by S50: 2070 chars when its ops moved to jasper://docs/tilemaps, +5%; lowered to the 2070 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
+        },
+        "assert_ui": {
+            "limit": 2020,
+            "reason": "grandfathered by S31: 2067 chars when the limits were set, +5% (tighter than its HTML UI cap 2400); 2031 measured after mcp-budget-trim cut wording (the craftsman merge took core over 99,000); 2020 once 'languages' left its description (no eval case needed it)"
+        },
+        "create_entity": {
+            "limit": 2141,
+            "reason": "grandfathered by S31: 1984 chars when the limits were set, +5%; 2196 measured on the upstream sync (upstream's types water, fluid_simulation, lattice); 2188 with Vapor's fog_zone and a trimmed description; 2187 with decal_projector and a trimmed description; 2182 with scene-rendering-controls' post_processing_volume and a trimmed description; 2141 with S107's text_3d and a trimmed description"
+        },
+        "set_sprite_frames": {
+            "limit": 1792,
+            "reason": "grandfathered by S31: 1977 chars when the limits were set, +5%; lowered to the 1792 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
+        },
+        "build_project": {
+            "limit": 1947,
+            "reason": "grandfathered by S31: 1879 chars when the limits were set, +5%; lowered to its size when Target Platforms cut its result field list; build-and-run-on-device added run_device and patch (core paid for them: run_build lost its result field list); 1951 measured after mcp-budget-trim cut the job sentence and what method already says (the craftsman merge took core over 99,000); 1931 measured once S98 cut 'Saves scenes first' (a build saves nothing); content-bundles R44 adds bundle (the export of a bundle is a build of the platform, so a parameter here rather than a tool), part paid by graphics_api, backends and build_jobs giving up text their names and errors carry: 1947 measured (core at 98,969 then)"
+        },
+        "send_input": {
+            "limit": 2000,
+            "reason": "grandfathered by S31: 1832 chars when the limits were set, +5% (tighter than its HTML UI cap 2030); 1980 measured with the text event's per_unit (unicode-text: typing one UTF-16 unit at a time, as Windows and Android deliver it; eval case guard_typing_utf16_units); +10 measured for the app actions hide|show (platform-lifecycle, eval case bad_app_hide); input-recorder-and-input-scripts' file parameter and shot, wait until, gamepad connect|disconnect and safe_area steps (eval cases guard_input_script_file, bad_input_ms_in_file) beside text-entry's app back and gamepad warp: 2000 measured after the description dropped what the play description and the event schema already say"
+        },
+        "create_particles": {
+            "limit": 1878,
+            "reason": "grandfathered by S31: 1799 chars when the limits were set, +5%; lowered to the 1878 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
+        },
+        "set_terrain_maps": {
+            "limit": 2717,
+            "reason": "grandfathered by S31: 1793 chars when the limits were set, +5%; 2280 measured on the upstream sync (upstream's Stochastic Tiling layers); 2369 with S11's hex_tiling and hex_rotation beside them; 2719 with agent-authoring's blend map slots (index, path) and Terrain Layer factors (uv_scale, uv_offset, tint, four factors); lowered to the 2717 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
+        },
+        "inspect_ui": {
+            "limit": 1687,
+            "reason": "grandfathered by S31: 1707 chars when the limits were set, +5% (tighter than its HTML UI cap 1956); 1687 measured after mcp-budget-trim cut what the detail and at parameters already say (the craftsman merge took core over 99,000)"
+        },
+        "play": {
+            "limit": 1668,
+            "reason": "grandfathered by S31 at 1555 chars (+5% = 1632); S24 added keep_changes (+154): 1709 when S31 merged S24; input-recorder-and-input-scripts' input (replay a .input.json from Play's start) beside project-test-runner's data, after both trimmed its description (that spec's budget rule); 1704 measured after mcp-budget-trim cut the job sentence (timeout_seconds and wait say it) and wording (the craftsman merge took core over 99,000); lowered to the 1681 measured on main 50a86847a4 (the ratchet after the trains and #163's trims); lowered to the 1677 measured with #653's owner/force and #507's render (the stacked tip of #644, #648, #649); lowered to the 1674 measured with #598's 'saves only your scenes' (owner decision 2026-12-08); replay-transport-and-benchmark's pause_at and pause_on_divergence (eval cases guard_replay_pause_at_marker, bad_replay_divergence_resume), paid for by trimming play's own text (the job sentence, the defaults the handler applies, shorter parameter notes): 1668 measured on the merge with main"
+        },
+        "wait": {
+            "limit": 1464,
+            "reason": "grandfathered by S31: 1534 chars when the limits were set, +5%; 1464 measured after mcp-budget-trim cut its result field list (the craftsman merge took core over 99,000)"
+        },
+        "create_ui_document": {
+            "limit": 1082,
+            "reason": "HTML UI cap (phase 4 §3.6.7 / phase 5 §3.13), tighter than the default; 1231 when S31 set the limits; lowered to the 1082 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
+        },
+        "import_files": {
+            "limit": 882,
+            "reason": "HTML UI cap (phase 4 §3.6.7 / phase 5 §3.13), tighter than the default; 882 when S31 set the limits; lowered to the 882 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
+        },
+        "list_ui_effects": {
+            "limit": 478,
+            "reason": "HTML UI cap (phase 4 §3.6.7 / phase 5 §3.13), tighter than the default; 535 when S31 set the limits; lowered to the 478 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
+        },
+        "set_ui_effect_time": {
+            "limit": 694,
+            "reason": "HTML UI cap (phase 4 §3.6.7 / phase 5 §3.13), tighter than the default; 269 when S31 set the limits; 694 measured on the upstream sync (upstream's fluid pointer_path and splats; its own cap was 750)"
+        },
+        "bake_vertex_animation": {
+            "limit": 1525,
+            "reason": "upstream round 3 (Vertex Animation Textures): one tool for bake, rebake, import and placement (preview, then the same arguments with output), its detail in jasper://docs/vertex-animation; upstream capped it at 2000 (1977 measured); 2075 with S31's schema conventions (place.crowd's nested objects say additionalProperties false). In the animation group, outside the default listing; lowered to the 1525 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
+        },
+        "check_level": {
+            "limit": 1112,
+            "reason": "S106 §6.1's cap for check_level (860 measured on the S106 gate); scene-check-presets-build-content R18 moved it to core with its scopes and fixes (only, epsilon, fix, output) and the scene rules: 1112 measured"
+        },
+        "bake_lighting": {
+            "limit": 1613,
+            "reason": "Baked probes and indirect R54 keeps the eight settings and reflection probe controls on one tool. The listing uses 1613 characters including the two baked AO routes."
+        }
+    },
+    "core_trades": [
+        {
+            "tool": "check_level",
+            "spec": "scene-check-presets-build-content R18",
+            "chars": 1112,
+            "trimmed": "result-field lists and examples out of core descriptions (docs/mcp/conventions.md: descriptions hold no result field lists or examples): get_asset_info, get_animation, get_prefab_info, get_play_state, get_scene_settings, list_shaders, prefab_overrides, import_files, write_file, wait, eval_lua, preview_animation, set_scene_settings, screenshot; about 1,480 characters, which also pays copy_component's save_preset/exclude and paste_component's preset/exclude"
+        }
+    ]
+}

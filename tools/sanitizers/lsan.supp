@@ -1,0 +1,43 @@
+# LSAN suppressions (tools/build.sh passes this file in LSAN_OPTIONS; docs/testing.md, "Sanitizers").
+# (tools/run-sanitizer-tests.sh with SAN_LEAKS=1 uses it too.)
+# Only third-party code may be listed: Mesa (llvmpipe, lavapipe), X11, fontconfig and the vendored
+# libraries under libs/ and engine/libs/. Engine and editor code is never suppressed: fix it.
+# Every entry has a comment line above it giving the reason.
+
+# PulseAudio's client context, created by miniaudio's (SoLoud's backend) device probe: the
+# library keeps it for the process
+leak:libpulse.so
+leak:pa_context_new_with_proplist
+# the same context's internals, reported as indirect leaks whose stacks end in PulseAudio's common
+# library (built without frame pointers, so the unwinder never reaches libpulse.so or our code)
+leak:libpulsecommon
+
+# a shared library's constructors run by the dynamic loader (elf/dl-init.c), from a module
+# without symbols ("<unknown module>": the GL driver Xvfb's Mesa loads). It also covers the
+# engine library's static initialisers, which only allocate once per process
+leak:dl-init.c
+
+# LuaBridge's error-category strings when a Lua error unwinds through a C++ binding: Lua is built
+# as C and raises with longjmp, which skips the destructors of the C++ frames it crosses
+leak:luabridge::detail::ErrorCategory::message
+
+# Jolt's job threads: JoltShapeBuilder::sharedPhysicsJobSystem() is a process-lifetime pool by
+# design (never stopped); the std::thread states of its running workers are not referenced from
+# anywhere LeakSanitizer scans
+leak:JPH::JobSystemThreadPool::StartThreads
+
+# Not suppressed, still reported (known, left for their own fixes):
+# - exit-time ownership: objects held by raw pointers in process-lifetime statics that are never
+#   closed (the tests' static headless Projects with their scenes' SceneRenders, CommandHandle's
+#   histories, the editor App's ProjectWindow thumbnail thread).
+# - the editor tests' own: LogListenerTest's removal tests, CompatTest's removeComputedValues,
+#   TerrainOverlayTest's overlayTerrain, and what FFmpegBackend::reloadForTesting, TextureData::
+#   loadSvgTexture and TextureData::loadTexture's stb_image buffer under HttpTransfer::finish
+#   (HttpTest) keep, and a procmat bake's ownership cycle (PassPlan, GraphBake; only indirect
+#   leaks, ProceduralMaterialWindowTest). With those above, 25 of the editor tests' 802 suites end
+#   in a LeakSanitizer report when each runs alone.
+# - Jolt or stb_image frames in a report do not make it third-party: those allocations hang off the
+#   engine's leaked scenes and textures above.
+# libjack's static initialiser's allocations are not listed: miniaudio's probe unloads the library,
+# so they come from "<unknown module>" and no entry can match them. engine/tests/support/
+# TestMain.cpp keeps it loaded under ASan instead.

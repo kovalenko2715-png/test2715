@@ -1,0 +1,336 @@
+{
+  "format": "jasperengine.vfx",
+  "version": 1,
+  "guid": "45d8ad85fbdf445cbc57a0a1a6707e9e",
+  "duration": 4,
+  "loop": true,
+  "seed": 1,
+  "paths": {
+    "axis": {
+      "template": "rise",
+      "height": 2.2,
+      "base": 0.1
+    },
+    "crossing": {
+      "knots": [
+        [-3.6, 0, 1.7],
+        [3.6, 0, 1.7]
+      ],
+      "type": "catmullRom"
+    }
+  },
+  "gradients": {
+    "main": {
+      "colorKeys": [
+        [0, 0.024, 0.196, 0.227],
+        [0.4, 0.071, 0.647, 0.58],
+        [0.75, 0.498, 0.953, 0.847],
+        [1, 1, 0.976, 0.878]
+      ],
+      "alphaKeys": []
+    },
+    "accent": {
+      "colorKeys": [
+        [0, 1, 1, 1],
+        [0.5, 0.498, 0.953, 0.847],
+        [1, 0.071, 0.647, 0.58]
+      ],
+      "alphaKeys": []
+    }
+  },
+  "layers": {
+    "seal": {
+      "name": "Seal",
+      "type": "mesh",
+      "order": 0,
+      "start": 0,
+      "duration": 4,
+      "placement": {
+        "position": [0, 0.03, 0]
+      },
+      "shape": "disc",
+      "size": [1.9, 1, 1.9],
+      "sizeCurve": [
+        [0, 0.5, 5, 5],
+        [0.1, 1, 0, 0],
+        [1, 1, 0, 0]
+      ],
+      "visibilityCurve": [
+        [0, 0, 10, 10],
+        [0.1, 1, 0, 0],
+        [0.88, 1, 0, 0],
+        [1, 0, -8.3333, -8.3333]
+      ],
+      "fadeStart": 0,
+      "fadeEnd": 0,
+      "pattern": "sigil",
+      "tiling": [9, 1],
+      "scroll": [0.1, 0],
+      "cutoff": 0,
+      "fill": 0,
+      "softness": 0.08,
+      "gradientSource": "life",
+      "intensity": 2.2,
+      "gradient": {
+        "colorKeys": [
+          [0, 0.498, 0.953, 0.847],
+          [1, 1, 0.914, 0.659]
+        ],
+        "alphaKeys": []
+      }
+    },
+    "shell": {
+      "name": "Ward Shell",
+      "type": "mesh",
+      "order": 1,
+      "start": 0,
+      "duration": 4,
+      "placement": {
+        "position": [0, 1.05, 0]
+      },
+      "shape": "sphere",
+      "size": [1.35, 1.35, 1.35],
+      "visibilityCurve": [
+        [0, 0, 10, 10],
+        [0.1, 1, 0, 0],
+        [0.88, 1, 0, 0],
+        [1, 0, -8.3333, -8.3333]
+      ],
+      "spin": 30,
+      "fresnel": 0.75,
+      "fresnelPower": 1.6,
+      "fadeStart": 0.05,
+      "fadeEnd": 0.05,
+      "pattern": "cells",
+      "tiling": [8, 4],
+      "scroll": [0.1, 0.15],
+      "contrast": 1.6,
+      "cutoff": 0.3,
+      "fill": 0.05,
+      "softness": 0.02,
+      "intensity": 1.8,
+      "gradient": "main"
+    },
+    "bands": {
+      "name": "Orbit Bands",
+      "type": "ribbon",
+      "order": 2,
+      "start": 0,
+      "duration": 4,
+      "placement": {
+        "path": "axis"
+      },
+      "mode": "full",
+      "width": 0.2,
+      "widthCurve": [
+        [0, 0, 2, 2],
+        [0.5, 1, 0, 0],
+        [1, 0, -2, -2]
+      ],
+      "tailErode": 0,
+      "visibilityCurve": [
+        [0, 0, 10, 10],
+        [0.1, 1, 0, 0],
+        [0.88, 1, 0, 0],
+        [1, 0, -8.3333, -8.3333]
+      ],
+      "strands": 3,
+      "helixRadius": 1.02,
+      "helixTurns": 1.4,
+      "helixSpin": 2.6,
+      "tiling": [3, 1],
+      "scroll": [1.6, 0],
+      "cutoff": 0.18,
+      "core": 0.7,
+      "intensity": 2.3,
+      "gradient": "main"
+    },
+    "threads": {
+      "name": "Counter Threads",
+      "type": "ribbon",
+      "order": 3,
+      "start": 0,
+      "duration": 4,
+      "placement": {
+        "path": "axis"
+      },
+      "mode": "full",
+      "width": 0.05,
+      "widthCurve": [
+        [0, 0, 2, 2],
+        [0.5, 1, 0, 0],
+        [1, 0, -2, -2]
+      ],
+      "tailErode": 0,
+      "visibilityCurve": [
+        [0, 0, 10, 10],
+        [0.1, 1, 0, 0],
+        [0.88, 1, 0, 0],
+        [1, 0, -8.3333, -8.3333]
+      ],
+      "strands": 4,
+      "helixRadius": 1.25,
+      "helixTurns": -1.1,
+      "helixSpin": -3.4,
+      "pattern": "none",
+      "cutoff": 0,
+      "fill": 1,
+      "core": 0.9,
+      "coreThreshold": 0.4,
+      "gradientSource": "life",
+      "intensity": 3,
+      "gradient": {
+        "colorKeys": [
+          [0, 1, 1, 1],
+          [1, 1, 0.914, 0.659]
+        ],
+        "alphaKeys": []
+      }
+    },
+    "orbiters": {
+      "name": "Orbiters",
+      "type": "particles",
+      "order": 4,
+      "start": 0,
+      "duration": 4,
+      "placement": {
+        "position": [0, 0.1, 0]
+      },
+      "inline": {
+        "version": 1,
+        "duration": 4,
+        "looping": true,
+        "prewarm": true,
+        "simulationMode": "analytic",
+        "maxParticles": 96,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 1.2,
+              "constantMax": 2.2
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 0,
+              "constantMax": 0.05
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.08,
+              "constantMax": 0.22
+            },
+            "startRotation": {
+              "mode": "twoConstants",
+              "constant": 0,
+              "constantMax": 360
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 37.5
+          },
+          {
+            "type": "shape",
+            "shape": "path",
+            "radius": 1.2,
+            "radiusThickness": 0.25,
+            "arcSpread": 1
+          },
+          {
+            "type": "velocityOverLifetime",
+            "y": 0.625,
+            "space": "world"
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 1],
+                  [0.7, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 0, 3.3333, 3.3333],
+                [0.3, 1, 0, 0],
+                [1, 0, -1.4286, -1.4286]
+              ]
+            }
+          },
+          {
+            "type": "rotationOverLifetime",
+            "angularVelocity": 114.5916
+          },
+          {
+            "type": "followPath",
+            "travel": 0,
+            "orbit": 0.6494
+          },
+          {
+            "type": "renderer",
+            "renderMode": "billboard",
+            "texture": "vfx/sprites/star.png",
+            "blend": "additive"
+          }
+        ]
+      },
+      "path": "axis",
+      "colorRole": "accent"
+    },
+    "pillar": {
+      "name": "Passing Pillar",
+      "type": "occluder",
+      "order": 5,
+      "start": 0.3,
+      "duration": 3.4,
+      "placement": {
+        "path": "crossing",
+        "ease": "inOut"
+      },
+      "shape": "box",
+      "size": [0.75, 2.7, 0.75],
+      "alwaysOn": false
+    }
+  },
+  "preview": {
+    "camera": {
+      "target": [0, 1.2, 0],
+      "yaw": 16.0,
+      "pitch": 19.0,
+      "distance": 9.5
+    },
+    "figure": true,
+    "look": "look/anime_glow"
+  },
+  "library": {
+    "id": "shield/helix_aegis",
+    "name": {
+      "en": "Helix Aegis",
+      "ja": "螺旋の加護"
+    },
+    "tags": ["shield", "barrier", "ward", "helix", "teal", "loop"],
+    "synonyms": ["protective shield", "magic barrier", "force field", "guard aura", "spiral shield", "aegis"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "renamed; constants ported"
+    }
+  }
+}

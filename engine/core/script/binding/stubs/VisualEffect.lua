@@ -1,0 +1,17 @@
+---@meta _
+-- Hand-written shapes of VisualEffect.spawn's options (engine/core/script/binding/VisualEffectLua.cpp,
+-- docs/specs/VFX-visual-effects.md R31, R100), appended to the generated stubs. Guide: docs/visual-effect.md.
+
+---Options of VisualEffect.spawn; what is left out takes its default
+---@class VisualEffectSpawnOptions
+---@field position? Vector3 # where it plays (local to `parent` when given; default the origin)
+---@field rotation? Quaternion # its rotation (local to `parent` when given)
+---@field scale? number|Vector3 # its scale (default 1)
+---@field parent? GameObject # it follows this GameObject, plays in its scene and ends with it
+---@field scene? Scene # the scene it belongs to without a parent (default the main scene)
+---@field from? Vector3 # with `to`: the world points the effect's path lands on (Endpoints)
+---@field to? Vector3
+---@field path? string # the path id `from` and `to` bind (default the effect's first path)
+---@field seed? integer # a fixed seed (default a new one for each spawn)
+---@field overrides? table<string, number|Vector4|Vector3|Gradient> # exposed parameter values by name
+---@field exemptFromHitStop? boolean # keeps playing through a hit-stop

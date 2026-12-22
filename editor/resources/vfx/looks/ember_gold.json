@@ -1,0 +1,45 @@
+{
+  "format": "jasperengine.post_processing_preset",
+  "version": 1,
+  "id": "look/ember_gold",
+  "name": {
+    "en": "Ember Gold",
+    "ja": "エンバーゴールド"
+  },
+  "description": "Ember and gold: the picture mapped from dark ember to warm gold, a little contrast, a soft bloom and a vignette. One pass, the uber pass and the bloom chain.",
+  "tags": [
+    "gold",
+    "warm",
+    "fire"
+  ],
+  "provenance": "Look \"Ember gold\" of VFX.LAB js/presets.js (LOOKS) at 336b3a5, MIT, (c) 2026 Spellbound Labs: its values mapped onto this engine's post-processing for 8-bit targets",
+  "cost": {
+    "low": "heavy",
+    "medium": "moderate",
+    "high": "light",
+    "ultra": "light"
+  },
+  "settings": {
+    "tonemap": "neutral",
+    "dither_enabled": true,
+    "vignette_enabled": true,
+    "vignette_intensity": 0.4,
+    "vignette_smoothness": 1.0,
+    "vignette_roundness": 0.0,
+    "bloom_enabled": true,
+    "bloom_intensity": 0.8,
+    "bloom_threshold": 0.85,
+    "bloom_scatter": 0.68
+  },
+  "passes": [
+    {
+      "shader": "library:duotone",
+      "uniforms": {
+        "amount": 0.85,
+        "darkColor": "#120603",
+        "lightColor": "#FFD27A",
+        "contrast": 1.1
+      }
+    }
+  ]
+}

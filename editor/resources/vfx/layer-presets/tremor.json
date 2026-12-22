@@ -1,0 +1,35 @@
+{
+  "format": "jasperengine.vfx.layerPreset",
+  "version": 1,
+  "library": {
+    "id": "tremor",
+    "name": {
+      "en": "Tremor",
+      "ja": "微振動"
+    },
+    "tags": ["screen", "shake", "sustained", "rumble"],
+    "synonyms": ["rumble", "quake", "tremble"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "A4 4.3 Tremor (screen): no flash, shake .02-.03 -> .025 at 13-16 Hz -> 14.5, the envelope cv(0,0,.125,1,.85,1,1,0) between presets.js:583 and :622 on the shake curve; duration between them"
+    }
+  },
+  "layer": {
+    "name": "Tremor",
+    "type": "screen",
+    "start": 0,
+    "duration": 2.85,
+    "flashAmount": 0,
+    "shakeAmplitude": 0.025,
+    "shakeFrequency": 14.5,
+    "shakeCurve": [
+      [0, 0, 8, 8],
+      [0.125, 1, 0, 0],
+      [0.85, 1, 0, 0],
+      [1, 0, -6.6667, -6.6667]
+    ]
+  }
+}

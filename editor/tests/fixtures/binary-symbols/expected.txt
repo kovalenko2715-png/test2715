@@ -1,0 +1,27 @@
+# What the release-symbols check finds in each binary of this folder (make.sh makes them), read by both
+# of its front ends: BinarySymbolsTest (editor/export/BinarySymbols.cpp) and
+# tools/ci/check_stripped.py --self-test.
+#
+#   <file> <checked as> <format> <platform> <executable|library> <finding>...
+#
+# checked as: the file name the check is given (it picks the release-exports.txt lines of a library)
+# finding: clean; or symtab, debug, exports:<symbol> (one of the exports the list does not allow);
+#   malformed (not readable as a binary: format, platform and kind are then "-")
+
+elf-exe-clean                 game                        ELF     linux    executable  clean
+elf-exe-symbols               game                        ELF     linux    executable  symtab debug
+elf-exe-exports               game                        ELF     linux    executable  exports:engine_internal exports:main
+elf-android-arm64-clean.so    libjasperengine-android.so  ELF     android  library     clean
+elf-android-arm64-exports.so  libjasperengine-android.so  ELF     android  library     exports:engine_internal
+elf-android-arm64-exports.so  libc++_shared.so            ELF     android  library     clean
+elf-android-arm64-exports.so  libsdk.so                   ELF     android  library     clean
+elf-android-armv7-symbols.so  libjasperengine-android.so  ELF     android  library     symtab debug
+pe-clean.exe                  game.exe                    PE      windows  executable  clean
+pe-symbols.exe                game.exe                    PE      windows  executable  symtab debug
+pe-exports.exe                game.exe                    PE      windows  executable  exports:engine_internal
+pe-sdk.dll                    sdk.dll                     PE      windows  library     clean
+macho-clean                   game                        Mach-O  apple    executable  clean
+macho-symbols                 game                        Mach-O  apple    executable  symtab debug
+macho-exports                 game                        Mach-O  apple    executable  exports:_engine_internal exports:_main
+macho-universal-clean         game                        Mach-O  apple    executable  clean
+expected.txt                  expected.txt                -       -        -           malformed

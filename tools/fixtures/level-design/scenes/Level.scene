@@ -1,0 +1,697 @@
+formatVersion: 11
+guid: c98efdbf601ef43f7b194301e870761c
+id: 2886585923
+name: Level
+scene:
+  backgroundColor: [0.231, 0.298, 0.475, 1]
+  shadowQuality: auto
+  meshLodEnabled: true
+  meshLodThreshold: 1
+  depthPrepassEnabled: false
+  lightState: off
+  globalIlluminationIntensity: 0.1
+  globalIlluminationColor: [1, 1, 1]
+  litQuality: high
+  ambientLight2DIntensity: 1
+  ambientLight2DColor: [1, 1, 1]
+  ambientLight2DWithoutLights: true
+  shadow2DQuality: low
+  ssaoEnabled: false
+  ssaoRadius: 0.5
+  ssaoIntensity: 1
+  ssaoBias: 0.025
+  ssrEnabled: false
+  ssrMaxDistance: 8
+  ssrThickness: 0.5
+  ssrMaxSteps: 48
+  ssrIntensity: 1
+  ssrBlur: 0
+  gravity2D: [0, -9.81]
+  gravity3D: [0, -9.81, 0]
+  fixedResolutionEnabled: false
+  fixedResolutionWidth: 640
+  fixedResolutionHeight: 360
+  fixedResolutionFilter: nearest
+  enableUIEvents: not_set
+sceneType: scene_2d
+mainCamera: 1001
+shaderKeys:
+  - type: mesh
+    properties: 18014398509745153
+  - type: mesh
+    properties: 18014398509745155
+  - type: mesh
+    properties: 18015498021372929
+  - type: mesh
+    properties: 18015498021372931
+  - type: blit
+  - type: blit
+    properties: 4096
+prefabs:
+  - path: prefabs/Crate.prefab
+    guid: 37d1a552188f6cc1c0cc70a5d15ed9ac
+entities:
+  - type: Entity
+    entity: 1001
+    name: Level Camera
+    components:
+      transform:
+        position: [0, 0, 1]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      camera:
+        enabled: true
+        type: camera_ortho
+        cullingMask: 4294967295
+        target: [0, 0, 0]
+        up: [0, 1, 0]
+        yfov: 0.75
+        nearClip: -10
+        farClip: 10
+        renderToTexture: false
+        transparentSort: false
+        depthTest: false
+        useTarget: false
+        autoResize: true
+        framebufferWidth: 512
+        framebufferHeight: 512
+        framebufferFilter: linear
+  - type: Entity
+    entity: 1003
+    name: World
+    components:
+      transform:
+        position: [0, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      levelworld:
+        layout: free
+        cellSize: [320, 180]
+        spacing: 0
+        streaming: off
+        neighbourSteps: 1
+        focus:
+          []
+        confineCamera: false
+    children:
+      - type: Entity
+        entity: 1004
+        name: A
+        components:
+          transform:
+            position: [0, 0, 0]
+            rotation: [1, 0, 0, 0]
+            scale: [1, 1, 1]
+            visible: true
+            billboardRotation: [1, 0, 0, 0]
+            billboard: false
+            fakeBillboard: false
+            cylindricalBillboard: false
+          level:
+            size: [320, 192]
+            depth: 0
+            color: [0.37, 0.63, 0.31, 1]
+        children:
+          - type: Entity
+            entity: 1006
+            name: Cave
+            components:
+              transform:
+                position: [0, 0, 0]
+                rotation: [1, 0, 0, 0]
+                scale: [1, 1, 1]
+                visible: true
+                billboardRotation: [1, 0, 0, 0]
+                billboard: false
+                fakeBillboard: false
+                cylindricalBillboard: false
+              grid:
+                layout: rectangle
+                cellSize: [16, 16]
+                cellGap: [0, 0]
+                plane: xy
+                staggerAxis: y
+                staggerIndex: odd
+            children:
+              - type: Entity
+                entity: 1007
+                name: Values
+                components:
+                  transform:
+                    position: [0, 0, 0]
+                    rotation: [1, 0, 0, 0]
+                    scale: [1, 1, 1]
+                    visible: true
+                    billboardRotation: [1, 0, 0, 0]
+                    billboard: false
+                    fakeBillboard: false
+                    cylindricalBillboard: false
+                  mesh:
+                    enabled: true
+                    submeshes:
+                      - material:
+                          baseColorFactor: [1, 1, 1, 1]
+                          metallicFactor: 1
+                          roughnessFactor: 1
+                          alphaCutoff: 0.5
+                          foliageTransmission: 0
+                          alphaMode: AUTO
+                          emissiveFactor: [0, 0, 0]
+                          baseColorTexCoord: 0
+                          metallicRoughnessTexCoord: 0
+                          occlusionTexCoord: 0
+                          emissiveTexCoord: 0
+                          normalTexCoord: 0
+                          name: ""
+                        textureRect: [0, 0, 1, 1]
+                        primitiveType: triangles
+                        faceCulling: false
+                        textureShadow: true
+                        hasTexCoord1: true
+                        hasTexCoord2: false
+                        hasNormalMap: false
+                        hasTangent: true
+                        hasVertexColor3: false
+                        hasVertexColor4: true
+                        hasTextureRect: false
+                        hasSkinning: false
+                        hasMorphTarget: false
+                        hasMorphNormal: false
+                        hasMorphTangent: false
+                    normAdjustJoint: 1
+                    normAdjustWeight: 1
+                    receiveLights: true
+                    receiveIBL: false
+                    castShadows: true
+                    receiveShadows: true
+                    lodEnabled: true
+                    lodBias: 1
+                    sortingOrder: 2
+                    renderInReflectionProbes: true
+                    shadowsBillboard: true
+                    transparent: false
+                    autoTransparency: true
+                    cullingMode: back
+                    windingOrder: ccw
+                  script:
+                    scripts:
+                      - type: lua
+                        path: LevelProbe.lua
+                        pathGuid: 3b21b1305ccc52440db6a9e780f4721a
+                        className: LevelProbe
+                        enabled: true
+                  rigidbody2d:
+                    enabled: true
+                    type: static
+                    numColliders: 0
+                    gravityScale: 1
+                    linearDamping: 0
+                    angularDamping: 0
+                    fixedRotation: false
+                    collisionDetection: discrete
+                    sleepingMode: start_awake
+                    useAutoMass: true
+                    mass: 1
+                    autoCenterOfMass: true
+                    centerOfMass: [0, 0]
+                    autoInertia: true
+                    inertia: 0
+                    material: ""
+                    colliders: ~
+                  tilemaplayer:
+                    version: 1
+                    enabled: true
+                    tileset: ""
+                    tileRules: assets/tiles/world.tilerules
+                    tileRulesGuid: 42868301064bd8ccee44add32934c9ca
+                    tint: [1, 1, 1, 1]
+                    mode: chunk
+                    chunkSize: 32
+                    dualGrid: false
+                    seed: 0
+                    chunks:
+                      0,0: FYAIAAAAABQBDAAUARoAAwIzAAUBGwAFAWQABQEbAAUBzgUA
+                  tilemapcollider2d:
+                    enabled: true
+                    source: values
+                    geometry: outlines
+                    merge: true
+                    friction: 0.6
+                    restitution: 0
+              - type: Entity
+                entity: 1008
+                name: Walls
+                components:
+                  transform:
+                    position: [0, 0, 0]
+                    rotation: [1, 0, 0, 0]
+                    scale: [1, 1, 1]
+                    visible: true
+                    billboardRotation: [1, 0, 0, 0]
+                    billboard: false
+                    fakeBillboard: false
+                    cylindricalBillboard: false
+                  mesh:
+                    enabled: true
+                    submeshes:
+                      - material:
+                          baseColorFactor: [1, 1, 1, 1]
+                          metallicFactor: 1
+                          roughnessFactor: 1
+                          alphaCutoff: 0.5
+                          foliageTransmission: 0
+                          alphaMode: AUTO
+                          emissiveFactor: [0, 0, 0]
+                          baseColorTexture:
+                            textureType: 2D
+                            source: path
+                            path: assets/tiles/world.png
+                            guid: 3b477a978818e8771e7c986fe192f5bb
+                            minFilter: linear
+                            magFilter: linear
+                            wrapU: repeat
+                            wrapV: repeat
+                            releaseDataAfterLoad: true
+                          baseColorTexCoord: 0
+                          metallicRoughnessTexCoord: 0
+                          occlusionTexCoord: 0
+                          emissiveTexCoord: 0
+                          normalTexCoord: 0
+                          name: ""
+                        textureRect: [0, 0, 1, 1]
+                        primitiveType: triangles
+                        faceCulling: false
+                        textureShadow: true
+                        hasTexCoord1: true
+                        hasTexCoord2: false
+                        hasNormalMap: false
+                        hasTangent: true
+                        hasVertexColor3: false
+                        hasVertexColor4: true
+                        hasTextureRect: false
+                        hasSkinning: false
+                        hasMorphTarget: false
+                        hasMorphNormal: false
+                        hasMorphTangent: false
+                    normAdjustJoint: 1
+                    normAdjustWeight: 1
+                    receiveLights: true
+                    receiveIBL: false
+                    castShadows: true
+                    receiveShadows: true
+                    lodEnabled: true
+                    lodBias: 1
+                    sortingOrder: 1
+                    renderInReflectionProbes: true
+                    shadowsBillboard: true
+                    transparent: false
+                    autoTransparency: true
+                    cullingMode: back
+                    windingOrder: ccw
+                  tilemaplayer:
+                    version: 1
+                    enabled: true
+                    tileset: assets/tiles/world.tileset
+                    tilesetGuid: dc762ce27265253eeef254f9ed9e2d73
+                    tileRules: assets/tiles/world.tilerules
+                    tileRulesGuid: 42868301064bd8ccee44add32934c9ca
+                    ruleLayer: Walls
+                    valueSource: 1007
+                    tint: [1, 1, 1, 1]
+                    mode: chunk
+                    chunkSize: 32
+                    dualGrid: false
+                    seed: 0
+              - type: Entity
+                entity: 1009
+                name: Decor
+                components:
+                  transform:
+                    position: [0, 0, 0]
+                    rotation: [1, 0, 0, 0]
+                    scale: [1, 1, 1]
+                    visible: true
+                    billboardRotation: [1, 0, 0, 0]
+                    billboard: false
+                    fakeBillboard: false
+                    cylindricalBillboard: false
+                  mesh:
+                    enabled: true
+                    submeshes:
+                      - material:
+                          baseColorFactor: [1, 1, 1, 1]
+                          metallicFactor: 1
+                          roughnessFactor: 1
+                          alphaCutoff: 0.5
+                          foliageTransmission: 0
+                          alphaMode: AUTO
+                          emissiveFactor: [0, 0, 0]
+                          baseColorTexture:
+                            textureType: 2D
+                            source: path
+                            path: assets/tiles/world.png
+                            guid: 3b477a978818e8771e7c986fe192f5bb
+                            minFilter: linear
+                            magFilter: linear
+                            wrapU: repeat
+                            wrapV: repeat
+                            releaseDataAfterLoad: true
+                          baseColorTexCoord: 0
+                          metallicRoughnessTexCoord: 0
+                          occlusionTexCoord: 0
+                          emissiveTexCoord: 0
+                          normalTexCoord: 0
+                          name: ""
+                        textureRect: [0, 0, 1, 1]
+                        primitiveType: triangles
+                        faceCulling: false
+                        textureShadow: true
+                        hasTexCoord1: true
+                        hasTexCoord2: false
+                        hasNormalMap: false
+                        hasTangent: true
+                        hasVertexColor3: false
+                        hasVertexColor4: true
+                        hasTextureRect: false
+                        hasSkinning: false
+                        hasMorphTarget: false
+                        hasMorphNormal: false
+                        hasMorphTangent: false
+                    normAdjustJoint: 1
+                    normAdjustWeight: 1
+                    receiveLights: true
+                    receiveIBL: false
+                    castShadows: true
+                    receiveShadows: true
+                    lodEnabled: true
+                    lodBias: 1
+                    renderInReflectionProbes: true
+                    shadowsBillboard: true
+                    transparent: false
+                    autoTransparency: true
+                    cullingMode: back
+                    windingOrder: ccw
+                  tilemaplayer:
+                    version: 1
+                    enabled: true
+                    tileset: assets/tiles/world.tileset
+                    tilesetGuid: dc762ce27265253eeef254f9ed9e2d73
+                    tileRules: assets/tiles/world.tilerules
+                    tileRulesGuid: 42868301064bd8ccee44add32934c9ca
+                    ruleLayer: Decor
+                    valueSource: 1007
+                    tint: [1, 1, 1, 1]
+                    mode: chunk
+                    chunkSize: 32
+                    dualGrid: false
+                    seed: 0
+              - type: Entity
+                entity: 1010
+                name: Objects
+                components:
+                  transform:
+                    position: [0, 0, 0]
+                    rotation: [1, 0, 0, 0]
+                    scale: [1, 1, 1]
+                    visible: true
+                    billboardRotation: [1, 0, 0, 0]
+                    billboard: false
+                    fakeBillboard: false
+                    cylindricalBillboard: false
+                  objectlayer:
+                    snap: cellcenter
+                children:
+                  - type: Entity
+                    entity: 1011
+                    name: Crate A
+                    components:
+                      transform:
+                        position: [40, 88, 0]
+                        rotation: [1, 0, 0, 0]
+                        scale: [1, 1, 1]
+                        visible: true
+                        billboardRotation: [1, 0, 0, 0]
+                        billboard: false
+                        fakeBillboard: false
+                        cylindricalBillboard: false
+                      script:
+                        scripts:
+                          - type: lua
+                            path: CrateCheck.lua
+                            pathGuid: 96a9f2c43fca920a31da7efcfea20770
+                            className: CrateCheck
+                            enabled: true
+                            properties:
+                              - name: floorY
+                                displayName: floorY
+                                type: Float
+                                value: 32
+                                defaultValue: 32
+                      rigidbody2d:
+                        enabled: true
+                        type: dynamic
+                        numColliders: 1
+                        gravityScale: 1
+                        linearDamping: 0
+                        angularDamping: 0
+                        fixedRotation: false
+                        collisionDetection: discrete
+                        sleepingMode: start_awake
+                        useAutoMass: true
+                        mass: 1
+                        autoCenterOfMass: true
+                        centerOfMass: [0, 0]
+                        autoInertia: true
+                        inertia: 0
+                        material: ""
+                        colliders:
+                          - type: polygon
+                            pointA: [0, 0]
+                            pointB: [0, 0]
+                            radius: 0
+                            loop: false
+                            density: 1
+                            friction: 0.6
+                            restitution: 0
+                            sensor: false
+                            enableHitEvents: false
+                            contactEvents: true
+                            preSolveEvents: false
+                            sensorEvents: false
+                            categoryBits: 1
+                            maskBits: 65535
+                            groupIndex: 0
+                            points:
+                              - [-6, -6]
+                              - [6, -6]
+                              - [6, 6]
+                              - [-6, 6]
+                      prefab:
+                        name: Crate
+                        path: prefabs/Crate.prefab
+                        guid: 37d1a552188f6cc1c0cc70a5d15ed9ac
+                    prefabInstance:
+                      version: 11
+                  - type: Entity
+                    entity: 1012
+                    name: Crate B
+                    components:
+                      transform:
+                        position: [264, 88, 0]
+                        rotation: [1, 0, 0, 0]
+                        scale: [1, 1, 1]
+                        visible: true
+                        billboardRotation: [1, 0, 0, 0]
+                        billboard: false
+                        fakeBillboard: false
+                        cylindricalBillboard: false
+                      script:
+                        scripts:
+                          - type: lua
+                            path: CrateCheck.lua
+                            pathGuid: 96a9f2c43fca920a31da7efcfea20770
+                            className: CrateCheck
+                            enabled: true
+                            properties:
+                              - name: floorY
+                                displayName: floorY
+                                type: Float
+                                value: 32
+                                defaultValue: 32
+                      rigidbody2d:
+                        enabled: true
+                        type: dynamic
+                        numColliders: 1
+                        gravityScale: 1
+                        linearDamping: 0
+                        angularDamping: 0
+                        fixedRotation: false
+                        collisionDetection: discrete
+                        sleepingMode: start_awake
+                        useAutoMass: true
+                        mass: 1
+                        autoCenterOfMass: true
+                        centerOfMass: [0, 0]
+                        autoInertia: true
+                        inertia: 0
+                        material: ""
+                        colliders:
+                          - type: polygon
+                            pointA: [0, 0]
+                            pointB: [0, 0]
+                            radius: 0
+                            loop: false
+                            density: 1
+                            friction: 0.6
+                            restitution: 0
+                            sensor: false
+                            enableHitEvents: false
+                            contactEvents: true
+                            preSolveEvents: false
+                            sensorEvents: false
+                            categoryBits: 1
+                            maskBits: 65535
+                            groupIndex: 0
+                            points:
+                              - [-6, -6]
+                              - [6, -6]
+                              - [6, 6]
+                              - [-6, 6]
+                      prefab:
+                        name: Crate
+                        path: prefabs/Crate.prefab
+                        guid: 37d1a552188f6cc1c0cc70a5d15ed9ac
+                    prefabInstance:
+                      version: 11
+      - type: Entity
+        entity: 1005
+        name: B
+        components:
+          transform:
+            position: [320, 0, 0]
+            rotation: [1, 0, 0, 0]
+            scale: [1, 1, 1]
+            visible: true
+            billboardRotation: [1, 0, 0, 0]
+            billboard: false
+            fakeBillboard: false
+            cylindricalBillboard: false
+          level:
+            size: [320, 192]
+            depth: 0
+            color: [0.85, 0.42, 0.31, 1]
+        children:
+          - type: Entity
+            entity: 1013
+            name: Ruins
+            components:
+              transform:
+                position: [0, 0, 0]
+                rotation: [1, 0, 0, 0]
+                scale: [1, 1, 1]
+                visible: true
+                billboardRotation: [1, 0, 0, 0]
+                billboard: false
+                fakeBillboard: false
+                cylindricalBillboard: false
+              grid:
+                layout: rectangle
+                cellSize: [16, 16]
+                cellGap: [0, 0]
+                plane: xy
+                staggerAxis: y
+                staggerIndex: odd
+            children:
+              - type: Entity
+                entity: 1014
+                name: Tilemap
+                components:
+                  transform:
+                    position: [0, 0, 0]
+                    rotation: [1, 0, 0, 0]
+                    scale: [1, 1, 1]
+                    visible: true
+                    billboardRotation: [1, 0, 0, 0]
+                    billboard: false
+                    fakeBillboard: false
+                    cylindricalBillboard: false
+                  mesh:
+                    enabled: true
+                    submeshes:
+                      - material:
+                          baseColorFactor: [1, 1, 1, 1]
+                          metallicFactor: 1
+                          roughnessFactor: 1
+                          alphaCutoff: 0.5
+                          foliageTransmission: 0
+                          alphaMode: AUTO
+                          emissiveFactor: [0, 0, 0]
+                          baseColorTexture:
+                            textureType: 2D
+                            source: path
+                            path: assets/tiles/world.png
+                            guid: 3b477a978818e8771e7c986fe192f5bb
+                            minFilter: linear
+                            magFilter: linear
+                            wrapU: repeat
+                            wrapV: repeat
+                            releaseDataAfterLoad: true
+                          baseColorTexCoord: 0
+                          metallicRoughnessTexCoord: 0
+                          occlusionTexCoord: 0
+                          emissiveTexCoord: 0
+                          normalTexCoord: 0
+                          name: ""
+                        textureRect: [0, 0, 1, 1]
+                        primitiveType: triangles
+                        faceCulling: false
+                        textureShadow: true
+                        hasTexCoord1: false
+                        hasTexCoord2: false
+                        hasNormalMap: false
+                        hasTangent: false
+                        hasVertexColor3: false
+                        hasVertexColor4: false
+                        hasTextureRect: false
+                        hasSkinning: false
+                        hasMorphTarget: false
+                        hasMorphNormal: false
+                        hasMorphTangent: false
+                    normAdjustJoint: 1
+                    normAdjustWeight: 1
+                    receiveLights: true
+                    receiveIBL: false
+                    castShadows: true
+                    receiveShadows: true
+                    lodEnabled: true
+                    lodBias: 1
+                    renderInReflectionProbes: true
+                    shadowsBillboard: true
+                    transparent: false
+                    autoTransparency: true
+                    cullingMode: back
+                    windingOrder: ccw
+                  tilemaplayer:
+                    version: 1
+                    enabled: true
+                    tileset: assets/tiles/world.tileset
+                    tilesetGuid: dc762ce27265253eeef254f9ed9e2d73
+                    tint: [1, 1, 1, 1]
+                    mode: chunk
+                    chunkSize: 32
+                    dualGrid: false
+                    seed: 0
+                    chunks:
+                      0,0: BRQGAAAADAAAAAAUBgAAAAwAAAAAFAIAAACsBwAAAAA=
+                    bakedTiles:
+                      0,0: AQUFYgAOAAAAAAj/AQAOAAAAAAj/AwAPAAAAEACAAAEQAAAAAAD/JAANAAAAAAvI

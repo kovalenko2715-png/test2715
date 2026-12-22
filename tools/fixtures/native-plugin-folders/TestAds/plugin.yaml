@@ -1,0 +1,16 @@
+# The S103 AC8 fixture plugin: one Maven dependency, one permission, one <meta-data> using a
+# per-project value, one CocoaPod and one Info.plist entry
+schemaVersion: 1
+name: TestAds
+version: 1.0.0
+description: Test ads SDK wrapper (fixture)
+values:
+  - {name: TEST_APP_ID, required: true, platforms: [android, ios], description: "The test SDK's app ID"}
+android:
+  gradle_dependencies: ["com.google.code.gson:gson:2.11.0"]
+  permissions: ["com.google.android.gms.permission.AD_ID"]
+  manifest_application_xml: |
+    <meta-data android:name="com.example.testads.APPLICATION_ID" android:value="${TEST_APP_ID}"/>
+ios:
+  cocoapods: [{name: SwiftyJSON, version: "~> 5.0"}]
+  plist_entries: {TestAdsApplicationIdentifier: "${TEST_APP_ID}"}

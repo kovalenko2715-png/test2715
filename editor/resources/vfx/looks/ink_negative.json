@@ -1,0 +1,61 @@
+{
+  "format": "jasperengine.post_processing_preset",
+  "version": 1,
+  "id": "look/ink_negative",
+  "name": {
+    "en": "Ink Negative",
+    "ja": "墨ネガ"
+  },
+  "description": "Ink negative: four levels mapped from near-black to paper white, paper outlines, light grain, a vignette and a faint bloom. Two passes, the uber pass and the bloom chain.",
+  "tags": [
+    "ink",
+    "monochrome",
+    "negative",
+    "manga"
+  ],
+  "provenance": "Look \"Ink negative\" of VFX.LAB js/presets.js (LOOKS) at 336b3a5, MIT, (c) 2026 Spellbound Labs: its values mapped onto this engine's post-processing for 8-bit targets",
+  "cost": {
+    "low": "heavy",
+    "medium": "moderate",
+    "high": "light",
+    "ultra": "light"
+  },
+  "settings": {
+    "tonemap": "neutral",
+    "dither_enabled": true,
+    "edge_detect_enabled": true,
+    "edge_detect_intensity": 0.6,
+    "edge_detect_threshold": 0.3,
+    "edge_detect_color": "#F3EFE6",
+    "film_grain_enabled": true,
+    "film_grain_intensity": 0.07,
+    "film_grain_response": 0.0,
+    "vignette_enabled": true,
+    "vignette_intensity": 0.32,
+    "vignette_smoothness": 1.0,
+    "vignette_roundness": 0.0,
+    "bloom_enabled": true,
+    "bloom_intensity": 0.17,
+    "bloom_threshold": 0.85,
+    "bloom_scatter": 0.64
+  },
+  "passes": [
+    {
+      "shader": "library:posterize",
+      "uniforms": {
+        "levels": 4,
+        "dither": 0,
+        "saturation": 1.0
+      }
+    },
+    {
+      "shader": "library:duotone",
+      "uniforms": {
+        "amount": 1.0,
+        "darkColor": "#0C0B10",
+        "lightColor": "#F3EFE6",
+        "contrast": 1.4
+      }
+    }
+  ]
+}

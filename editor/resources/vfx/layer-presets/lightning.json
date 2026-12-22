@@ -1,0 +1,71 @@
+{
+  "format": "jasperengine.vfx.layerPreset",
+  "version": 1,
+  "library": {
+    "id": "lightning",
+    "name": {
+      "en": "Lightning",
+      "ja": "稲妻"
+    },
+    "tags": ["ribbon", "lightning", "electric", "jitter"],
+    "synonyms": ["bolt", "thunder", "zap", "electric arc"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "A4 4.3 Lightning: jitAmp .12-.55 -> .34, jitFreq 8-16 -> 12, jitRate 16-30 -> 23, pin .6-1 -> .8, strands 3-5 -> 4, strandVar .4-.6 -> .5, duration .26-.42 -> .34; double flicker of the main bolt (presets.js:198)"
+    }
+  },
+  "layer": {
+    "name": "Lightning",
+    "type": "ribbon",
+    "start": {
+      "at": "impact"
+    },
+    "duration": 0.34,
+    "placement": {
+      "path": "path"
+    },
+    "mode": "full",
+    "width": 0.1,
+    "widthCurve": [
+      [0, 0.7, 0.6, 0.6],
+      [0.5, 1, 0, 0],
+      [1, 0.8, -0.4, -0.4]
+    ],
+    "edgePower": 1.4,
+    "visibilityCurve": [
+      [0, 1, -1.8, -1.8],
+      [0.25, 0.55, 0, 0],
+      [0.4, 1, 0, 0],
+      [1, 0, -1.6667, -1.6667]
+    ],
+    "strands": 4,
+    "strandVariation": 0.5,
+    "jitterAmplitude": 0.34,
+    "jitterFrequency": 12,
+    "jitterRate": 23,
+    "jitterPin": 0.8,
+    "pattern": "none",
+    "fill": 1,
+    "softness": 0.05,
+    "edgeBoost": 1,
+    "core": 0.9,
+    "coreThreshold": 0.4,
+    "gradientSource": "life",
+    "intensity": 4,
+    "gradient": "accent"
+  },
+  "gradients": {
+    "accent": {
+      "colorKeys": [
+        [0, 1, 1, 1],
+        [0.22, 0.561, 0.953, 1],
+        [0.6, 0.184, 0.49, 1],
+        [1, 0.082, 0.133, 0.722]
+      ],
+      "alphaKeys": []
+    }
+  }
+}

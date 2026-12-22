@@ -1,0 +1,264 @@
+{
+ "type": "map",
+ "orientation": "orthogonal",
+ "width": 4,
+ "height": 3,
+ "tilewidth": 16,
+ "tileheight": 16,
+ "infinite": false,
+ "tilesets": [
+  {
+   "firstgid": 1,
+   "name": "tiles",
+   "tilewidth": 16,
+   "tileheight": 16,
+   "tilecount": 9,
+   "columns": 3,
+   "image": "images/tiles.png",
+   "imagewidth": 48,
+   "imageheight": 48
+  }
+ ],
+ "layers": [
+  {
+   "type": "tilelayer",
+   "id": 1,
+   "name": "Ground",
+   "width": 4,
+   "height": 3,
+   "data": [
+    1,
+    2,
+    0,
+    2147483651,
+    1073741828,
+    536870917,
+    3758096390,
+    0,
+    7,
+    0,
+    8,
+    9
+   ]
+  },
+  {
+   "type": "objectgroup",
+   "id": 2,
+   "name": "Actors",
+   "offsetx": 8,
+   "offsety": 4,
+   "objects": [
+    {
+     "id": 1,
+     "name": "Hero",
+     "class": "Player",
+     "x": 16,
+     "y": 32,
+     "width": 16,
+     "height": 16,
+     "rotation": 0,
+     "visible": true,
+     "properties": [
+      {
+       "name": "speed",
+       "type": "float",
+       "value": 2.5
+      },
+      {
+       "name": "lives",
+       "type": "int",
+       "value": 3
+      },
+      {
+       "name": "alive",
+       "type": "bool",
+       "value": true
+      },
+      {
+       "name": "title",
+       "type": "string",
+       "value": "Bob"
+      },
+      {
+       "name": "tint",
+       "type": "color",
+       "value": "#ff00ff00"
+      },
+      {
+       "name": "script",
+       "type": "file",
+       "value": "scripts/hero.lua"
+      },
+      {
+       "name": "target",
+       "type": "object",
+       "value": 2
+      },
+      {
+       "name": "nothing",
+       "type": "object",
+       "value": 0
+      },
+      {
+       "name": "stats",
+       "type": "class",
+       "propertytype": "Stats",
+       "value": {
+        "hp": 3
+       }
+      }
+     ]
+    },
+    {
+     "id": 2,
+     "name": "Gate",
+     "type": "Door",
+     "x": 40,
+     "y": 16,
+     "width": 32,
+     "height": 16,
+     "rotation": 90,
+     "visible": true
+    },
+    {
+     "id": 3,
+     "name": "",
+     "x": 0,
+     "y": 0,
+     "width": 8,
+     "height": 8,
+     "rotation": 0,
+     "visible": true
+    },
+    {
+     "id": 4,
+     "name": "Area",
+     "x": 0,
+     "y": 0,
+     "width": 0,
+     "height": 0,
+     "rotation": 0,
+     "visible": true,
+     "polygon": [
+      {
+       "x": 0,
+       "y": 0
+      },
+      {
+       "x": 8,
+       "y": 0
+      },
+      {
+       "x": 0,
+       "y": 8
+      }
+     ]
+    },
+    {
+     "id": 5,
+     "name": "Label",
+     "x": 4,
+     "y": 4,
+     "width": 40,
+     "height": 12,
+     "rotation": 0,
+     "visible": true,
+     "text": {
+      "text": "hello",
+      "wrap": true
+     }
+    },
+    {
+     "id": 6,
+     "name": "Start",
+     "class": "Spawn",
+     "x": 8,
+     "y": 8,
+     "width": 0,
+     "height": 0,
+     "rotation": 0,
+     "visible": true,
+     "point": true
+    },
+    {
+     "id": 7,
+     "name": "",
+     "class": "Coin",
+     "gid": 2147483650,
+     "x": 0,
+     "y": 48,
+     "width": 16,
+     "height": 16,
+     "rotation": 0,
+     "visible": true
+    },
+    {
+     "id": 8,
+     "name": "Zone",
+     "class": "Trigger",
+     "x": 32,
+     "y": 32,
+     "width": 0,
+     "height": 0,
+     "rotation": 0,
+     "visible": true,
+     "polygon": [
+      {
+       "x": 0,
+       "y": 0
+      },
+      {
+       "x": 16,
+       "y": 0
+      },
+      {
+       "x": 16,
+       "y": 16
+      }
+     ],
+     "properties": [
+      {
+       "name": "target",
+       "type": "object",
+       "value": 99
+      }
+     ]
+    },
+    {
+     "id": 9,
+     "template": "templates/enemy.tx",
+     "x": 24,
+     "y": 24
+    }
+   ]
+  },
+  {
+   "type": "group",
+   "id": 3,
+   "name": "Group",
+   "layers": [
+    {
+     "type": "objectgroup",
+     "id": 4,
+     "name": "Markers",
+     "opacity": 0.5,
+     "visible": false,
+     "objects": [
+      {
+       "id": 10,
+       "name": "Mark",
+       "class": "Marker",
+       "x": 4,
+       "y": 44,
+       "width": 8,
+       "height": 8,
+       "rotation": 0,
+       "visible": true,
+       "ellipse": true
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

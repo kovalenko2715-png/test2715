@@ -1,0 +1,436 @@
+/* HUD. Design tokens first: change the look here. */
+:root {
+  --health: #f43f5e;
+  --health-2: #fb7185;
+  --shield: #22d3ee;
+  --accent: #facc15;
+  --text: #f1f5f9;
+  --muted: rgba(226, 232, 240, 0.7);
+  --panel: rgba(9, 13, 22, 0.66);
+  --line: rgba(148, 163, 184, 0.22);
+  --edge: clamp(14px, 2.2vw, 28px);
+  --radius: 12px;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: system-ui, sans-serif;
+  color: var(--text);
+}
+
+/* The HUD covers the screen but lets clicks through to the game */
+.hud {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+.hud-panel {
+  position: absolute;
+  padding: 0.75rem 0.9rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(6px);
+}
+
+.hud-label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+/* ---- Top left: health and shield ---- */
+.vitals {
+  top: var(--edge);
+  left: var(--edge);
+  width: clamp(250px, 26vw, 330px);
+  display: grid;
+  gap: 0.5rem;
+}
+
+.who {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.level {
+  min-width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: #111827;
+  background: var(--accent);
+  border-radius: 7px;
+}
+
+.meter {
+  display: grid;
+  grid-template-columns: 18px 1fr 2.4rem;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.meter svg {
+  width: 18px;
+  height: 18px;
+}
+
+.meter .value {
+  text-align: right;
+  letter-spacing: 0;
+}
+
+.track {
+  position: relative;
+  height: 12px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+}
+
+/* segment ticks drawn over the fill */
+.track::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to left, rgba(9, 13, 22, 0.6) 2px, transparent 2px) 0 0 / 10% 100% repeat-x;
+}
+
+.fill {
+  height: 100%;
+  border-radius: 6px;
+  transition: width 300ms ease-out;
+}
+
+.health svg { color: var(--health); }
+.health .fill { background: linear-gradient(90deg, var(--health), var(--health-2)); box-shadow: 0 0 12px rgba(244, 63, 94, 0.6); }
+.shield svg { color: var(--shield); }
+.shield .fill { background: linear-gradient(90deg, #0891b2, var(--shield)); box-shadow: 0 0 12px rgba(34, 211, 238, 0.55); }
+
+.vitals.low {
+  animation: low-health 900ms ease-in-out infinite alternate;
+}
+
+@keyframes low-health {
+  from { border-color: var(--line); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
+  to { border-color: rgba(244, 63, 94, 0.8); box-shadow: 0 0 28px rgba(244, 63, 94, 0.45); }
+}
+
+/* ---- Top center: score and timer ---- */
+.status {
+  top: var(--edge);
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 190px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.5rem 1.25rem 0.6rem;
+}
+
+.caption {
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+
+.score {
+  font-size: 1.9rem;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+  text-shadow: 0 0 18px rgba(250, 204, 21, 0.45);
+}
+
+.timer {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.timer svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* ---- Top right: minimap ---- */
+.radar {
+  top: var(--edge);
+  right: var(--edge);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.6rem;
+  border-radius: 24px;
+}
+
+.minimap {
+  position: relative;
+  width: clamp(130px, 13vw, 170px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 2px solid rgba(127, 211, 255, 0.45);
+  box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.6);
+}
+
+.terrain {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.dir {
+  position: absolute;
+  font-size: 0.7rem;
+  font-weight: 800;
+  color: #bfe8ff;
+  transform: translate(-50%, -50%);
+}
+
+.dir.n { left: 50%; top: 12%; color: var(--accent); }
+.dir.e { left: 88%; top: 50%; }
+.dir.s { left: 50%; top: 88%; }
+.dir.w { left: 12%; top: 50%; }
+
+.blip {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50%;
+}
+
+.blip.enemy { background: var(--health); box-shadow: 0 0 8px var(--health); }
+.blip.objective { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+
+.player {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 20px;
+  height: 20px;
+  margin: -10px 0 0 -10px;
+  color: #ffffff;
+  fill: #ffffff;
+}
+
+.zone {
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+
+/* ---- Bottom left: abilities ---- */
+.abilities {
+  left: var(--edge);
+  bottom: var(--edge);
+  display: grid;
+  grid-template-columns: repeat(3, 56px);
+  gap: 0.6rem;
+  padding: 0.6rem;
+}
+
+.ability {
+  position: relative;
+  height: 56px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  color: var(--muted);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.03));
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.ability svg {
+  width: 26px;
+  height: 26px;
+}
+
+.ability.ready {
+  color: #ffffff;
+  border-color: rgba(250, 204, 21, 0.6);
+  box-shadow: 0 0 14px rgba(250, 204, 21, 0.25);
+}
+
+/* the dark overlay shrinks from the top as the cooldown runs out */
+.cooldown {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 0;
+  background: rgba(2, 6, 14, 0.7);
+}
+
+.ability kbd {
+  position: absolute;
+  right: 3px;
+  bottom: 2px;
+  font-family: inherit;
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+/* ---- Bottom right: weapon and ammo ---- */
+.weapon {
+  right: var(--edge);
+  bottom: var(--edge);
+  min-width: 200px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.2rem;
+}
+
+.weapon-name {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.weapon-name svg {
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+}
+
+.rounds {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+}
+
+.ammo {
+  font-size: 2.6rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.reserve {
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.weapon.empty .ammo {
+  color: var(--health);
+}
+
+/* ---- Center: crosshair ---- */
+.crosshair {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 28px;
+  height: 28px;
+  margin: -14px 0 0 -14px;
+  border: 2px solid rgba(255, 255, 255, 0.75);
+  border-radius: 50%;
+  box-shadow: 0 0 6px rgba(0, 0, 0, 0.6);
+}
+
+.crosshair::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  margin: -2px 0 0 -2px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+/* ---- Damage flash (HudUI.lua animates its opacity) ---- */
+.vignette {
+  position: fixed;
+  inset: 0;
+  opacity: 0;
+  background: radial-gradient(ellipse at center, transparent 45%, rgba(220, 20, 60, 0.85) 100%);
+}
+
+/* Narrow screens: smaller numbers */
+@media (max-width: 900px) {
+  .score { font-size: 1.5rem; }
+  .ammo { font-size: 2rem; }
+}
+
+/* ---- The objective marker (HudUI:setObjective): pinned over a world target by doc:setWorldAnchor.
+   The engine writes left and top (the point; the safe area's edge when off screen), data-offscreen,
+   data-occluded, data-in-range and --anchor-angle (degrees clockwise from up, toward the target). */
+.objective-marker {
+  --anchor-angle: 0deg;
+  display: none;
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+.objective-marker.active {
+  display: block;
+}
+
+.objective-marker .icon {
+  position: absolute;
+  left: -14px;
+  top: -14px;
+  width: 28px;
+  height: 28px;
+  color: var(--accent);
+  filter: drop-shadow(0 0 6px var(--accent));
+}
+
+/* the arrow shows on the screen's edge and points at the target */
+.objective-marker .arrow {
+  display: none;
+  position: absolute;
+  left: -12px;
+  top: -12px;
+  width: 24px;
+  height: 24px;
+  color: var(--accent);
+  transform: rotate(var(--anchor-angle, 0deg)) translateY(-30px);
+}
+
+.objective-marker[data-offscreen] .arrow {
+  display: block;
+}
+
+.objective-marker .distance {
+  position: absolute;
+  left: -40px;
+  top: 18px;
+  width: 80px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-align: center;
+  color: var(--accent);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+}
+
+/* a wall in the way: dimmer */
+.objective-marker[data-occluded] {
+  opacity: 0.55;
+}

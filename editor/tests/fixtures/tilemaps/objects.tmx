@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<map version="1.10" orientation="orthogonal" width="4" height="3" tilewidth="16" tileheight="16">
+ <tileset firstgid="1" name="tiles" tilewidth="16" tileheight="16" tilecount="9" columns="3">
+  <image source="images/tiles.png" width="48" height="48"/>
+ </tileset>
+ <layer id="1" name="Ground" width="4" height="3">
+  <data encoding="csv">
+1,2,0,2147483651,
+1073741828,536870917,3758096390,0,
+7,0,8,9
+</data>
+ </layer>
+ <objectgroup id="2" name="Actors" offsetx="8" offsety="4">
+  <object id="1" name="Hero" class="Player" x="16" y="32" width="16" height="16" rotation="0"><properties><property name="speed" type="float" value="2.5"/><property name="lives" type="int" value="3"/><property name="alive" type="bool" value="true"/><property name="title" type="string" value="Bob"/><property name="tint" type="color" value="#ff00ff00"/><property name="script" type="file" value="scripts/hero.lua"/><property name="target" type="object" value="2"/><property name="nothing" type="object" value="0"/><property name="stats" type="class" propertytype="Stats"><properties><property name="hp" type="int" value="3"/></properties></property></properties></object>
+  <object id="2" name="Gate" type="Door" x="40" y="16" width="32" height="16" rotation="90"/>
+  <object id="3" x="0" y="0" width="8" height="8" rotation="0"/>
+  <object id="4" name="Area" x="0" y="0" width="0" height="0" rotation="0"><polygon points="0,0 8,0 0,8"/></object>
+  <object id="5" name="Label" x="4" y="4" width="40" height="12" rotation="0"><text wrap="1">hello</text></object>
+  <object id="6" name="Start" class="Spawn" x="8" y="8" width="0" height="0" rotation="0"><point/></object>
+  <object id="7" class="Coin" gid="2147483650" x="0" y="48" width="16" height="16" rotation="0"/>
+  <object id="8" name="Zone" class="Trigger" x="32" y="32" width="0" height="0" rotation="0"><polygon points="0,0 16,0 16,16"/><properties><property name="target" type="object" value="99"/></properties></object>
+  <object id="9" template="templates/enemy.tx" x="24" y="24"/>
+ </objectgroup>
+ <group id="3" name="Group">
+ <objectgroup id="4" name="Markers" opacity="0.5" visible="0">
+  <object id="10" name="Mark" class="Marker" x="4" y="44" width="8" height="8" rotation="0"><ellipse/></object>
+ </objectgroup>
+ </group>
+</map>

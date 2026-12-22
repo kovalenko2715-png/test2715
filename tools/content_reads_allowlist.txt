@@ -1,0 +1,23 @@
+# Content reads that stay on the file system on purpose (tools/check_content_reads.py, content
+# bundles R26). <path> :: <code fragment found on the line> :: <reason>
+
+# the loose half of the lookup, after the pack
+engine/core/media/MediaByteSource.cpp :: platformFopen(systemPath.c_str(), "rb") :: openFile asks ResourcePack first (a RangeReader); this is the loose file behind it
+
+# a loose file's stamp (size, time) for a hot reload; the read itself goes through Data
+engine/core/htmlui/HtmlUIImageCache.cpp :: std::filesystem::file_size(systemPath, error) :: image cache key of a file edited on disk; a packed file has no stamp ("0")
+engine/core/htmlui/HtmlUIImageCache.cpp :: std::filesystem::last_write_time(systemPath, error) :: image cache key of a file edited on disk; a packed file has no stamp
+engine/core/pool/ShakePresetPool.cpp :: std::filesystem::is_regular_file(file, ec) :: hot-reload stamp of a preset edited on disk; the preset is read through Data
+engine/core/pool/ShakePresetPool.cpp :: std::filesystem::file_size(file, ec) :: hot-reload stamp of a preset edited on disk
+engine/core/pool/ShakePresetPool.cpp :: std::filesystem::last_write_time(file, ec) :: hot-reload stamp of a preset edited on disk
+engine/core/subsystem/UIDocumentSystemReload.cpp :: std::filesystem::is_regular_file(systemPath, error) :: HTML UI hot reload: the stamp of a document edited on disk
+engine/core/subsystem/UIDocumentSystemReload.cpp :: std::filesystem::file_size(systemPath, error) :: HTML UI hot reload: the stamp of a document edited on disk
+engine/core/subsystem/UIDocumentSystemReload.cpp :: std::filesystem::last_write_time(systemPath, error) :: HTML UI hot reload: the stamp of a document edited on disk
+
+# diagnostics of a read Data::open already failed (a folder in the way, or no file at all)
+engine/core/pose/PoseFile.cpp :: fs::is_directory(utf8Path(FileData::getSystemPath(path)), directoryCode) :: a folder named like the pose file reads as garbage on some platforms; a packed file is no folder
+engine/core/pose/PoseFile.cpp :: fs::exists(utf8Path(FileData::getSystemPath(path)), code) :: after Data::open failed: tells "not found" from "cannot read"
+
+# development tools reading the project's loose files
+engine/core/player/PlayerTests.cpp :: fs::is_directory(snapshot, ec) :: game tests' Tests/Data snapshots, copied into data:// before a test (a development build's tool)
+engine/core/player/PlayerTests.cpp :: fs::recursive_directory_iterator it(snapshot, ec) :: game tests' Tests/Data snapshots, copied into data:// before a test

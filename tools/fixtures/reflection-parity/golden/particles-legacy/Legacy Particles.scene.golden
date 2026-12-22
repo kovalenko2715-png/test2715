@@ -1,0 +1,109 @@
+formatVersion: 12
+guid: 0f153ca2a957eb5d8f91ac03716acf99
+id: 1
+name: Legacy Particles
+scene:
+  backgroundColor: [0.1, 0.1, 0.12, 1]
+  shadowQuality: auto
+  meshLodEnabled: false
+  meshLodThreshold: 1
+  depthPrepassEnabled: false
+  htmlUiRenderMode: camera
+  lightState: auto
+  globalIlluminationIntensity: 0.1
+  globalIlluminationColor: [1, 1, 1]
+  ambientLight2DIntensity: 1
+  ambientLight2DColor: [1, 1, 1]
+  shadow2DQuality: low
+  ssaoEnabled: false
+  ssaoRadius: 0.5
+  ssaoIntensity: 1
+  ssaoBias: 0.025
+  ssrEnabled: false
+  ssrMaxDistance: 8
+  ssrThickness: 0.5
+  ssrMaxSteps: 48
+  ssrIntensity: 1
+  ssrBlur: 0
+  gravity2D: [0, -9.81]
+  gravity3D: [0, -9.81, 0]
+  fixedResolutionEnabled: false
+  fixedResolutionWidth: 640
+  fixedResolutionHeight: 360
+  fixedResolutionFilter: nearest
+  enableUIEvents: not_set
+sceneType: scene_3d
+mainCamera: 0
+shaderKeys:
+  - type: blit
+  - type: blit
+    properties: 4096
+  - type: particles
+    properties: 16384
+  - type: particles
+    properties: 16896
+  - type: particles
+    properties: 16384
+    customShader: library:particles#BLEND_ALPHA
+  - type: particles
+    properties: 16896
+    customShader: library:particles#BLEND_ALPHA
+entities:
+  - type: Entity
+    entity: 1001
+    name: Fire
+    components:
+      transform:
+        position: [0, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      particlesystem:
+        enabled: true
+        inlineEffect: "{\n  \"version\": 1,\n  \"duration\": 3.3333333,\n  \"simulationSpace\": \"world\",\n  \"tickRate\": 60,\n  \"maxParticles\": 200,\n  \"scalingMode\": \"shape\",\n  \"modules\": [\n    {\n      \"type\": \"main\",\n      \"startLifetime\": {\n        \"mode\": \"twoConstants\",\n        \"constant\": 0.5,\n        \"constantMax\": 1.0\n      },\n      \"startSpeed\": 0.0,\n      \"startSize\": {\n        \"mode\": \"twoConstants\",\n        \"constant\": 0.35,\n        \"constantMax\": 0.5\n      }\n    },\n    {\n      \"type\": \"emission\",\n      \"rateOverTime\": 60.0,\n      \"maxPerTick\": 100\n    },\n    {\n      \"type\": \"shape\",\n      \"shape\": \"circle\",\n      \"radius\": 0.25\n    },\n    {\n      \"type\": \"startVelocity\",\n      \"min\": [\n        -0.15,\n        1.0,\n        -0.15\n      ],\n      \"max\": [\n        0.15,\n        2.0,\n        0.15\n      ]\n    },\n    {\n      \"type\": \"colorOverLifetime\",\n      \"color\": {\n        \"mode\": \"gradient\",\n        \"gradient\": {\n          \"colorKeys\": [\n            [\n              0.0,\n              1.0,\n              0.9,\n              0.4\n            ],\n            [\n              0.4,\n              1.0,\n              0.45,\n              0.1\n            ],\n            [\n              1.0,\n              0.35,\n              0.08,\n              0.03\n            ]\n          ],\n          \"alphaKeys\": []\n        }\n      },\n      \"setMode\": true\n    },\n    {\n      \"type\": \"setOverAge\",\n      \"entries\": [\n        {\n          \"property\": \"alpha\",\n          \"toTime\": 1.0,\n          \"curve\": [\n            [\n              0.0,\n              0.0,\n              1.9999,\n              1.9999\n            ],\n            [\n              0.05810547,\n              0.11283469,\n              1.8838793,\n              1.8837303\n            ],\n            [\n              0.11767578,\n              0.22150397,\n              1.7647445,\n              1.7645955\n            ],\n            [\n              0.18017578,\n              0.32788825,\n              1.6397238,\n              1.6394258\n            ],\n            [\n              0.22460938,\n              0.39876938,\n              1.5509129,\n              1.5506148\n            ],\n            [\n              0.29296875,\n              0.5001068,\n              1.4138222,\n              1.4138222\n            ],\n            [\n              0.32177734,\n              0.540014,\n              1.3560057,\n              1.3560057\n            ],\n            [\n              0.34570312,\n              0.5718956,\n              1.308322,\n              1.308322\n            ],\n            [\n              0.39208984,\n              0.63044524,\n              1.2159348,\n              1.2153387\n            ],\n            [\n              0.40185547,\n              0.6422231,\n              1.1962652,\n              1.1956692\n            ],\n            [\n              0.41064453,\n              0.65266013,\n              1.1783838,\n              1.1783838\n            ],\n            [\n              0.44189453,\n              0.6885183,\n              1.115799,\n              1.115799\n            ],\n            [\n              0.47460938,\n              0.7239647,\n              1.0508299,\n              1.0502338\n            ],\n            [\n              0.49951172,\n              0.7495115,\n              1.000762,\n              1.000762\n            ],\n            [\n              0.5449219,\n              0.7929039,\n              0.9101629,\n              0.9101629\n            ],\n            [\n              1.0,\n              1.0,\n              0.0,\n              0.0\n            ]\n          ],\n          \"from\": [\n            1.0,\n            0.0,\n            0.0,\n            0.0\n          ]\n        },\n        {\n          \"property\": \"size\",\n          \"toTime\": 1.0,\n          \"from\": [\n            0.45,\n            0.0,\n            0.0,\n            0.0\n          ],\n          \"to\": [\n            0.05,\n            0.0,\n            0.0,\n            0.0\n          ]\n        }\n      ]\n    },\n    {\n      \"type\": \"renderer\",\n      \"untexturedShape\": \"square\",\n      \"depthWrite\": true,\n      \"sortMode\": \"byDistance\",\n      \"maxScreenSize\": 10.0\n    }\n  ]\n}\n"
+        playOnAwake: false
+        seed: 0
+        playbackSpeed: 1
+        legacyFrom: 1002
+  - type: Entity
+    entity: 1002
+    name: Fire Particles
+    components:
+      action:
+        state: Running
+        speed: 1
+        target: 1001
+        ownedTarget: false
+  - type: Entity
+    entity: 1003
+    name: Explosion
+    components:
+      transform:
+        position: [4, 1, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      particlesystem:
+        enabled: true
+        inlineEffect: "{\n  \"version\": 1,\n  \"duration\": 1.2,\n  \"looping\": false,\n  \"tickRate\": 60,\n  \"maxParticles\": 250,\n  \"scalingMode\": \"shape\",\n  \"modules\": [\n    {\n      \"type\": \"main\",\n      \"startLifetime\": {\n        \"mode\": \"twoConstants\",\n        \"constant\": 0.5,\n        \"constantMax\": 1.2\n      },\n      \"startSpeed\": 0.0,\n      \"startRotation\": {\n        \"mode\": \"twoConstants\",\n        \"constantMax\": 90.0\n      },\n      \"startColor\": [\n        1.0,\n        1.0,\n        0.6,\n        1.0\n      ]\n    },\n    {\n      \"type\": \"emission\",\n      \"rateOverTime\": 0.0,\n      \"bursts\": [\n        {\n          \"count\": {\n            \"mode\": \"twoConstants\",\n            \"constant\": 160.0,\n            \"constantMax\": 200.0\n          }\n        }\n      ],\n      \"maxPerTick\": 100\n    },\n    {\n      \"type\": \"shape\",\n      \"shape\": \"sphere\",\n      \"radius\": 0.2\n    },\n    {\n      \"type\": \"startVelocity\",\n      \"min\": [\n        -6.0,\n        -6.0,\n        -6.0\n      ],\n      \"max\": [\n        6.0,\n        6.0,\n        6.0\n      ]\n    },\n    {\n      \"type\": \"forceOverLifetime\",\n      \"y\": -9.8\n    },\n    {\n      \"type\": \"renderer\",\n      \"untexturedShape\": \"square\",\n      \"depthWrite\": true,\n      \"sortMode\": \"byDistance\",\n      \"maxScreenSize\": 10.0\n    }\n  ]\n}\n"
+        playOnAwake: false
+        seed: 0
+        playbackSpeed: 1
+        legacyFrom: 1004
+  - type: Entity
+    entity: 1004
+    name: Explosion Particles
+    components:
+      action:
+        state: Stopped
+        speed: 1
+        target: 1003
+        ownedTarget: false

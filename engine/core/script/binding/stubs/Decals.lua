@@ -1,0 +1,13 @@
+---@meta _
+-- Hand-written shape of Decals.spawn's options (engine/core/script/binding/DecalProjectorLua.cpp,
+-- docs/specs/scene-rendering-controls.md R32), appended to the generated stubs. Guide:
+-- docs/mcp/guide/materials.md "Runtime decals".
+
+---Options of Decals.spawn; what is left out takes its default
+---@class DecalSpawnOptions
+---@field rotation? number # degrees about the normal (0)
+---@field lifetime? number # seconds of scene time; 0 keeps it until it is recycled or removed (0)
+---@field fade? number # seconds at the end of the lifetime its vertex alpha falls to 0, seen on a blending material (0)
+---@field permanent? boolean # never recycled by a full pool nor replaced by a larger decal (false)
+---@field maxAngle? number # degrees a surface may turn from facing the decal, 0 to 90 (80)
+---@field scene? Scene # the scene it goes in (default Engine.scene)

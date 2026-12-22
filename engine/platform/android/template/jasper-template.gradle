@@ -1,0 +1,212 @@
+// (c) Eduardo Doria and contributors
+// SPDX-License-Identifier: MIT
+//
+// The Android template build (docs/specs/S103-android-compile-in-editor.md R8, R9). The editor writes the
+// Export-as-project Gradle project into the build's cache, with the project's SDK inputs as NativeExportAndroid writes
+// them, and this file at the end of its app module's script, the imports at its top (run with -PjasperPlayer=true: the
+// player's resources, no game content, no native build). Written against the pinned Android Gradle plugin 9.4.1: an AGP bump changes every
+// template fingerprint and must pass S103 AC7 again.
+//
+//   -PjasperTemplateLibs=<dir>     <abi>/*.so: stand-ins of the engine library and libc++_shared.so (a template build), or
+//                                  the game's own, unstripped (a full build)
+//   -PjasperTemplateOut=<dir>      jasperTemplate<Variant> collects the template there (R9)
+//   -PjasperTemplateContent=<dir>  a full build (S103 AC7): the game's content, as the package's assets/ holds it
+//   -PjasperTemplateFormat=apk|aab a full build: the package the content goes into (the bundle's asset pack, or the APK)
+//   -PjasperTemplateAbis=a,b       a full build: the ABIs it packages (a template keeps every ABI the SDKs ship)
+//
+// A template's engine libraries are stand-ins that go in as they are (keepDebugSymbols); the repack puts the build's
+// own, stripped as AGP strips (S103 R5), into the slots this records. A full build packages the game's unstripped
+// libraries, which AGP strips.
+import com.android.build.api.artifact.SingleArtifact
+
+def jasperTemplateLibs = file(project.property("jasperTemplateLibs"))
+def jasperTemplateOutPath = project.findProperty("jasperTemplateOut")
+def jasperTemplateContent = project.findProperty("jasperTemplateContent")
+def jasperTemplateFormat = project.findProperty("jasperTemplateFormat") ?: ""
+def jasperTemplateAbis = project.findProperty("jasperTemplateAbis")
+def jasperSlots = ["libjasperengine-android.so", "libc++_shared.so"]
+// every resource id AGP's link gives (aapt2 --emit-ids): the repack links with them as --stable-ids, so the R constants
+// compiled into the dex stay right
+def jasperIds = layout.buildDirectory.file("jasper-template/stable-ids.txt").get().asFile
+// (aapt2 makes no folder for it)
+jasperIds.parentFile.mkdirs()
+
+android {
+    // the install-time asset pack of a bundle (the editor puts a placeholder, or a full build's content, in it)
+    assetPacks = [":game_content"]
+    sourceSets {
+        main {
+            jniLibs.srcDirs = [jasperTemplateLibs]
+            // the placeholder launcher icons and the sentinel theme (the editor writes them, AndroidSdkTemplate.cpp)
+            res.srcDir 'jasper-template-res'
+            if (jasperTemplateContent && jasperTemplateFormat == "apk") assets.srcDirs = [file(jasperTemplateContent)]
+        }
+    }
+    // a template's stand-ins go in as they are; a full build strips the game's libraries as AGP does
+    if (jasperTemplateOutPath) {
+        packaging {
+            jniLibs {
+                jasperSlots.each { keepDebugSymbols.add("**/" + it) }
+            }
+        }
+    }
+    androidResources {
+        additionalParameters.addAll(["--emit-ids", jasperIds.absolutePath])
+    }
+    if (jasperTemplateAbis) {
+        defaultConfig {
+            ndk {
+                abiFilters.clear()
+                abiFilters.addAll(jasperTemplateAbis.toString().split(",") as List)
+            }
+        }
+    }
+    buildTypes {
+        // unsigned: the editor signs a template's repack and a full build alike
+        debug {
+            signingConfig = null
+        }
+        // no version control record: a template outlives the commit it was built at
+        release {
+            vcsInfo {
+                include = false
+            }
+        }
+    }
+}
+
+// A ZIP's entries, name -> bytes
+def jasperZipEntries = { File archive ->
+    def entries = new LinkedHashMap<String, byte[]>()
+    new java.util.zip.ZipFile(archive).withCloseable { zip ->
+        zip.entries().each { entry ->
+            if (!entry.directory) entries[entry.name] = zip.getInputStream(entry).bytes
+        }
+    }
+    entries
+}
+def jasperWrite = { File root, String relative, byte[] bytes ->
+    def target = new File(root, relative)
+    target.parentFile.mkdirs()
+    target.bytes = bytes
+}
+def jasperSignatureFile = { String name ->
+    name ==~ /META-INF\/[^\/]+\.(SF|RSA|DSA|EC)/ || name == "META-INF/MANIFEST.MF"
+}
+
+if (jasperTemplateOutPath) {
+    def jasperTemplateOut = file(jasperTemplateOutPath)
+    def intermediates = layout.buildDirectory.dir("intermediates").get().asFile
+    def linkInputs = layout.buildDirectory.file("jasperengine-player/link-inputs.txt").get().asFile
+    androidComponents {
+        onVariants(selector().all()) { variant ->
+            def variantName = variant.name
+            def apk = variant.artifacts.get(SingleArtifact.APK.INSTANCE)
+            def bundle = variant.artifacts.get(SingleArtifact.BUNDLE.INSTANCE)
+            def manifest = variant.artifacts.get(SingleArtifact.MERGED_MANIFEST.INSTANCE)
+            def minified = variant.buildType == "release"
+            def mapping = minified ? variant.artifacts.get(SingleArtifact.OBFUSCATION_MAPPING_FILE.INSTANCE) : null
+            def apkLoader = variant.artifacts.getBuiltArtifactsLoader()
+            tasks.register("jasperTemplate" + variantName.capitalize()) {
+                description = "Collects the Android template of the ${variantName} variant (S103 R9)"
+                inputs.files(apk, bundle, manifest)
+                if (mapping != null) inputs.files(mapping)
+                outputs.upToDateWhen { false }
+                doLast {
+                    def out = jasperTemplateOut
+                    out.deleteDir()
+                    out.mkdirs()
+                    // the merged manifest, the R10 sentinels where the per-build values go
+                    jasperWrite(out, "manifest/AndroidManifest.xml", manifest.get().asFile.bytes)
+
+                    // the compiled resources AGP's link read, in its overlay order: the dependencies' (each a layer),
+                    // then the module's merged ones (the last layer); the ids it gave them, and R.txt
+                    def mergedRes = new File(intermediates, "merged_res/${variantName}")
+                    def layers = []
+                    if (linkInputs.isFile()) {
+                        def loose = []
+                        linkInputs.readLines().each { line ->
+                            def path = new File(line)
+                            if (!line || path.toPath().any { it.toString() == "merged_res" }) return
+                            if (path.isDirectory()) {
+                                def flats = []
+                                path.eachFileRecurse(groovy.io.FileType.FILES) { if (it.name.endsWith(".flat")) flats << it }
+                                if (flats) layers << flats.sort { it.path }
+                            } else if (path.name.endsWith(".flat")) loose << path
+                        }
+                        if (loose) layers << loose
+                    }
+                    def merged = []
+                    if (mergedRes.isDirectory()) mergedRes.eachFileRecurse(groovy.io.FileType.FILES) { if (it.name.endsWith(".flat")) merged << it }
+                    if (!merged) throw new GradleException("jasperTemplate: no compiled resources under " + mergedRes)
+                    layers << merged.sort { it.name }
+                    layers.eachWithIndex { flats, index ->
+                        flats.each { flat -> jasperWrite(out, String.format("res/layers/%03d/%s", index, flat.name), flat.bytes) }
+                    }
+                    if (!jasperIds.isFile()) throw new GradleException("jasperTemplate: aapt2 wrote no resource ids (" + jasperIds + ")")
+                    jasperWrite(out, "res/stable-ids.txt", jasperIds.bytes)
+                    def rTxt = new File(intermediates, "runtime_symbol_list/${variantName}/process${variantName.capitalize()}Resources/R.txt")
+                    if (rTxt.isFile()) jasperWrite(out, "res/R.txt", rTxt.bytes)
+
+                    // the APK: the dex as R8 or D8 wrote it, the Java resources, the SDKs' libraries and assets
+                    def builtApk = apkLoader.load(apk.get())
+                    if (builtApk == null || builtApk.elements.isEmpty()) throw new GradleException("jasperTemplate: no APK")
+                    def apkFile = new File(builtApk.elements.first().outputFile)
+                    def slotsSeen = new TreeSet<String>()
+                    def storedLibraries = null
+                    // a release APK's resource files under short names (res/<hash>.<ext>: AGP's aapt2 optimize
+                    // --shorten-resource-paths), which the repack does too
+                    def shortenedPaths = false
+                    new java.util.zip.ZipFile(apkFile).withCloseable { zip ->
+                        zip.entries().each { entry ->
+                            if (entry.directory) return
+                            def name = entry.name
+                            def bytes = zip.getInputStream(entry).bytes
+                            if (name.startsWith("res/") && name.indexOf('/', 4) < 0) shortenedPaths = true
+                            if (name == "AndroidManifest.xml" || name == "resources.arsc" || name.startsWith("res/") || jasperSignatureFile(name)) return
+                            if (name ==~ /classes\d*\.dex/) jasperWrite(out, "dex/" + name, bytes)
+                            else if (name.startsWith("lib/")) {
+                                if (storedLibraries == null) storedLibraries = entry.method == java.util.zip.ZipEntry.STORED
+                                def parts = name.split("/")
+                                if (parts.length == 3 && jasperSlots.contains(parts[2])) slotsSeen << parts[1]
+                                else jasperWrite(out, name, bytes)
+                            } else if (name.startsWith("assets/")) jasperWrite(out, name, bytes)
+                            else jasperWrite(out, "javares/" + name, bytes)
+                        }
+                    }
+                    if (mapping != null && mapping.isPresent() && mapping.get().asFile.isFile()) jasperWrite(out, "dex/mapping.txt", mapping.get().asFile.bytes)
+
+                    // the bundle: its config, its metadata (not the debug symbols of the engine's slots), the asset pack's
+                    // manifest, and the files of its root/ and assets/
+                    def bundleEntries = jasperZipEntries(bundle.get().asFile)
+                    def slotSymbols = ""
+                    bundleEntries.each { name, bytes ->
+                        if (name == "BundleConfig.pb") jasperWrite(out, "bundle/BundleConfig.pb", bytes)
+                        else if (name.startsWith("BUNDLE-METADATA/")) {
+                            def symbols = name.startsWith("BUNDLE-METADATA/com.android.tools.build.debugsymbols/")
+                            def file = name.split("/").last()
+                            def slot = jasperSlots.find { file.startsWith(it + ".") }
+                            // the engine's slots get the build's libraries' symbols (the repack makes them as AGP does)
+                            if (symbols && slot) slotSymbols = file.substring(slot.length() + 1)
+                            else jasperWrite(out, "bundle/metadata/" + name.substring("BUNDLE-METADATA/".length()), bytes)
+                        }
+                        else if (name == "game_content/manifest/AndroidManifest.xml") jasperWrite(out, "bundle/game_content/AndroidManifest.xml", bytes)
+                        else if (name.startsWith("base/root/")) jasperWrite(out, "bundle/root/" + name.substring("base/root/".length()), bytes)
+                        else if (name.startsWith("base/assets/")) jasperWrite(out, "bundle/assets/" + name.substring("base/assets/".length()), bytes)
+                        else if (name.startsWith("base/dex/")) {
+                            // the bundle's dex is the APK's: the repack uses one copy for both
+                            def apkDex = new File(out, "dex/" + name.substring("base/dex/".length()))
+                            if (!apkDex.isFile() || !Arrays.equals(apkDex.bytes, bytes))
+                                throw new GradleException("jasperTemplate: the bundle's " + name + " differs from the APK's")
+                        }
+                    }
+                    def info = [variant: variantName, slots: jasperSlots, slotAbis: slotsSeen as List,
+                                nativeLibrariesStored: storedLibraries == null ? true : storedLibraries, resourceLayers: layers.size(),
+                                slotDebugSymbols: slotSymbols, resourcePathsShortened: shortenedPaths]
+                    jasperWrite(out, "gradle-template.json", groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(info)).getBytes("UTF-8"))
+                    logger.lifecycle("JasperEngine: collected the Android template into " + out)
+                }
+            }
+        }
+    }
+}

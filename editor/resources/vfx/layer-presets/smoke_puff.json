@@ -1,0 +1,146 @@
+{
+  "format": "jasperengine.vfx.layerPreset",
+  "version": 1,
+  "library": {
+    "id": "smoke_puff",
+    "name": {
+      "en": "Smoke Puff",
+      "ja": "煙の塊"
+    },
+    "tags": ["particles", "smoke", "dust", "toon"],
+    "synonyms": ["smoke", "dust cloud", "puff", "poof"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "A4 4.3 Toon smoke as Analytic S20 modules: count 16-34 -> 25 in three bursts .05 s apart (burst spread .06-.15), size [.35-.7, .7-1.4] -> [.5, 1.05] growing cv(0,.3,.275,.95,1,1), alpha cv(0,.95,.65,.85,1,0), outward [.8, 2] with drag 1.8 and a slow rise, life [1, 1.8], alpha blend (presets.js:236, :343); the smoke sprite is the built-in vfx/sprites/smoke.png; dissolve and shade have no Analytic module"
+    }
+  },
+  "layer": {
+    "name": "Smoke Puff",
+    "type": "particles",
+    "start": {
+      "at": "impact",
+      "offset": 0.05
+    },
+    "duration": 0.2,
+    "placement": {
+      "position": [0, 1.2, 0]
+    },
+    "colorRole": "smoke",
+    "inline": {
+      "version": 1,
+      "duration": 1,
+      "looping": false,
+      "simulationMode": "analytic",
+      "maxParticles": 64,
+      "modules": [
+        {
+          "type": "main",
+          "startLifetime": {
+            "mode": "twoConstants",
+            "constant": 1,
+            "constantMax": 1.8
+          },
+          "startSpeed": {
+            "mode": "twoConstants",
+            "constant": 0.8,
+            "constantMax": 2
+          },
+          "startSize": {
+            "mode": "twoConstants",
+            "constant": 1.0,
+            "constantMax": 2.1
+          },
+          "startRotation": {
+            "mode": "twoConstants",
+            "constant": 0,
+            "constantMax": 360
+          },
+          "startColor": [1, 1, 1, 1]
+        },
+        {
+          "type": "emission",
+          "rateOverTime": 0,
+          "bursts": [
+            {
+              "time": 0,
+              "count": 9
+            },
+            {
+              "time": 0.05,
+              "count": 8
+            },
+            {
+              "time": 0.1,
+              "count": 8
+            }
+          ]
+        },
+        {
+          "type": "shape",
+          "shape": "sphere",
+          "radius": 0.5
+        },
+        {
+          "type": "velocityOverLifetime",
+          "y": 0.5,
+          "space": "world"
+        },
+        {
+          "type": "limitVelocity",
+          "dampen": 0,
+          "drag": 1.8,
+          "multiplyBySize": false
+        },
+        {
+          "type": "colorOverLifetime",
+          "color": {
+            "mode": "gradient",
+            "gradient": {
+              "colorKeys": [
+                [0, 0.541, 0.518, 0.565],
+                [0.5, 0.227, 0.208, 0.251],
+                [1, 0.09, 0.082, 0.11]
+              ],
+              "alphaKeys": [
+                [0, 0.95],
+                [0.65, 0.85],
+                [1, 0]
+              ]
+            }
+          }
+        },
+        {
+          "type": "sizeOverLifetime",
+          "size": {
+            "mode": "curve",
+            "curve": [
+              [0, 0.3, 2.3636, 2.3636],
+              [0.275, 0.95, 1.2163, 0.2066],
+              [1, 1, 0.0117, 0.0117]
+            ]
+          }
+        },
+        {
+          "type": "renderer",
+          "renderMode": "billboard",
+          "texture": "vfx/sprites/smoke.png",
+          "blend": "alpha"
+        }
+      ]
+    }
+  },
+  "gradients": {
+    "smoke": {
+      "colorKeys": [
+        [0, 0.09, 0.082, 0.11],
+        [0.4, 0.227, 0.208, 0.251],
+        [0.8, 0.541, 0.518, 0.565],
+        [1, 0.839, 0.824, 0.859]
+      ],
+      "alphaKeys": []
+    }
+  }
+}

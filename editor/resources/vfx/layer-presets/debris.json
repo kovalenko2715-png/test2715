@@ -1,0 +1,129 @@
+{
+  "format": "jasperengine.vfx.layerPreset",
+  "version": 1,
+  "library": {
+    "id": "debris",
+    "name": {
+      "en": "Debris",
+      "ja": "破片"
+    },
+    "tags": ["particles", "debris", "rocks", "impact"],
+    "synonyms": ["rocks", "chips", "rubble", "shards"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "Rocks and chips as Analytic S20 modules (presets.js:348, :543): count 44-70 -> 57, speed [2.5, 7] up and out, gravity 6-9.5 -> 7.8 as a constant force, drag .5-2 -> 1.2, size [.065, .185], spin 8-9 -> 8.5 rad/s (490 deg/s), alpha cv(0,1,.85,1,1,0), life [.7, 1.35], alpha blend; the shard sprite is the built-in vfx/sprites/shard.png; shade has no Analytic module"
+    }
+  },
+  "layer": {
+    "name": "Debris",
+    "type": "particles",
+    "start": {
+      "at": "impact"
+    },
+    "duration": 0.1,
+    "placement": {
+      "position": [0, 0.2, 0]
+    },
+    "colorRole": "smoke",
+    "inline": {
+      "version": 1,
+      "duration": 1,
+      "looping": false,
+      "simulationMode": "analytic",
+      "maxParticles": 128,
+      "modules": [
+        {
+          "type": "main",
+          "startLifetime": {
+            "mode": "twoConstants",
+            "constant": 0.7,
+            "constantMax": 1.35
+          },
+          "startSpeed": {
+            "mode": "twoConstants",
+            "constant": 2.5,
+            "constantMax": 7
+          },
+          "startSize": {
+            "mode": "twoConstants",
+            "constant": 0.13,
+            "constantMax": 0.37
+          },
+          "startRotation": {
+            "mode": "twoConstants",
+            "constant": 0,
+            "constantMax": 360
+          },
+          "startColor": [1, 1, 1, 1]
+        },
+        {
+          "type": "emission",
+          "rateOverTime": 0,
+          "bursts": [
+            {
+              "time": 0,
+              "count": 57
+            }
+          ]
+        },
+        {
+          "type": "shape",
+          "shape": "hemisphere",
+          "radius": 0.2
+        },
+        {
+          "type": "limitVelocity",
+          "dampen": 0,
+          "drag": 1.2,
+          "multiplyBySize": false
+        },
+        {
+          "type": "forceOverLifetime",
+          "y": -7.8,
+          "space": "world"
+        },
+        {
+          "type": "colorOverLifetime",
+          "color": {
+            "mode": "gradient",
+            "gradient": {
+              "colorKeys": [
+                [0, 1, 1, 1],
+                [1, 1, 1, 1]
+              ],
+              "alphaKeys": [
+                [0, 1],
+                [0.85, 1],
+                [1, 0]
+              ]
+            }
+          }
+        },
+        {
+          "type": "rotationOverLifetime",
+          "angularVelocity": 490
+        },
+        {
+          "type": "renderer",
+          "renderMode": "billboard",
+          "texture": "vfx/sprites/shard.png",
+          "blend": "alpha"
+        }
+      ]
+    }
+  },
+  "gradients": {
+    "smoke": {
+      "colorKeys": [
+        [0, 0.09, 0.082, 0.11],
+        [0.4, 0.227, 0.208, 0.251],
+        [0.8, 0.541, 0.518, 0.565],
+        [1, 0.839, 0.824, 0.859]
+      ],
+      "alphaKeys": []
+    }
+  }
+}

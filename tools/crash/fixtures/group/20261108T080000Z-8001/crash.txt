@@ -1,0 +1,35 @@
+JasperEngine crash report v1
+product: Forest Run
+version: 1.5
+build_id: 5a2e8c41d7f04b3e9c6a1b0d2e4f6a8c0b1d3e5f
+platform: linux-x86_64
+backend: glcore
+session: 20261108T080000Z-8001
+reason: SIGABRT (abort)
+signal: 6
+si_code: -6
+fault_address: 0x0
+pc: 0x7f3a1c49a2b0
+sp: 0x7ffd2e1c8a40
+thread: 51001
+thread_name: forestrun
+time_since_start_ms: 90122
+backtrace:
+#0 libc.so.6+0x9691c [pthread_kill+0x12c]
+#1 libc.so.6+0x42406 [raise+0x16]
+#2 libc.so.6+0x287f3 [abort+0xd3]
+#3 libc.so.6+0xa5373 [_int_malloc+0x5b3]
+#4 forestrun+0x51000 [game::Save::write()+0x10]
+modules:
+55d3c2a00000-55d3c2a4e000 r--p 00000000 08:01 1835012 /opt/forestrun/forestrun
+55d3c2a4e000-55d3c2b20000 r-xp 0004e000 08:01 1835012 /opt/forestrun/forestrun
+7f3a1c400000-7f3a1c428000 r--p 00000000 08:01 2097222 /usr/lib/x86_64-linux-gnu/libc.so.6
+core: core
+threads: 2
+--- thread 51002 forestrun-job (state S)
+#0 libc.so.6+0x91035 [__futex_abstimed_wait_common+0xd5]
+#1 forestrun+0x60000 [game::Jobs::worker()+0x5]
+#2 forestrun+0x61000 [game::Jobs::run()+0x40]
+--- thread 51003 llvmpipe-0 (state S): not asked: it blocks signals
+syscall: 202 0x7f3a1c4a1000 0x80 0x0 0x0 0x0 0x0 0x7f3a0bffed30 0x7f3a1c491035
+#0 libc.so.6+0x91035

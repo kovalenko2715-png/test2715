@@ -1,0 +1,137 @@
+formatVersion: 11
+guid: 7d767e47151c7f5e06bb8b56bd5b6612
+id: 3089616705
+name: VfxSmoke
+scene:
+  backgroundColor: [0.25, 0.45, 0.65, 1]
+  shadowQuality: auto
+  meshLodEnabled: true
+  meshLodThreshold: 1
+  depthPrepassEnabled: false
+  lightState: on
+  globalIlluminationIntensity: 0.2
+  globalIlluminationColor: [1, 1, 1]
+  litQuality: high
+  ambientLight2DIntensity: 1
+  ambientLight2DColor: [1, 1, 1]
+  ambientLight2DWithoutLights: true
+  shadow2DQuality: low
+  ssaoEnabled: false
+  ssaoRadius: 0.5
+  ssaoIntensity: 1
+  ssaoBias: 0.025
+  ssrEnabled: false
+  ssrMaxDistance: 8
+  ssrThickness: 0.5
+  ssrMaxSteps: 48
+  ssrIntensity: 1
+  ssrBlur: 0
+  gravity2D: [0, -9.81]
+  gravity3D: [0, -9.81, 0]
+  fixedResolutionEnabled: false
+  fixedResolutionWidth: 640
+  fixedResolutionHeight: 360
+  fixedResolutionFilter: nearest
+  enableUIEvents: not_set
+sceneType: scene_3d
+mainCamera: 0
+shaderKeys:
+  - type: sky
+  - type: blit
+  - type: blit
+    properties: 4096
+  - type: shadowcache
+  - type: particles
+    properties: 8200
+  - type: particles
+    properties: 8712
+  - type: vfxscreen
+    properties: 1
+  - type: particles
+    properties: 8200
+    customShader: library:particles#BLEND_ADDITIVE
+  - type: particles
+    properties: 8712
+    customShader: library:particles#BLEND_ADDITIVE
+  - type: mesh
+    properties: 67
+    customShader: library:vfx_surface#BLEND_PREMULTIPLIED
+  - type: mesh
+    properties: 67
+    customShader: library:vfx_surface#BLEND_PREMULTIPLIED,PATTERN
+entities:
+  - type: Entity
+    entity: 1001
+    name: Directional Light
+    components:
+      transform:
+        position: [0, 10, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      light:
+        enabled: true
+        type: directional
+        direction: [-0.2, -0.5, 0.3]
+        color: [1, 1, 1]
+        range: 100
+        intensity: 4
+        innerConeCos: 0.76604444
+        outerConeCos: 0.64278764
+        spotMask: ~
+        cullingMask: 4294967295
+        shadows: true
+        automaticShadowCamera: true
+        shadowBias: 1
+        mapResolution: 0
+        shadowCameraNearFar: [0.1, 10]
+        numShadowCascades: 0
+  - type: Entity
+    entity: 1002
+    name: Skybox
+    components:
+      skybox:
+        useDefaultTexture: true
+        texture:
+          textureType: CUBE
+          cubeMode: faces
+          source: paths
+          paths: ["", "", "", "", "", ""]
+          hasEmptyFaces: true
+          minFilter: linear
+          magFilter: linear
+          wrapU: repeat
+          wrapV: repeat
+          releaseDataAfterLoad: false
+        color: [1, 1, 1, 1]
+        rotation: 0
+        visible: true
+  - type: Entity
+    entity: 1003
+    name: Blast
+    components:
+      transform:
+        position: [0, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      script:
+        scripts:
+          - type: lua
+            path: VfxSmokeCheck.lua
+            pathGuid: 447e17051a089d3a212ddbdb2bb04412
+            className: VfxSmokeCheck
+            enabled: true
+      visualeffect:
+        enabled: true
+        effect: assets/fx/reference_blast.vfx
+        effectGuid: 5e1a5b1c0d0e4f00a1b2c3d4e5f60002
+        time: 0.31808752

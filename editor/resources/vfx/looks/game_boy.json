@@ -1,0 +1,47 @@
+{
+  "format": "jasperengine.post_processing_preset",
+  "version": 1,
+  "id": "look/game_boy",
+  "name": {
+    "en": "Game Boy",
+    "ja": "ゲームボーイ"
+  },
+  "description": "A four-shade handheld: 6-pixel blocks, the brightness in four steps mapped from dark to light green, no bloom. Two passes and the uber pass.",
+  "tags": [
+    "pixel",
+    "retro",
+    "handheld",
+    "monochrome"
+  ],
+  "provenance": "Look \"Game Boy\" of VFX.LAB js/presets.js (LOOKS) at 336b3a5, MIT, (c) 2026 Spellbound Labs: its values mapped onto this engine's post-processing for 8-bit targets",
+  "cost": {
+    "low": "heavy",
+    "medium": "moderate",
+    "high": "light",
+    "ultra": "light"
+  },
+  "settings": {
+    "tonemap": "neutral",
+    "dither_enabled": true,
+    "pixelate_enabled": true,
+    "pixelate_size": 6.0
+  },
+  "passes": [
+    {
+      "shader": "library:posterize",
+      "uniforms": {
+        "levels": 4,
+        "dither": 0,
+        "saturation": 0.0
+      }
+    },
+    {
+      "shader": "library:duotone",
+      "uniforms": {
+        "amount": 1.0,
+        "darkColor": "#0F380F",
+        "lightColor": "#9BBC0F"
+      }
+    }
+  ]
+}

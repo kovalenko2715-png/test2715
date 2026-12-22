@@ -1,0 +1,592 @@
+{
+  "format": "jasperengine.vfx",
+  "version": 1,
+  "guid": "77ddc6c84ae54b27a343e2b6abc0463a",
+  "duration": 2.4,
+  "seed": 1,
+  "markers": {
+    "impact": 0.1
+  },
+  "gradients": {
+    "main": {
+      "colorKeys": [
+        [0, 0.043, 0.165, 0.42],
+        [0.4, 0.184, 0.545, 1],
+        [0.75, 0.624, 0.91, 1],
+        [1, 1, 1, 1]
+      ],
+      "alphaKeys": []
+    },
+    "accent": {
+      "colorKeys": [
+        [0, 1, 1, 1],
+        [0.5, 0.624, 0.91, 1],
+        [1, 0.184, 0.545, 1]
+      ],
+      "alphaKeys": []
+    },
+    "smoke": {
+      "colorKeys": [
+        [0, 0.812, 0.937, 1],
+        [0.5, 0.353, 0.545, 0.839],
+        [1, 0.106, 0.165, 0.333]
+      ],
+      "alphaKeys": []
+    }
+  },
+  "layers": {
+    "floor": {
+      "name": "Floor Mask",
+      "type": "occluder",
+      "order": 0,
+      "start": 0,
+      "duration": 2.4,
+      "placement": {
+        "position": [0, -0.02, 0]
+      },
+      "shape": "floor",
+      "size": [16, 1, 16]
+    },
+    "flash": {
+      "name": "Flash",
+      "type": "screen",
+      "order": 1,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.3,
+      "flashColor": [0.812, 0.937, 1],
+      "flashAmount": 0.16,
+      "shakeAmplitude": 0.1
+    },
+    "ring": {
+      "name": "Frost Ring",
+      "type": "mesh",
+      "order": 2,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.75,
+      "placement": {
+        "position": [0, 0.05, 0]
+      },
+      "size": [5.2, 1, 5.2],
+      "innerRadius": 0.8,
+      "sizeCurve": [
+        [0, 0.05, 2.6, 2.6],
+        [0.25, 0.7, 1.5, 1.1595],
+        [1, 1, 0.3092, 0.3092]
+      ],
+      "visibilityCurve": [
+        [0, 1, -0.3333, -0.3333],
+        [0.3, 0.9, -0.8095, -0.8095],
+        [1, 0, -1.2857, -1.2857]
+      ],
+      "pattern": "cells",
+      "tiling": [18, 1],
+      "scroll": [0, 0.8],
+      "contrast": 1.5,
+      "cutoff": 0.22,
+      "fill": 0.3,
+      "core": 0.6,
+      "intensity": 2.6,
+      "gradient": "main"
+    },
+    "rime": {
+      "name": "Rime",
+      "type": "mesh",
+      "order": 3,
+      "start": {
+        "at": "impact",
+        "offset": 0.05
+      },
+      "duration": 2.1,
+      "placement": {
+        "position": [0, 0.03, 0]
+      },
+      "shape": "disc",
+      "size": [2.6, 1, 2.6],
+      "sizeCurve": [
+        [0, 0.2, 4, 4],
+        [0.2, 1, 0, 0],
+        [1, 1, 0, 0]
+      ],
+      "visibilityCurve": [
+        [0, 1, 0, 0],
+        [0.6, 1, 0, 0],
+        [1, 0, -2.5, -2.5]
+      ],
+      "fadeStart": 0,
+      "fadeEnd": 0.5,
+      "pattern": "cells",
+      "tiling": [14, 3],
+      "scroll": [0, 0],
+      "contrast": 2.2,
+      "cutoff": 0.4,
+      "fill": 0,
+      "softness": 0.01,
+      "intensity": 1.8,
+      "gradient": {
+        "colorKeys": [
+          [0, 0.071, 0.227, 0.604],
+          [0.5, 0.349, 0.784, 1],
+          [1, 0.91, 0.984, 1]
+        ],
+        "alphaKeys": []
+      }
+    },
+    "mist": {
+      "name": "Cold Mist",
+      "type": "particles",
+      "order": 4,
+      "start": {
+        "at": "impact",
+        "offset": 0.05
+      },
+      "duration": 0.2,
+      "placement": {
+        "position": [0, 0.3, 0]
+      },
+      "inline": {
+        "version": 1,
+        "duration": 1,
+        "looping": false,
+        "simulationMode": "analytic",
+        "maxParticles": 26,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 1,
+              "constantMax": 1.7
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 0.6,
+              "constantMax": 1.8
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 1.0,
+              "constantMax": 2
+            },
+            "startRotation": {
+              "mode": "twoConstants",
+              "constant": 0,
+              "constantMax": 360
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 0,
+            "bursts": [
+              {
+                "time": 0,
+                "count": 9
+              },
+              {
+                "time": 0.05,
+                "count": 9
+              },
+              {
+                "time": 0.1,
+                "count": 8
+              }
+            ]
+          },
+          {
+            "type": "shape",
+            "shape": "circle",
+            "radius": 1.4
+          },
+          {
+            "type": "velocityOverLifetime",
+            "y": 0.15,
+            "space": "world"
+          },
+          {
+            "type": "limitVelocity",
+            "dampen": 0,
+            "drag": 1.6,
+            "multiplyBySize": false
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 0.7],
+                  [0.5, 0.45],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 0.3, 2.3333, 2.3333],
+                [0.3, 1, 0, 0],
+                [1, 1, 0, 0]
+              ]
+            }
+          },
+          {
+            "type": "renderer",
+            "renderMode": "billboard",
+            "texture": "vfx/sprites/smoke.png",
+            "blend": "alpha"
+          }
+        ]
+      },
+      "colorRole": "smoke"
+    },
+    "crown": {
+      "name": "Ice Crown",
+      "type": "mesh",
+      "order": 5,
+      "start": {
+        "at": "impact",
+        "offset": 0.02
+      },
+      "duration": 1.9,
+      "placement": {
+        "position": [0, 0.1, 0]
+      },
+      "shape": "spikes",
+      "size": [2.3, 2.9, 2.3],
+      "innerRadius": 0.18,
+      "spikeCount": 46,
+      "seed": 7,
+      "sizeCurve": [
+        [0, 0, 10.5, 10.5],
+        [0.1, 1.05, 0, 0],
+        [0.2, 1, 0, 0],
+        [1, 1, 0, 0]
+      ],
+      "visibilityCurve": [
+        [0, 1, 0, 0],
+        [0.65, 1, 0, 0],
+        [1, 0, -2.8571, -2.8571]
+      ],
+      "fadeStart": 0,
+      "fadeEnd": 0.25,
+      "pattern": "cells",
+      "tiling": [3, 2],
+      "scroll": [0, 0],
+      "contrast": 1.3,
+      "cutoff": 0.08,
+      "fill": 0.55,
+      "softness": 0.01,
+      "edgeBoost": 0.8,
+      "core": 0.5,
+      "coreThreshold": 0.8,
+      "bands": 3,
+      "gradientSource": "v",
+      "additive": 0.55,
+      "intensity": 2,
+      "gradient": "accent"
+    },
+    "core": {
+      "name": "Core Flash",
+      "type": "mesh",
+      "order": 6,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.4,
+      "shape": "dome",
+      "size": [1.5, 1.2, 1.5],
+      "sizeCurve": [
+        [0, 0.2, 2.6667, 2.6667],
+        [0.3, 1, 1.4762, 0.8415],
+        [1, 1.2, 0.1629, 0.1629]
+      ],
+      "visibilityCurve": [
+        [0, 1, 0, 0],
+        [0.55, 1, 0, 0],
+        [1, 0, -2.2222, -2.2222]
+      ],
+      "fresnel": -0.5,
+      "fadeStart": 0,
+      "fadeEnd": 0.2,
+      "pattern": "none",
+      "cutoff": 0,
+      "fill": 1,
+      "softness": 0.2,
+      "core": 1,
+      "coreThreshold": 0.5,
+      "gradientSource": "life",
+      "intensity": 3.2,
+      "gradient": {
+        "colorKeys": [
+          [0, 1, 1, 1],
+          [1, 0.624, 0.91, 1]
+        ],
+        "alphaKeys": []
+      }
+    },
+    "shards": {
+      "name": "Shards",
+      "type": "particles",
+      "order": 7,
+      "start": {
+        "at": "impact",
+        "offset": 0.02
+      },
+      "duration": 0.1,
+      "placement": {
+        "position": [0, 0.3, 0]
+      },
+      "inline": {
+        "version": 1,
+        "duration": 1,
+        "looping": false,
+        "simulationMode": "analytic",
+        "maxParticles": 130,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 0.5,
+              "constantMax": 1.2
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 3,
+              "constantMax": 8.5
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.1,
+              "constantMax": 0.3
+            },
+            "startRotation": {
+              "mode": "twoConstants",
+              "constant": 0,
+              "constantMax": 360
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 0,
+            "bursts": [
+              {
+                "time": 0,
+                "count": 130
+              }
+            ]
+          },
+          {
+            "type": "shape",
+            "shape": "sphere",
+            "radius": 0.05
+          },
+          {
+            "type": "velocityOverLifetime",
+            "y": 1,
+            "space": "world"
+          },
+          {
+            "type": "limitVelocity",
+            "dampen": 0,
+            "drag": 2.4,
+            "multiplyBySize": false
+          },
+          {
+            "type": "forceOverLifetime",
+            "y": -5,
+            "space": "world"
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 1],
+                  [0.7, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 1, -1, -1],
+                [1, 0, -1, -1]
+              ]
+            }
+          },
+          {
+            "type": "rotationOverLifetime",
+            "angularVelocity": 401.0705
+          },
+          {
+            "type": "renderer",
+            "renderMode": "billboard",
+            "texture": "vfx/sprites/shard.png",
+            "blend": "additive"
+          }
+        ]
+      },
+      "colorRole": "accent"
+    },
+    "glints": {
+      "name": "Snow Glints",
+      "type": "particles",
+      "order": 8,
+      "start": {
+        "at": "impact",
+        "offset": 0.2
+      },
+      "duration": 0.5,
+      "placement": {
+        "position": [0, 0.9, 0]
+      },
+      "inline": {
+        "version": 1,
+        "duration": 1,
+        "looping": false,
+        "simulationMode": "analytic",
+        "maxParticles": 150,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 1,
+              "constantMax": 1.7
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 0.05,
+              "constantMax": 0.4
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.06,
+              "constantMax": 0.18
+            },
+            "startRotation": {
+              "mode": "twoConstants",
+              "constant": 0,
+              "constantMax": 360
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 0,
+            "bursts": [
+              {
+                "time": 0,
+                "count": 38
+              },
+              {
+                "time": 0.125,
+                "count": 38
+              },
+              {
+                "time": 0.25,
+                "count": 37
+              },
+              {
+                "time": 0.375,
+                "count": 37
+              }
+            ]
+          },
+          {
+            "type": "shape",
+            "shape": "sphere",
+            "radius": 2.3,
+            "scale": [1, 0.45, 1]
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 1],
+                  [0.7, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 0, 3.3333, 3.3333],
+                [0.3, 1, 0, 0],
+                [1, 0, -1.4286, -1.4286]
+              ]
+            }
+          },
+          {
+            "type": "rotationOverLifetime",
+            "angularVelocity": 114.5916
+          },
+          {
+            "type": "renderer",
+            "renderMode": "billboard",
+            "texture": "vfx/sprites/star.png",
+            "blend": "additive"
+          }
+        ]
+      },
+      "colorRole": "accent"
+    }
+  },
+  "preview": {
+    "camera": {
+      "target": [0, 0.9, 0],
+      "yaw": 28.6,
+      "pitch": 24.1,
+      "distance": 11
+    },
+    "look": "look/anime_glow"
+  },
+  "library": {
+    "id": "blast/glacial_burst",
+    "name": {
+      "en": "Glacial Burst",
+      "ja": "氷結の炸裂"
+    },
+    "tags": ["blast", "ice", "frost", "nova", "ground", "impact"],
+    "synonyms": ["frost explosion", "ice burst", "freeze", "cold snap", "ice ring", "blizzard burst"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "renamed; constants ported"
+    }
+  }
+}

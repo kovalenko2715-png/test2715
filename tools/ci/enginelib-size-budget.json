@@ -1,0 +1,9 @@
+{
+ "_doc": "The Android prebuilt engine library's link against the same commit's from-source player: the stripped engine-only library linked against the full-variant archive, over the published full player's library of that ABI. tools/ci/enginelib_link.py --size-check (the nightly's prebuilt-enginelib-android job) fails above the recorded ratio times 1 + tolerance and asks for a lower one when it improves. A prebuilt library is machine code, linked without optimisation across the engine (docs/specs/S102-prebuilt-engine-library.md Deviations (m)); the first values are measured on nightly-20261215 (c7273ff4).",
+ "tolerance": 0.02,
+ "android": {
+  "arm64-v8a": 1.1118,
+  "armeabi-v7a": 1.1183,
+  "x86_64": 0.996
+ }
+}

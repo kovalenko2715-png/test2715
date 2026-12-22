@@ -1,0 +1,397 @@
+// (c) Eduardo Doria and contributors
+// SPDX-License-Identifier: MIT
+
+#include "SokolShader.h"
+#include "render/RenderContext.h"
+#include "render/SystemRender.h"
+#include "SokolAsyncCreate.h"
+#include "SokolPipelineCache.h"
+
+#include "math/Vector3.h"
+#include "math/Vector4.h"
+#include "math/Matrix4.h"
+#include "Log.h"
+#include "SokolCmdQueue.h"
+#include "render/ShaderRender.h"
+#include "Engine.h"
+
+using namespace jasperengine;
+
+SokolShader::SokolShader(){
+}
+
+SokolShader::SokolShader(const SokolShader& rhs): shaderId(rhs.shaderId.load(std::memory_order_acquire)),
+        context(rhs.context.load(std::memory_order_acquire)){
+}
+
+SokolShader& SokolShader::operator=(const SokolShader& rhs){
+    context.store(rhs.context.load(std::memory_order_acquire), std::memory_order_release);
+    shaderId.store(rhs.shaderId.load(std::memory_order_acquire), std::memory_order_release);
+    return *this;
+}
+
+int SokolShader::roundup(int val, int round_to) {
+    return (val + (round_to - 1)) & ~(round_to - 1);
+}
+
+sg_uniform_type SokolShader::uniformToSokolType(ShaderUniformType type){
+    if (type == ShaderUniformType::FLOAT){
+        return SG_UNIFORMTYPE_FLOAT;
+    }else if (type == ShaderUniformType::FLOAT2){
+        return SG_UNIFORMTYPE_FLOAT2;
+    }else if (type == ShaderUniformType::FLOAT3){
+        return SG_UNIFORMTYPE_FLOAT3;
+    }else if (type == ShaderUniformType::FLOAT4){
+        return SG_UNIFORMTYPE_FLOAT4;
+    }else if (type == ShaderUniformType::INT){
+        return SG_UNIFORMTYPE_INT;
+    }else if (type == ShaderUniformType::INT2){
+        return SG_UNIFORMTYPE_INT2;
+    }else if (type == ShaderUniformType::INT3){
+        return SG_UNIFORMTYPE_INT3;
+    }else if (type == ShaderUniformType::INT4){
+        return SG_UNIFORMTYPE_INT4;
+    }else if (type == ShaderUniformType::MAT3){
+        Log::error("Sokol cannot support MAT3 uniform type");
+    }else if (type == ShaderUniformType::MAT4){
+        return SG_UNIFORMTYPE_MAT4;
+    }
+
+    return SG_UNIFORMTYPE_INVALID;
+}
+
+sg_uniform_type SokolShader::flattenedUniformToSokolType(ShaderUniformType type){
+    if (type == ShaderUniformType::FLOAT){
+        return SG_UNIFORMTYPE_FLOAT4;
+    }else if (type == ShaderUniformType::FLOAT2){
+        return SG_UNIFORMTYPE_FLOAT4;
+    }else if (type == ShaderUniformType::FLOAT3){
+        return SG_UNIFORMTYPE_FLOAT4;
+    }else if (type == ShaderUniformType::FLOAT4){
+        return SG_UNIFORMTYPE_FLOAT4;
+    }else if (type == ShaderUniformType::INT){
+        return SG_UNIFORMTYPE_INT4;
+    }else if (type == ShaderUniformType::INT2){
+        return SG_UNIFORMTYPE_INT4;
+    }else if (type == ShaderUniformType::INT3){
+        return SG_UNIFORMTYPE_INT4;
+    }else if (type == ShaderUniformType::INT4){
+        return SG_UNIFORMTYPE_INT4;
+    }else if (type == ShaderUniformType::MAT3){
+        return SG_UNIFORMTYPE_FLOAT4;
+    }else if (type == ShaderUniformType::MAT4){
+        return SG_UNIFORMTYPE_FLOAT4;
+    }
+
+    return SG_UNIFORMTYPE_INVALID;
+}
+
+sg_image_sample_type SokolShader::textureSamplerToSokolType(TextureSamplerType type){
+    if (type == TextureSamplerType::FLOAT){
+        return SG_IMAGESAMPLETYPE_FLOAT;
+    }else if (type == TextureSamplerType::UINT){
+        return SG_IMAGESAMPLETYPE_UINT;
+    }else if (type == TextureSamplerType::SINT){
+        return SG_IMAGESAMPLETYPE_SINT;
+    }else if (type == TextureSamplerType::DEPTH){
+        return SG_IMAGESAMPLETYPE_DEPTH;
+    }else if (type == TextureSamplerType::UNFILTERABLE_FLOAT){
+        return SG_IMAGESAMPLETYPE_UNFILTERABLE_FLOAT;
+    }
+
+    return _SG_IMAGESAMPLETYPE_DEFAULT;
+}
+
+sg_image_type SokolShader::textureToSokolType(TextureType type){
+    if (type == TextureType::TEXTURE_2D){
+        return SG_IMAGETYPE_2D;
+    }else if (type == TextureType::TEXTURE_3D){
+        return SG_IMAGETYPE_3D;
+    }else if (type == TextureType::TEXTURE_CUBE){
+        return SG_IMAGETYPE_CUBE;
+    }else if (type == TextureType::TEXTURE_ARRAY){
+        return SG_IMAGETYPE_ARRAY;
+    }
+
+    return _SG_IMAGETYPE_DEFAULT;
+}
+
+sg_sampler_type SokolShader::samplerToSokolType(SamplerType type){
+    if (type == SamplerType::COMPARISON){
+        return SG_SAMPLERTYPE_COMPARISON;
+    }else if (type == SamplerType::FILTERING){
+        return SG_SAMPLERTYPE_FILTERING;
+    }else if (type == SamplerType::NONFILTERING){
+        return SG_SAMPLERTYPE_NONFILTERING;
+    }
+
+    return _SG_SAMPLERTYPE_DEFAULT;
+}
+
+bool SokolShader::createShader(ShaderData& shaderData){
+    // A failed shader still holds its Sokol pool slot, so release the old handle
+    // instead of overwriting it and leaking the slot on every retry.
+    if (shaderId.load(std::memory_order_acquire) != SG_INVALID_ID) {
+        destroyShader();
+    }
+
+    // A shader past sokol's bind slots is refused here, before its slots index shader_desc's
+    // arrays: the samplers of both stages share SG_MAX_SAMPLER_BINDSLOTS (16), and a slot past an
+    // array writes out of its bounds. The error names the shader, so the overflow is actionable.
+    {
+        const char* name = shaderData.stages.empty() ? "?" : shaderData.stages[0].name.c_str();
+        const int uniformSlots = (int)SG_MAX_UNIFORMBLOCK_BINDSLOTS;
+        const int textureSlots = (int)SOKOL_STORAGEBUFFER_VIEW_SLOT_OFFSET;
+        const int bufferSlots = (int)SG_MAX_VIEW_BINDSLOTS - (int)SOKOL_STORAGEBUFFER_VIEW_SLOT_OFFSET;
+        const int samplerSlots = (int)SG_MAX_SAMPLER_BINDSLOTS;
+        const int pairSlots = (int)SG_MAX_TEXTURE_SAMPLER_PAIRS;
+        auto refuse = [name](const char* what, int slot, int limit){
+            Log::error("Shader '%s' is over the engine's bind slots: %s slot %d, the limit is %d", name, what, slot, limit);
+            return false;
+        };
+        for (const ShaderStage& stage : shaderData.stages){
+            for (const ShaderUniformBlock& block : stage.uniformblocks)
+                if (block.slot >= (unsigned int)uniformSlots)
+                    return refuse("uniform block", (int)block.slot, uniformSlots);
+            for (const ShaderTexture& texture : stage.textures)
+                if (texture.slot >= (unsigned int)textureSlots)
+                    return refuse("texture", (int)texture.slot, textureSlots);
+            for (const ShaderStorageBuffer& buffer : stage.storagebuffers)
+                if (buffer.slot >= (unsigned int)bufferSlots)
+                    return refuse("storage buffer", (int)buffer.slot, bufferSlots);
+            for (const ShaderSampler& sampler : stage.samplers)
+                if (sampler.slot >= (unsigned int)samplerSlots)
+                    return refuse("sampler", (int)sampler.slot, samplerSlots);
+            for (const ShaderTextureSamplerPair& pair : stage.textureSamplerPairs)
+                if (pair.slot >= (unsigned int)pairSlots)
+                    return refuse("texture-sampler pair", (int)pair.slot, pairSlots);
+        }
+    }
+
+    sg_shader_desc shader_desc = {0};
+    sg_shader_stage shader_stage = SG_SHADERSTAGE_NONE;
+
+    for (int i = 0; i < shaderData.stages.size(); i++){
+        const ShaderStage* stage =  &shaderData.stages[i];
+        sg_shader_function* shader_function = NULL;
+
+        if (stage->type == ShaderStageType::VERTEX){
+            shader_stage = SG_SHADERSTAGE_VERTEX;
+            shader_function = &shader_desc.vertex_func;
+            shader_function->d3d11_target = "vs_5_0";
+        }else if (stage->type == ShaderStageType::FRAGMENT){
+            shader_stage = SG_SHADERSTAGE_FRAGMENT;
+            shader_function = &shader_desc.fragment_func;
+            shader_function->d3d11_target = "ps_5_0";
+        }
+
+        if (shaderData.lang == ShaderLang::MSL){
+            shader_function->entry = "main0";
+        }
+
+        if (stage->bytecode.data) {
+            shader_function->bytecode = {(const uint8_t*)stage->bytecode.data, stage->bytecode.size};
+        } else if (!stage->source.empty()) {
+            shader_function->source = stage->source.c_str();
+        }
+
+        if (stage->type == ShaderStageType::VERTEX){
+            if (SG_MAX_VERTEX_ATTRIBUTES < stage->attributes.size()){
+                Log::error("Number of attributes of shader is bigger than SG_MAX_VERTEX_ATTRIBUTES");
+                return false;
+            }else{
+                // attributes
+                for (int a = 0; a < stage->attributes.size(); a++) {
+                    int location = stage->attributes[a].location;
+                    if (location >= SG_MAX_VERTEX_ATTRIBUTES){
+                        Log::error("Vertex attribute '%s' location %d exceeds SG_MAX_VERTEX_ATTRIBUTES (%d)",
+                            stage->attributes[a].name.c_str(), location, SG_MAX_VERTEX_ATTRIBUTES);
+                        return false;
+                    }
+                    if (location >= 0){
+                        shader_desc.attrs[location].glsl_name = stage->attributes[a].name.c_str();
+                        shader_desc.attrs[location].hlsl_sem_name = stage->attributes[a].semanticName.c_str();
+                        shader_desc.attrs[location].hlsl_sem_index = stage->attributes[a].semanticIndex;
+                    }
+                }
+            }
+        }
+
+        // uniform blocks
+        for (int ub = 0; ub < stage->uniformblocks.size(); ub++) {
+            sg_shader_uniform_block* ubdesc = &shader_desc.uniform_blocks[stage->uniformblocks[ub].slot];
+            ubdesc->stage = shader_stage;
+            ubdesc->size = roundup(stage->uniformblocks[ub].sizeBytes, 16);
+            ubdesc->layout = SG_UNIFORMLAYOUT_STD140;
+            ubdesc->hlsl_register_b_n = stage->uniformblocks[ub].binding;
+            ubdesc->msl_buffer_n = stage->uniformblocks[ub].binding;
+            ubdesc->wgsl_group0_binding_n = stage->uniformblocks[ub].binding;
+            ubdesc->spirv_set0_binding_n = stage->uniformblocks[ub].binding;
+            // GL/GLES always flatten UBs if same type inside to not declare individual uniforms and use only one glUniform4fv call
+            if ((shaderData.lang == ShaderLang::GLSL) && (stage->uniformblocks[ub].uniforms.size() > 0)) {
+                if (stage->uniformblocks[ub].flattened){
+                    ubdesc->glsl_uniforms[0].glsl_name = stage->uniformblocks[ub].name.c_str();
+                    ubdesc->glsl_uniforms[0].type = flattenedUniformToSokolType(stage->uniformblocks[ub].uniforms[0].type);
+                    ubdesc->glsl_uniforms[0].array_count = ubdesc->size / 16;
+                }else{
+                    for (int u = 0; u < (int)stage->uniformblocks[ub].uniforms.size(); u++) {
+                        ubdesc->glsl_uniforms[u].glsl_name = stage->uniformblocks[ub].uniforms[u].name.c_str();
+                        ubdesc->glsl_uniforms[u].type = uniformToSokolType(stage->uniformblocks[ub].uniforms[u].type);
+                        ubdesc->glsl_uniforms[u].array_count = stage->uniformblocks[ub].uniforms[u].arrayCount;
+                    }
+                }
+            }
+        }
+
+        // storage buffers
+        for (int sb = 0; sb < stage->storagebuffers.size(); sb++) {
+            sg_shader_storage_buffer_view* sbdesc = &shader_desc.views[SOKOL_STORAGEBUFFER_VIEW_SLOT_OFFSET + stage->storagebuffers[sb].slot].storage_buffer;
+
+            sbdesc->stage = shader_stage;
+            sbdesc->readonly = stage->storagebuffers[sb].readonly;
+            // SPIRV-Cross derives both HLSL register spaces from the same binding
+            // decoration: register(tn) for readonly and register(un) for read/write
+            sbdesc->hlsl_register_t_n = stage->storagebuffers[sb].binding;
+            sbdesc->hlsl_register_u_n = stage->storagebuffers[sb].binding;
+            sbdesc->msl_buffer_n = stage->storagebuffers[sb].binding;
+            sbdesc->wgsl_group1_binding_n = stage->storagebuffers[sb].binding;
+            sbdesc->glsl_binding_n = stage->storagebuffers[sb].binding;
+            sbdesc->spirv_set1_binding_n = stage->storagebuffers[sb].binding;
+        }
+
+        std::unordered_set<std::string> usedTextures;
+        std::unordered_set<std::string> usedSamplers;
+
+        // Collect texture and sampler names used in pairs
+        for (int ts = 0; ts < stage->textureSamplerPairs.size(); ts++) {
+            usedTextures.insert(stage->textureSamplerPairs[ts].textureName);
+            usedSamplers.insert(stage->textureSamplerPairs[ts].samplerName);
+        }
+
+        // textures
+        for (int t = 0; t < stage->textures.size(); t++) {
+            if (usedTextures.find(stage->textures[t].name) != usedTextures.end()) {
+                sg_shader_texture_view* img = &shader_desc.views[stage->textures[t].slot].texture;
+
+                img->stage = shader_stage;
+                img->image_type = textureToSokolType(stage->textures[t].type);
+                img->sample_type = textureSamplerToSokolType(stage->textures[t].samplerType);
+                img->multisampled = false;
+                img->hlsl_register_t_n = stage->textures[t].binding;
+                img->msl_texture_n = stage->textures[t].binding;
+                img->wgsl_group1_binding_n = stage->textures[t].binding;
+                img->spirv_set1_binding_n = stage->textures[t].binding;
+            }else{
+                // Declared but unused (e.g. a custom shader that dropped shadow sampling):
+                // benign, the bind is skipped. Debug-only to avoid spamming warnings.
+                Log::debug("Texture '%s' is declared but not used", stage->textures[t].name.c_str());
+            }
+        }
+
+        // samplers
+        for (int s = 0; s < stage->samplers.size(); s++) {
+            if (usedSamplers.find(stage->samplers[s].name) != usedSamplers.end()) {
+                sg_shader_sampler* sampler = &shader_desc.samplers[stage->samplers[s].slot];
+
+                sampler->stage = shader_stage;
+                sampler->sampler_type = samplerToSokolType(stage->samplers[s].type);
+                sampler->hlsl_register_s_n = stage->samplers[s].binding;
+                sampler->msl_sampler_n = stage->samplers[s].binding;
+                sampler->wgsl_group1_binding_n = stage->samplers[s].binding;
+                sampler->spirv_set1_binding_n = stage->samplers[s].binding;
+            }else{
+                // Declared but unused (e.g. a custom shader that dropped shadow sampling):
+                // benign, the bind is skipped. Debug-only to avoid spamming warnings.
+                Log::debug("Sampler '%s' is declared but not used", stage->samplers[s].name.c_str());
+            }
+        }
+
+        // texture sampler pair
+        for (int ts = 0; ts < stage->textureSamplerPairs.size(); ts++) {
+            sg_shader_texture_sampler_pair* imgsamplerpair = &shader_desc.texture_sampler_pairs[stage->textureSamplerPairs[ts].slot];
+
+            // get texture index
+            int texIndex = -1;
+            for (int t = 0; t < stage->textures.size(); t++){
+                if (stage->textures[t].name == stage->textureSamplerPairs[ts].textureName)
+                    texIndex = stage->textures[t].slot;
+            }
+
+            // get sampler index
+            int samIndex = -1;
+            for (int s = 0; s < stage->samplers.size(); s++){
+                if (stage->samplers[s].name == stage->textureSamplerPairs[ts].samplerName)
+                    samIndex = stage->samplers[s].slot;
+            }
+
+            imgsamplerpair->stage = shader_stage;
+            imgsamplerpair->view_slot = texIndex;
+            imgsamplerpair->sampler_slot = samIndex;
+            imgsamplerpair->glsl_name = stage->textureSamplerPairs[ts].name.c_str();
+        }
+    }
+
+    // created off the render thread where the backend allows (spec S32): pending until then
+    const sg_shader shader = Engine::isAsyncThread() ? SokolCmdQueue::add_command_make_shader(shader_desc) : SokolAsyncCreate::makeShader(shader_desc);
+    context.store(SystemRender::getContextId(), std::memory_order_release);
+    shaderId.store(shader.id, std::memory_order_release);
+
+    return shader.id != SG_INVALID_ID && (isCreated() || isPending());
+}
+
+void SokolShader::destroyShader(){
+    std::lock_guard<std::mutex> lock(destroyMutex);
+    // (one thread's: another's destroy of the same shader finds it gone)
+    const sg_shader shader = {shaderId.exchange(SG_INVALID_ID, std::memory_order_acq_rel)};
+    // one of a lost context went with it, and its pipelines with the cache (its id may be another
+    // shader's now): only forgotten
+    if (!isCurrentRenderContext(context.load(std::memory_order_acquire)))
+        return;
+
+    // the dynamic pipelines made with it first (they reference the shader)
+    SokolPipelineCache::releaseShader(shader);
+
+    if (shader.id != SG_INVALID_ID && sg_isvalid()){
+        if (Engine::isAsyncThread()){
+            SokolCmdQueue::add_command_destroy_shader(shader);
+        }else{
+            SokolAsyncCreate::destroyShader(shader);
+        }
+    }
+}
+
+sg_resource_state SokolShader::queryState(){
+    const sg_shader shader = get();
+    if (shader.id == SG_INVALID_ID || !sg_isvalid())
+        return SG_RESOURCESTATE_INVALID;
+    return sg_query_shader_state(shader);
+}
+
+bool SokolShader::isCreated(){
+    if (Engine::isAsyncThread()){
+        std::lock_guard<std::mutex> lock(destroyMutex);
+        return queryState() == SG_RESOURCESTATE_VALID;
+    }
+    return queryState() == SG_RESOURCESTATE_VALID;
+}
+
+bool SokolShader::isPending(){
+    const sg_shader shader = get();
+    return shader.id != SG_INVALID_ID && sg_isvalid() && SokolAsyncCreate::isPending(shader);
+}
+
+bool SokolShader::isFailed(){
+    if (Engine::isAsyncThread()){
+        std::lock_guard<std::mutex> lock(destroyMutex);
+        return queryState() == SG_RESOURCESTATE_FAILED;
+    }
+    return queryState() == SG_RESOURCESTATE_FAILED;
+}
+
+// (none for one of a lost context: not created, and no pipeline is made or found with it)
+sg_shader SokolShader::get(){
+    const uint32_t id = shaderId.load(std::memory_order_acquire);
+    if (!isCurrentRenderContext(context.load(std::memory_order_acquire)))
+        return {SG_INVALID_ID};
+    return {id};
+}

@@ -1,0 +1,7 @@
+# The CMake arguments of the game's native library that the Gradle template (app/build.gradle) and
+# the editor's Android Compile build both pass (docs/specs/S103-android-compile-in-editor.md D2):
+# one argument per line. The ABIs, minSdk (ANDROID_PLATFORM) and the build type come from the
+# project's settings in both.
+-DANDROID_STL=c++_shared
+# 16 KB pages on the 64-bit ABIs (Android 15); zipalign -P 16 keeps the alignment in the package
+-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON

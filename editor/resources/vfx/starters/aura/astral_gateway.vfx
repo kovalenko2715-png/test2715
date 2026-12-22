@@ -1,0 +1,420 @@
+{
+  "format": "jasperengine.vfx",
+  "version": 1,
+  "guid": "c26e998d15a749e69feecddb99cd91b8",
+  "duration": 4,
+  "loop": true,
+  "seed": 1,
+  "paths": {
+    "rim": {
+      "template": "circle",
+      "radius": 1.5,
+      "height": 1.7,
+      "tilt": 90
+    },
+    "axis": {
+      "knots": [
+        [0, 1.7, -0.05],
+        [0, 1.7, 0.05]
+      ],
+      "type": "catmullRom"
+    }
+  },
+  "gradients": {
+    "main": {
+      "colorKeys": [
+        [0, 0.078, 0.031, 0.247],
+        [0.35, 0.353, 0.122, 0.839],
+        [0.65, 0.604, 0.357, 1],
+        [0.88, 0.498, 0.953, 1],
+        [1, 1, 1, 1]
+      ],
+      "alphaKeys": []
+    },
+    "accent": {
+      "colorKeys": [
+        [0, 1, 1, 1],
+        [0.5, 0.773, 0.608, 1],
+        [1, 0.353, 0.122, 0.839]
+      ],
+      "alphaKeys": []
+    }
+  },
+  "layers": {
+    "backSeal": {
+      "name": "Back Seal",
+      "type": "mesh",
+      "order": 0,
+      "start": 0,
+      "duration": 4,
+      "placement": {
+        "position": [0, 1.7, -0.15],
+        "rotation": [90, 0, 0]
+      },
+      "shape": "disc",
+      "size": [2.3, 1, 2.3],
+      "sizeCurve": [
+        [0, 0.7, 2, 2],
+        [0.15, 1, 0, 0],
+        [1, 1, 0, 0]
+      ],
+      "visibilityCurve": [
+        [0, 0, 8.3333, 8.3333],
+        [0.12, 1, 0, 0],
+        [0.85, 1, 0, 0],
+        [1, 0, -6.6667, -6.6667]
+      ],
+      "fadeStart": 0,
+      "fadeEnd": 0,
+      "pattern": "sigil",
+      "tiling": [7, 1],
+      "scroll": [0.08, 0],
+      "fill": 0,
+      "softness": 0.08,
+      "gradientSource": "life",
+      "intensity": 1.5,
+      "gradient": {
+        "colorKeys": [
+          [0, 0.604, 0.357, 1],
+          [1, 0.498, 0.953, 1]
+        ],
+        "alphaKeys": []
+      }
+    },
+    "vortex": {
+      "name": "Vortex",
+      "type": "mesh",
+      "order": 1,
+      "start": 0,
+      "duration": 4,
+      "placement": {
+        "position": [0, 1.7, 0],
+        "rotation": [90, 0, 0]
+      },
+      "shape": "disc",
+      "size": [1.55, 1, 1.55],
+      "sizeCurve": [
+        [0, 0, 5.5556, 5.5556],
+        [0.18, 1, 0, 0],
+        [0.85, 1, 0, 0],
+        [1, 0, -6.6667, -6.6667]
+      ],
+      "visibilityCurve": [
+        [0, 0, 8.3333, 8.3333],
+        [0.12, 1, 0, 0],
+        [0.85, 1, 0, 0],
+        [1, 0, -6.6667, -6.6667]
+      ],
+      "fadeEnd": 0.18,
+      "pattern": "flames",
+      "tiling": [5, 1.4],
+      "scroll": [0.35, -0.7],
+      "contrast": 1.5,
+      "skew": 2.2,
+      "distortion": 0.5,
+      "distortionTiling": [3, 1],
+      "distortionScroll": [-0.2, -0.4],
+      "fill": 0.1,
+      "softness": 0.04,
+      "edgeBoost": 0.6,
+      "bands": 6,
+      "additive": 0.8,
+      "intensity": 2.2,
+      "gradient": "main"
+    },
+    "rim": {
+      "name": "Rim",
+      "type": "mesh",
+      "order": 2,
+      "start": 0,
+      "duration": 4,
+      "placement": {
+        "position": [0, 1.7, 0],
+        "rotation": [90, 0, 0]
+      },
+      "shape": "torus",
+      "size": [1.5, 1.5, 1.5],
+      "innerRadius": 0.09,
+      "sizeCurve": [
+        [0, 0, 5.5556, 5.5556],
+        [0.18, 1, 0, 0],
+        [0.85, 1, 0, 0],
+        [1, 0, -6.6667, -6.6667]
+      ],
+      "visibilityCurve": [
+        [0, 0, 8.3333, 8.3333],
+        [0.12, 1, 0, 0],
+        [0.85, 1, 0, 0],
+        [1, 0, -6.6667, -6.6667]
+      ],
+      "fadeStart": 0,
+      "fadeEnd": 0,
+      "pattern": "flames",
+      "tiling": [9, 1],
+      "scroll": [1.2, 0.3],
+      "cutoff": 0.18,
+      "edgeBoost": 0.8,
+      "core": 0.7,
+      "intensity": 2.8,
+      "gradient": {
+        "colorKeys": [
+          [0, 0.353, 0.122, 0.839],
+          [0.5, 0.498, 0.953, 1],
+          [1, 1, 1, 1]
+        ],
+        "alphaKeys": []
+      }
+    },
+    "lightning": {
+      "name": "Arc Lightning",
+      "type": "ribbon",
+      "order": 3,
+      "start": 0.3,
+      "duration": 3.4,
+      "placement": {
+        "path": "rim"
+      },
+      "mode": "full",
+      "width": 0.05,
+      "visibilityCurve": [
+        [0, 0, 8.3333, 8.3333],
+        [0.12, 1, 0, 0],
+        [0.85, 1, 0, 0],
+        [1, 0, -6.6667, -6.6667]
+      ],
+      "strands": 3,
+      "strandVariation": 0.4,
+      "jitterAmplitude": 0.13,
+      "jitterFrequency": 16,
+      "jitterRate": 16,
+      "pattern": "none",
+      "fill": 1,
+      "core": 0.9,
+      "coreThreshold": 0.4,
+      "gradientSource": "life",
+      "intensity": 3,
+      "gradient": {
+        "colorKeys": [
+          [0, 1, 1, 1],
+          [1, 0.722, 0.608, 1]
+        ],
+        "alphaKeys": []
+      }
+    },
+    "infall": {
+      "name": "Infall",
+      "type": "particles",
+      "order": 4,
+      "start": 0,
+      "duration": 4,
+      "inline": {
+        "version": 1,
+        "duration": 4,
+        "looping": true,
+        "prewarm": true,
+        "simulationMode": "analytic",
+        "maxParticles": 128,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 0.8,
+              "constantMax": 1.6
+            },
+            "startSpeed": 0,
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.06,
+              "constantMax": 0.18
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 75
+          },
+          {
+            "type": "shape",
+            "shape": "path",
+            "radius": 2.3,
+            "radiusThickness": 0.35,
+            "arcSpread": 1
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 0],
+                  [0.2, 1],
+                  [1, 1]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 0.4, 1.2, 1.2],
+                [0.5, 1, 0, 0],
+                [1, 0.2, -1.6, -1.6]
+              ]
+            }
+          },
+          {
+            "type": "followPath",
+            "travel": 0,
+            "radius": {
+              "mode": "curve",
+              "curve": [
+                [0, 0, -1.7, -1.7],
+                [1, -1.7, -1.7, -1.7]
+              ]
+            },
+            "orbit": 0.6112
+          },
+          {
+            "type": "renderer",
+            "renderMode": "stretchedBillboard",
+            "speedScale": 0.07,
+            "lengthScale": 1,
+            "texture": "vfx/sprites/streak.png",
+            "blend": "additive"
+          }
+        ]
+      },
+      "path": "axis",
+      "colorRole": "main"
+    },
+    "motes": {
+      "name": "Rim Motes",
+      "type": "particles",
+      "order": 5,
+      "start": 0,
+      "duration": 4,
+      "inline": {
+        "version": 1,
+        "duration": 4,
+        "looping": true,
+        "prewarm": true,
+        "simulationMode": "analytic",
+        "maxParticles": 48,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 0.9,
+              "constantMax": 1.7
+            },
+            "startSpeed": 0,
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.08,
+              "constantMax": 0.2
+            },
+            "startRotation": {
+              "mode": "twoConstants",
+              "constant": 0,
+              "constantMax": 360
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 22.5
+          },
+          {
+            "type": "shape",
+            "shape": "path",
+            "radius": 0.22
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 1],
+                  [0.7, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 0, 3.3333, 3.3333],
+                [0.3, 1, 0, 0],
+                [1, 0, -1.4286, -1.4286]
+              ]
+            }
+          },
+          {
+            "type": "rotationOverLifetime",
+            "angularVelocity": 114.5916
+          },
+          {
+            "type": "followPath",
+            "travel": {
+              "mode": "curve",
+              "curve": [
+                [0, 0, 0.35, 0.35],
+                [1, 0.35, 0.35, 0.35]
+              ]
+            },
+            "orbit": 1.0345
+          },
+          {
+            "type": "renderer",
+            "renderMode": "billboard",
+            "texture": "vfx/sprites/star.png",
+            "blend": "additive"
+          }
+        ]
+      },
+      "path": "rim",
+      "colorRole": "accent"
+    }
+  },
+  "preview": {
+    "camera": {
+      "target": [0, 1.7, 0],
+      "yaw": 18.3,
+      "pitch": 12.1,
+      "distance": 9
+    },
+    "look": "look/anime_glow"
+  },
+  "library": {
+    "id": "aura/astral_gateway",
+    "name": {
+      "en": "Astral Gateway",
+      "ja": "星界の門"
+    },
+    "tags": ["aura", "portal", "vortex", "arcane", "sustained", "loop"],
+    "synonyms": ["portal", "warp gate", "summoning circle", "dimensional door", "vortex", "teleporter"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "renamed; constants ported"
+    }
+  }
+}

@@ -1,0 +1,23 @@
+---@meta _
+-- Hand-written: the tables TilemapClassesLua.cpp builds for TilemapLayer.valueTable and
+-- TilemapLayer:getGeneratedTiles, which the generator does not read. docs/tilemaps.md, "Values" and
+-- "Tile Rules".
+
+---One value of a Values layer's table (docs/specs/S106-level-design.md R1, R5)
+---@class TilemapValueInfo
+---@field value integer # 1 to 254, never renumbered
+---@field name string
+---@field color string # "#rrggbb"
+---@field group? string # the group it belongs to
+---@field collision string # "none", "solid", "one_way" or "sensor"
+---@field direction? string # one_way only: "up", "down", "left" or "right"
+---@field navArea? integer # the NavGrid area it gives
+
+---One generated or baked tile anchored at a cell (R35)
+---@class TilemapGeneratedTile
+---@field tile integer # the tile id in the layer's tileset
+---@field flags integer # TileFlip bits
+---@field offsetX integer # whole pixels from the cell's anchor, y up
+---@field offsetY integer
+---@field alpha number # 0 to 1
+---@field order integer # the rule's place: 0 is drawn on top

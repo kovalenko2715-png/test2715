@@ -1,0 +1,24 @@
+{
+    "_doc": [
+        "The prebuilt release player variants (docs/specs/S34-player-size.md R4, D2): each a set of the optional",
+        "engine modules (core/player/PlayerModules.h). CMake builds one with -DJASPERENGINE_PLAYER_VARIANT=<name>",
+        "(engine/cmake/JasperPlayerVariants.cmake); its runtime id is <platform>-<arch>-<backend>-release-<suffix>,",
+        "the full player's the plain one. tools/build.sh players and the release workflow build every variant of the release flavour;",
+        "the development flavour is the full player. A build uses the smallest installed variant whose modules hold",
+        "every module its project needs (editor/players/ModuleUsage). Listed from the largest to the smallest: of two",
+        "variants with as many modules, the later one is the smaller (the measurements of the S34 spec, M8). lite3d-bundles",
+        "and lite2d-bundles are the lite ones with the bundles module (a game with a bundle signing key or Protect Content:",
+        "content-bundles.md), one module more than lite3d and lite2d, so they come before them."
+    ],
+    "schemaVersion": 1,
+    "modules": ["htmlui", "video", "runtimeshaders", "physics3d", "physics2d", "navigation", "soundlayer", "noise", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts", "vfx", "bundles"],
+    "variants": [
+        {"name": "full", "suffix": "", "modules": ["htmlui", "video", "runtimeshaders", "physics3d", "physics2d", "navigation", "soundlayer", "noise", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts", "vfx", "bundles"]},
+        {"name": "ui", "suffix": "ui", "modules": ["htmlui", "runtimeshaders", "physics3d", "physics2d", "navigation", "soundlayer", "noise", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "vfx", "bundles"]},
+        {"name": "core", "suffix": "core", "modules": ["runtimeshaders", "physics3d", "physics2d", "navigation", "soundlayer", "noise", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "vfx", "bundles"]},
+        {"name": "lite3d-bundles", "suffix": "lite3d-bundles", "modules": ["physics3d", "navigation", "soundlayer", "dialogue", "vfx", "bundles"]},
+        {"name": "lite2d-bundles", "suffix": "lite2d-bundles", "modules": ["physics2d", "navigation", "soundlayer", "dialogue", "vfx", "bundles"]},
+        {"name": "lite3d", "suffix": "lite3d", "modules": ["physics3d", "navigation", "soundlayer", "dialogue", "vfx"]},
+        {"name": "lite2d", "suffix": "lite2d", "modules": ["physics2d", "navigation", "soundlayer", "dialogue", "vfx"]}
+    ]
+}

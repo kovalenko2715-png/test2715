@@ -1,0 +1,15 @@
+{
+  "description": "engine/project, Debug web build (tools/build.sh web), in the web image's headless shell (SwiftShader WebGL2) served with COOP/COEP. The canvas centre falls on the raccoon's white forehead in the jasperengine.png logo. Then the remote console's web entry point (console-variables-and-remote-console R17): a Debug build exports jasperengine_remote_console, and Module.ccall of a completion request answers with the console's completion, as the editor's development page reporter calls it.",
+  "rgb": [
+    255,
+    254,
+    254
+  ],
+  "tolerance": 24,
+  "isolated": true,
+  "eval": "(() => { try { return Module.ccall('jasperengine_remote_console', 'string', ['string'], [JSON.stringify({id: 7, complete: 'hel', cursor: 3})]); } catch (e) { return 'error: ' + e; } })()",
+  "eval_expect": [
+    "\"id\":7",
+    "\"replacement\":\"help \""
+  ]
+}

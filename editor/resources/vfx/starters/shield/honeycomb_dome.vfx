@@ -1,0 +1,633 @@
+{
+  "format": "jasperengine.vfx",
+  "version": 1,
+  "guid": "d466458095724fcb8fbf0c8c86aa3167",
+  "duration": 3.4,
+  "seed": 1,
+  "markers": {
+    "hit1": 1,
+    "hit2": 2.2
+  },
+  "paths": {
+    "lift": {
+      "template": "rise",
+      "height": 1.67,
+      "base": 0.08
+    }
+  },
+  "gradients": {
+    "main": {
+      "colorKeys": [
+        [0, 0.043, 0.227, 0.541],
+        [0.5, 0.184, 0.639, 1],
+        [1, 0.749, 0.953, 1]
+      ],
+      "alphaKeys": []
+    },
+    "accent": {
+      "colorKeys": [
+        [0, 1, 1, 1],
+        [1, 0.561, 0.847, 1]
+      ],
+      "alphaKeys": []
+    }
+  },
+  "layers": {
+    "floorMask": {
+      "name": "Floor mask",
+      "type": "occluder",
+      "order": 0,
+      "start": 0,
+      "duration": 1,
+      "placement": {
+        "position": [0, -0.02, 0]
+      },
+      "shape": "floor",
+      "size": [16, 1, 16]
+    },
+    "baseSeal": {
+      "name": "Base seal",
+      "type": "mesh",
+      "order": 1,
+      "start": 0,
+      "duration": 3.4,
+      "placement": {
+        "position": [0, 0.03, 0]
+      },
+      "shape": "disc",
+      "size": [1.95, 1, 1.95],
+      "visibilityCurve": [
+        [0, 0, 10, 10],
+        [0.1, 1, 0, 0],
+        [0.88, 1, 0, 0],
+        [1, 0, -8.3333, -8.3333]
+      ],
+      "fadeStart": 0,
+      "fadeEnd": 0,
+      "pattern": "sigil",
+      "tiling": [6, 1],
+      "scroll": [0.06, 0],
+      "cutoff": 0,
+      "fill": 0,
+      "softness": 0.08,
+      "gradientSource": "life",
+      "intensity": 1.8,
+      "gradient": {
+        "colorKeys": [
+          [0, 0.561, 0.847, 1],
+          [1, 0.184, 0.639, 1]
+        ],
+        "alphaKeys": []
+      }
+    },
+    "shellGlow": {
+      "name": "Shell glow",
+      "type": "mesh",
+      "order": 2,
+      "start": 0,
+      "duration": 3.4,
+      "shape": "dome",
+      "size": [1.76, 1.96, 1.76],
+      "sizeCurve": [
+        [0, 0, 8.6667, 8.6667],
+        [0.12, 1.04, 0, 0],
+        [0.2, 1, 0, 0],
+        [1, 1, 0, 0]
+      ],
+      "visibilityCurve": [
+        [0, 0, 10, 10],
+        [0.1, 1, 0, 0],
+        [0.88, 1, 0, 0],
+        [1, 0, -8.3333, -8.3333]
+      ],
+      "fresnel": 0.95,
+      "fresnelPower": 3,
+      "fadeStart": 0,
+      "fadeEnd": 0,
+      "pattern": "none",
+      "cutoff": 0,
+      "fill": 1,
+      "softness": 0.25,
+      "gradientSource": "life",
+      "intensity": 0.75,
+      "gradient": {
+        "colorKeys": [
+          [0, 0.184, 0.639, 1],
+          [1, 0.561, 0.847, 1]
+        ],
+        "alphaKeys": []
+      }
+    },
+    "hexShell": {
+      "name": "Hex shell",
+      "type": "mesh",
+      "order": 3,
+      "start": 0,
+      "duration": 3.4,
+      "shape": "dome",
+      "size": [1.74, 1.94, 1.74],
+      "sizeCurve": [
+        [0, 0, 8.6667, 8.6667],
+        [0.12, 1.04, 0, 0],
+        [0.2, 1, 0, 0],
+        [1, 1, 0, 0]
+      ],
+      "visibilityCurve": [
+        [0, 0, 10, 10],
+        [0.1, 1, 0, 0],
+        [0.88, 1, 0, 0],
+        [1, 0, -8.3333, -8.3333]
+      ],
+      "spin": 12,
+      "fresnel": 0.25,
+      "fresnelPower": 1.4,
+      "fadeStart": 0.02,
+      "fadeEnd": 0,
+      "pattern": "cells",
+      "tiling": [12, 5],
+      "scroll": [0, 0.06],
+      "contrast": 1.6,
+      "cutoff": 0.3,
+      "fill": 0,
+      "softness": 0.012,
+      "edgeBoost": 1.4,
+      "intensity": 2.1,
+      "gradient": "main"
+    },
+    "baseRing": {
+      "name": "Base ring",
+      "type": "mesh",
+      "order": 4,
+      "start": 0,
+      "duration": 3.4,
+      "placement": {
+        "position": [0, 0.05, 0]
+      },
+      "size": [1.8, 1, 1.8],
+      "innerRadius": 0.93,
+      "sizeCurve": [
+        [0, 0, 8.6667, 8.6667],
+        [0.12, 1.04, 0, 0],
+        [0.2, 1, 0, 0],
+        [1, 1, 0, 0]
+      ],
+      "visibilityCurve": [
+        [0, 0, 10, 10],
+        [0.1, 1, 0, 0],
+        [0.88, 1, 0, 0],
+        [1, 0, -8.3333, -8.3333]
+      ],
+      "fadeStart": 0.4,
+      "fadeEnd": 0.4,
+      "pattern": "none",
+      "cutoff": 0,
+      "fill": 1,
+      "core": 0.7,
+      "coreThreshold": 0.4,
+      "gradientSource": "life",
+      "intensity": 2.6,
+      "gradient": "accent"
+    },
+    "scanRing1": {
+      "name": "Scan ring 1",
+      "type": "mesh",
+      "order": 5,
+      "start": 0.15,
+      "duration": 1.5,
+      "placement": {
+        "path": "lift"
+      },
+      "shape": "torus",
+      "size": [1.74, 1.74, 1.74],
+      "innerRadius": 0.03,
+      "sizeCurve": [
+        [0, 1, -0.26, -0.26],
+        [0.5, 0.87, -0.58, -0.58],
+        [0.8, 0.6, -1.65, -1.65],
+        [1, 0.12, -2.4, -2.4]
+      ],
+      "visibilityCurve": [
+        [0, 0, 10, 10],
+        [0.1, 1, 0, 0],
+        [0.9, 1, 0, 0],
+        [1, 0, -10, -10]
+      ],
+      "fadeStart": 0,
+      "fadeEnd": 0,
+      "pattern": "none",
+      "cutoff": 0,
+      "fill": 1,
+      "core": 0.8,
+      "coreThreshold": 0.3,
+      "gradientSource": "life",
+      "intensity": 2.6,
+      "gradient": "accent"
+    },
+    "scanRing2": {
+      "name": "Scan ring 2",
+      "type": "mesh",
+      "order": 6,
+      "start": 1.75,
+      "duration": 1.5,
+      "placement": {
+        "path": "lift"
+      },
+      "shape": "torus",
+      "size": [1.74, 1.74, 1.74],
+      "innerRadius": 0.03,
+      "sizeCurve": [
+        [0, 1, -0.26, -0.26],
+        [0.5, 0.87, -0.58, -0.58],
+        [0.8, 0.6, -1.65, -1.65],
+        [1, 0.12, -2.4, -2.4]
+      ],
+      "visibilityCurve": [
+        [0, 0, 10, 10],
+        [0.1, 1, 0, 0],
+        [0.9, 1, 0, 0],
+        [1, 0, -10, -10]
+      ],
+      "fadeStart": 0,
+      "fadeEnd": 0,
+      "pattern": "none",
+      "cutoff": 0,
+      "fill": 1,
+      "core": 0.8,
+      "coreThreshold": 0.3,
+      "gradientSource": "life",
+      "intensity": 2.6,
+      "gradient": "accent"
+    },
+    "shellMotes": {
+      "name": "Shell motes",
+      "type": "particles",
+      "order": 7,
+      "start": 0,
+      "duration": 3.4,
+      "inline": {
+        "version": 1,
+        "duration": 3.4,
+        "looping": true,
+        "prewarm": true,
+        "simulationMode": "analytic",
+        "maxParticles": 96,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 0.8,
+              "constantMax": 1.6
+            },
+            "startSpeed": 0,
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.05,
+              "constantMax": 0.12
+            },
+            "startRotation": {
+              "mode": "twoConstants",
+              "constant": 0,
+              "constantMax": 360
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 35.294
+          },
+          {
+            "type": "shape",
+            "shape": "sphere",
+            "radius": 1.78,
+            "radiusThickness": 0,
+            "scale": [1, 1.1, 1]
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 1],
+                  [0.7, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 0, 3.3333, 3.3333],
+                [0.3, 1, 0, 0],
+                [1, 0, -1.4286, -1.4286]
+              ]
+            }
+          },
+          {
+            "type": "renderer",
+            "renderMode": "billboard",
+            "texture": "vfx/sprites/diamond.png",
+            "blend": "additive"
+          }
+        ]
+      },
+      "colorRole": "accent"
+    },
+    "hitRipple1": {
+      "name": "Hit ripple 1",
+      "type": "mesh",
+      "order": 8,
+      "start": {
+        "at": "hit1"
+      },
+      "duration": 0.5,
+      "placement": {
+        "position": [0.95, 1.15, 1.2],
+        "align": "camera"
+      },
+      "size": [1.1, 1, 1.1],
+      "sizeCurve": [
+        [0, 0.1, 2, 2],
+        [0.35, 0.8, 1.1538, 0.8919],
+        [1, 1, 0.2378, 0.2378]
+      ],
+      "visibilityCurve": [
+        [0, 1, -0.206, -0.206],
+        [0.4, 0.9, -0.7211, -0.875],
+        [1, 0, -1.5, -1.5]
+      ],
+      "fadeStart": 0.4,
+      "fadeEnd": 0.4,
+      "pattern": "none",
+      "cutoff": 0,
+      "fill": 1,
+      "core": 0.7,
+      "coreThreshold": 0.4,
+      "gradientSource": "life",
+      "intensity": 3,
+      "gradient": "accent"
+    },
+    "hitSparks1": {
+      "name": "Hit sparks 1",
+      "type": "particles",
+      "order": 9,
+      "start": {
+        "at": "hit1"
+      },
+      "duration": 0.1,
+      "placement": {
+        "position": [0.95, 1.15, 1.2]
+      },
+      "inline": {
+        "version": 1,
+        "duration": 1,
+        "looping": false,
+        "simulationMode": "analytic",
+        "maxParticles": 64,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 0.25,
+              "constantMax": 0.6
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 1.5,
+              "constantMax": 5
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.06,
+              "constantMax": 0.14
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 0,
+            "bursts": [
+              {
+                "time": 0,
+                "count": 60
+              }
+            ]
+          },
+          {
+            "type": "shape",
+            "shape": "sphere",
+            "radius": 0.05
+          },
+          {
+            "type": "limitVelocity",
+            "dampen": 0,
+            "drag": 3.5,
+            "multiplyBySize": false
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 1],
+                  [0.7, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 1, -1, -1],
+                [1, 0, -1, -1]
+              ]
+            }
+          },
+          {
+            "type": "renderer",
+            "renderMode": "stretchedBillboard",
+            "speedScale": 0.08,
+            "lengthScale": 1,
+            "texture": "vfx/sprites/streak.png",
+            "blend": "additive"
+          }
+        ]
+      },
+      "colorRole": "accent"
+    },
+    "hitRipple2": {
+      "name": "Hit ripple 2",
+      "type": "mesh",
+      "order": 10,
+      "start": {
+        "at": "hit2"
+      },
+      "duration": 0.5,
+      "placement": {
+        "position": [0.95, 1.15, 1.2],
+        "align": "camera"
+      },
+      "size": [1.1, 1, 1.1],
+      "sizeCurve": [
+        [0, 0.1, 2, 2],
+        [0.35, 0.8, 1.1538, 0.8919],
+        [1, 1, 0.2378, 0.2378]
+      ],
+      "visibilityCurve": [
+        [0, 1, -0.206, -0.206],
+        [0.4, 0.9, -0.7211, -0.875],
+        [1, 0, -1.5, -1.5]
+      ],
+      "fadeStart": 0.4,
+      "fadeEnd": 0.4,
+      "pattern": "none",
+      "cutoff": 0,
+      "fill": 1,
+      "core": 0.7,
+      "coreThreshold": 0.4,
+      "gradientSource": "life",
+      "intensity": 3,
+      "gradient": "accent"
+    },
+    "hitSparks2": {
+      "name": "Hit sparks 2",
+      "type": "particles",
+      "order": 11,
+      "start": {
+        "at": "hit2"
+      },
+      "duration": 0.1,
+      "placement": {
+        "position": [0.95, 1.15, 1.2]
+      },
+      "inline": {
+        "version": 1,
+        "duration": 1,
+        "looping": false,
+        "simulationMode": "analytic",
+        "maxParticles": 64,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 0.25,
+              "constantMax": 0.6
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 1.5,
+              "constantMax": 5
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.06,
+              "constantMax": 0.14
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 0,
+            "bursts": [
+              {
+                "time": 0,
+                "count": 60
+              }
+            ]
+          },
+          {
+            "type": "shape",
+            "shape": "sphere",
+            "radius": 0.05
+          },
+          {
+            "type": "limitVelocity",
+            "dampen": 0,
+            "drag": 3.5,
+            "multiplyBySize": false
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 1],
+                  [0.7, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 1, -1, -1],
+                [1, 0, -1, -1]
+              ]
+            }
+          },
+          {
+            "type": "renderer",
+            "renderMode": "stretchedBillboard",
+            "speedScale": 0.08,
+            "lengthScale": 1,
+            "texture": "vfx/sprites/streak.png",
+            "blend": "additive"
+          }
+        ]
+      },
+      "colorRole": "accent"
+    }
+  },
+  "preview": {
+    "camera": {
+      "target": [0, 1, 0],
+      "yaw": 28.6,
+      "pitch": 21.2,
+      "distance": 9.5
+    },
+    "figure": true,
+    "look": "look/anime_glow"
+  },
+  "library": {
+    "id": "shield/honeycomb_dome",
+    "name": {
+      "en": "Honeycomb Dome",
+      "ja": "ハニカムドーム"
+    },
+    "tags": ["shield", "barrier", "dome", "defense", "hit", "energy"],
+    "synonyms": ["force field", "barrier dome", "protective bubble", "energy shield", "hex shield", "ward"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "renamed; constants ported"
+    }
+  }
+}

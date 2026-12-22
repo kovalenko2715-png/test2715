@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="(empty)"
+	tests="4"
+	failures="1"
+	disabled="0"
+	skipped="0"
+	hostname=""
+	time="8"
+	timestamp="2026-12-08T06:18:37"
+	>
+	<testcase name="native-crash-reports" classname="native-crash-reports" time="6.25496" status="run">
+		<properties>
+			<property name="cmake_labels" value="crash"/>
+		</properties>
+		<system-out>PASS native crash: segv
+PASS native crash: abort
+PASS native crash: terminate
+PASS native crash: stack_overflow
+PASS native crash: worker_segv
+PASS native crash: worker_stack_overflow
+PASS native crash: fpe
+PASS native crash: guard_worker
+PASS native crash: concurrent
+PASS native crash: recursive (immediate termination)
+PASS native crash: bus
+PASS native crash: chain
+PASS native crash: chain_after_return
+PASS native crash: recursive_chain (immediate termination)
+PASS native crash: recursive_chain_return (immediate termination)
+PASS native crash: hang
+</system-out>
+	</testcase>
+	<testcase name="native-crash-journal" classname="native-crash-journal" time="0.031444" status="fail">
+		<failure message="Failed"/>
+		<properties>
+			<property name="cmake_labels" value="crash"/>
+		</properties>
+		<system-out>Traceback (most recent call last):
+  File "/src/engine/tests/core/../crash/test_crash.py", line 155, in &lt;module&gt;
+    raise SystemExit(main())
+  File "/src/engine/tests/core/../crash/test_crash.py", line 24, in main
+    return journal_crash(args)
+  File "/src/engine/tests/core/../crash/test_crash.py", line 143, in journal_crash
+    assert "\n" + key in head, (key, text)
+AssertionError: ('capacity: 16385', 'JasperEngine journal v1\nproduct: jasperengine-crash-test\nversion: test\nsession: 20261208T061844Z-139\nstarted: 2026-12-08T06:18:44Z\ncapacity: 16384\ndropped: 0\n---\n+0.000 f0 test.one n=1\n+0.000 f0 test.two name=forest-2 seed=42\n+0.000 f0 test.three hard=true\n')
+</system-out>
+	</testcase>
+	<testcase name="posix-crash-signal-safety" classname="posix-crash-signal-safety" time="0.0163584" status="run">
+		<properties>
+			<property name="cmake_labels" value="crash"/>
+		</properties>
+		<system-out>PASS POSIX crash backend imports: no printf, heap allocation or mutex lock
+</system-out>
+	</testcase>
+	<testcase name="crash.symbolicate" classname="crash.symbolicate" time="2.32624" status="run">
+		<properties>
+			<property name="cmake_labels" value="crash;unit"/>
+		</properties>
+		<system-out>/tmp/tmpgtvq9hev/crash.txt (linux-x86_64, build none): 1 of 2 frames named
+  #0 jasperengine-crash-test+0x1835674  =&gt;  main (/src/engine/tests/crash/CrashTestMain.cpp:144)
+  #1 libnothing.so+0x10  =&gt;  ?
+
+/tmp/tmpgtvq9hev/late.txt (linux-x86_64, build none): 1 of 1 frames named
+  #0 module?+0x55d001835674  =&gt;  main (/src/engine/tests/crash/CrashTestMain.cpp:144)
+
+--group: 6 groups of 8 fixture reports
+--symbols with the matching build: crash | SIGSEGV | main ['main (/src/engine/tests/crash/CrashTestMain.cpp:144)']
+--symbols with only the decoy: crash | SIGSEGV | jasperengine-crash-test+0x1835674 | build bf04cb73a8b345d8
+[bench] symbolicate.py --group over 1000 report folders: 0.16 s (budget 10 s, printed: JASPER_TEST_PERF_SLACK unset)
+PASS
+</system-out>
+	</testcase>
+</testsuite>

@@ -1,0 +1,74 @@
+{
+  "format": "jasperengine.vfx.layerPreset",
+  "version": 1,
+  "library": {
+    "id": "blade",
+    "name": {
+      "en": "Blade",
+      "ja": "斬撃の刃"
+    },
+    "tags": ["ribbon", "slash", "melee", "arc"],
+    "synonyms": ["slash", "sword trail", "swing", "crescent"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "A4 4.3 Blade: width 1-1.15 -> 1.08, travel .28-.3 -> .29, tailDelay .5-.52 -> .51; the rest of the surface as the melee slash's blade (presets.js:164), as tools/fixtures/vfx/reference_slash.vfx"
+    }
+  },
+  "layer": {
+    "name": "Blade",
+    "type": "ribbon",
+    "start": {
+      "at": "impact"
+    },
+    "duration": 0.8,
+    "placement": {
+      "path": "path"
+    },
+    "width": 1.08,
+    "widthCurve": [
+      [0, 0, 3.3333, 3.3333],
+      [0.3, 1, 0, 0],
+      [1, 0, -1.4286, -1.4286]
+    ],
+    "travel": 0.29,
+    "tailDelay": 0.51,
+    "pathEase": "cubicOut",
+    "facing": "flat",
+    "edgePower": 1.5,
+    "edgeBias": 0.55,
+    "visibilityCurve": [
+      [0, 1, 0, 0],
+      [0.38, 1, 0, 0],
+      [1, 0, -1.6129, -1.6129]
+    ],
+    "pattern": "clouds",
+    "tiling": [1.4, 2.4],
+    "scroll": [2.2, 0],
+    "contrast": 1.7,
+    "distortion": 0.3,
+    "distortionTiling": [1, 2],
+    "distortionScroll": [0.8, 0],
+    "cutoff": 0.14,
+    "fill": 0.6,
+    "softness": 0.02,
+    "edgeBoost": 1,
+    "core": 0.85,
+    "coreThreshold": 0.72,
+    "additive": 0.9,
+    "gradient": "main"
+  },
+  "gradients": {
+    "main": {
+      "colorKeys": [
+        [0, 0.082, 0.133, 0.722],
+        [0.4, 0.184, 0.49, 1],
+        [0.78, 0.561, 0.953, 1],
+        [1, 1, 1, 1]
+      ],
+      "alphaKeys": []
+    }
+  }
+}

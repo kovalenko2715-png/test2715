@@ -1,0 +1,56 @@
+{
+  "format": "jasperengine.post_processing_preset",
+  "version": 1,
+  "id": "look/comic_pop",
+  "name": {
+    "en": "Comic Pop",
+    "ja": "コミックポップ"
+  },
+  "description": "Comic print: six saturated levels per channel printed as coloured halftone dots, dark outlines and a short bloom. Two passes, the uber pass and the bloom chain.",
+  "tags": [
+    "comic",
+    "halftone",
+    "outline",
+    "pop"
+  ],
+  "provenance": "Look \"Comic pop\" of VFX.LAB js/presets.js (LOOKS) at 336b3a5, MIT, (c) 2026 Spellbound Labs: its values mapped onto this engine's post-processing for 8-bit targets",
+  "cost": {
+    "low": "heavy",
+    "medium": "moderate",
+    "high": "light",
+    "ultra": "light"
+  },
+  "settings": {
+    "tonemap": "neutral",
+    "dither_enabled": true,
+    "edge_detect_enabled": true,
+    "edge_detect_intensity": 0.8,
+    "edge_detect_threshold": 0.3,
+    "edge_detect_color": "#0A0A14",
+    "vignette_enabled": true,
+    "vignette_intensity": 0.4,
+    "vignette_smoothness": 1.0,
+    "vignette_roundness": 0.0,
+    "bloom_enabled": true,
+    "bloom_intensity": 0.32,
+    "bloom_threshold": 0.88,
+    "bloom_scatter": 0.72
+  },
+  "passes": [
+    {
+      "shader": "library:posterize",
+      "uniforms": {
+        "levels": 6,
+        "dither": 0,
+        "saturation": 1.45
+      }
+    },
+    {
+      "shader": "library:halftone",
+      "uniforms": {
+        "amount": 0.85,
+        "sourceColor": 1.0
+      }
+    }
+  ]
+}

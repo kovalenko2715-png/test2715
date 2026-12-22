@@ -1,0 +1,109 @@
+{
+  "format": "jasperengine.vfx",
+  "version": 1,
+  "guid": "660166e50ce60e8d4d683543fc19b290",
+  "duration": 1.9,
+  "seed": 1,
+  "markers": {
+    "impact": 0.3
+  },
+  "layers": {
+    "tone": {
+      "name": "Screentone",
+      "type": "overlay",
+      "order": 0,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 1.5,
+      "kind": "screentone",
+      "color": [0.106, 0.102, 0.133],
+      "opacity": 0.55,
+      "visibilityCurve": [
+        [0, 1, 0, 0],
+        [0.7, 1, 0, 0],
+        [1, 0, -3.3333, -3.3333]
+      ],
+      "angle": -90,
+      "gradientRange": [0.5, 1]
+    },
+    "focus": {
+      "name": "Focus Lines",
+      "type": "overlay",
+      "order": 1,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 1.5,
+      "placement": {
+        "position": [0, 1.2, 0]
+      },
+      "color": [0.106, 0.102, 0.133],
+      "visibilityCurve": [
+        [0, 1, 0, 0],
+        [0.7, 1, 0, 0],
+        [1, 0, -3.3333, -3.3333]
+      ],
+      "density": 170,
+      "thickness": 0.55,
+      "innerRadius": 0.6,
+      "innerVariation": 0.4,
+      "skip": 0.2,
+      "anchor": "world"
+    },
+    "frame": {
+      "name": "Impact Frame",
+      "type": "overlay",
+      "order": 2,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.09,
+      "kind": "impactFrame",
+      "color": [0.047, 0.043, 0.063],
+      "threshold": 0.5
+    },
+    "sfx": {
+      "name": "Sound Effect Text",
+      "type": "lettering",
+      "order": 3,
+      "start": {
+        "at": "impact",
+        "offset": 0.02
+      },
+      "duration": 1.45,
+      "placement": {
+        "position": [1.9, 2.75, 0.4]
+      },
+      "text": "ドン!",
+      "template": "sfx/impact",
+      "animation": "SFX",
+      "scale": 1.15
+    }
+  },
+  "preview": {
+    "camera": {
+      "target": [0, 1.4, 0],
+      "yaw": 17.2,
+      "pitch": 18.4,
+      "distance": 10
+    },
+    "look": "look/manga_tone"
+  },
+  "library": {
+    "id": "kit/manga_punch",
+    "name": {
+      "en": "Manga Punch",
+      "ja": "マンガパンチ"
+    },
+    "tags": ["kit", "manga", "impact", "comic"],
+    "synonyms": ["comic punch", "manga hit", "pow"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "A4 4.3 manga punctuation on the impact (.3 s in, the manga anticipation): an impact frame, focus lines and screentone, and the sound-effect lettering at +.02; the layers are the Impact Frame, Focus Lines, Screentone and Sound Effect Text presets"
+    }
+  }
+}

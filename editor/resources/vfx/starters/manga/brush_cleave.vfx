@@ -1,0 +1,415 @@
+{
+  "format": "jasperengine.vfx",
+  "version": 1,
+  "guid": "42e064bb141f4fd0be7e907008be571d",
+  "duration": 1.7,
+  "seed": 1,
+  "markers": {
+    "impact": 0.14
+  },
+  "paths": {
+    "stroke": {
+      "template": "arc",
+      "radius": 1.95,
+      "tilt": 14.38,
+      "height": 1.15
+    }
+  },
+  "gradients": {
+    "main": {
+      "colorKeys": [
+        [0, 1, 1, 1],
+        [1, 1, 1, 1]
+      ],
+      "alphaKeys": []
+    }
+  },
+  "layers": {
+    "dryBrush": {
+      "name": "Dry Brush",
+      "type": "ribbon",
+      "order": 0,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 1.2,
+      "placement": {
+        "path": "stroke"
+      },
+      "width": 1.8,
+      "widthCurve": [
+        [0, 0, 3.3333, 3.3333],
+        [0.3, 1, 0, 0],
+        [1, 0.15, -1.2143, -1.2143]
+      ],
+      "travel": 0.26,
+      "tailDelay": 0.62,
+      "pathEase": "cubicOut",
+      "facing": "flat",
+      "edgePower": 2.5,
+      "edgeBias": 0.3,
+      "visibilityCurve": [
+        [0, 1, 0, 0],
+        [0.55, 1, 0, 0],
+        [1, 0, -2.2222, -2.2222]
+      ],
+      "pattern": "clouds",
+      "tiling": [0.6, 9],
+      "scroll": [0.6, 0],
+      "contrast": 2.2,
+      "cutoff": 0.5,
+      "fill": 0,
+      "softness": 0.005,
+      "edgeBoost": 0,
+      "core": 0,
+      "gradientSource": "life",
+      "intensity": 1.6,
+      "gradient": "main"
+    },
+    "brushStroke": {
+      "name": "Brush Stroke",
+      "type": "ribbon",
+      "order": 1,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 1.2,
+      "placement": {
+        "path": "stroke"
+      },
+      "width": 1.15,
+      "widthCurve": [
+        [0, 0, 4, 4],
+        [0.25, 1, 0, 0],
+        [1, 0.1, -1.2, -1.2]
+      ],
+      "travel": 0.26,
+      "tailDelay": 0.62,
+      "tailErode": 0.7,
+      "pathEase": "cubicOut",
+      "facing": "flat",
+      "edgePower": 1.6,
+      "edgeBias": 0.4,
+      "visibilityCurve": [
+        [0, 1, 0, 0],
+        [0.55, 1, 0, 0],
+        [1, 0, -2.2222, -2.2222]
+      ],
+      "pattern": "clouds",
+      "tiling": [1.2, 3],
+      "scroll": [0.8, 0],
+      "contrast": 2,
+      "fill": 0.55,
+      "softness": 0.005,
+      "edgeBoost": 0,
+      "core": 0,
+      "gradientSource": "life",
+      "intensity": 2,
+      "gradient": "main"
+    },
+    "inkSplatter": {
+      "name": "Ink Splatter",
+      "type": "particles",
+      "order": 2,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.24,
+      "inline": {
+        "version": 1,
+        "duration": 0.24,
+        "looping": false,
+        "simulationMode": "analytic",
+        "maxParticles": 512,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 0.5,
+              "constantMax": 1.1
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 0.3,
+              "constantMax": 2.2
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.05,
+              "constantMax": 0.26
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 458.3333
+          },
+          {
+            "type": "shape",
+            "shape": "path",
+            "radius": 0.02,
+            "radiusThickness": 0,
+            "randomizeDirection": 0.5,
+            "arcMode": "loop",
+            "arcSpeed": 4.1667
+          },
+          {
+            "type": "limitVelocity",
+            "dampen": 0,
+            "drag": 1.6,
+            "multiplyBySize": false
+          },
+          {
+            "type": "forceOverLifetime",
+            "y": -4.5,
+            "space": "world"
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 1],
+                  [0.7, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 1, 0, 0],
+                [0.7, 1, 0, 0],
+                [1, 0.5, -1.6667, -1.6667]
+              ]
+            }
+          },
+          {
+            "type": "followPath",
+            "travel": {
+              "mode": "curve",
+              "curve": [
+                [0, 0, 0.4667, 0.4667],
+                [0.3, 0.14, 0.2762, 0.2456],
+                [1, 0.2, 0.0762, 0.0762]
+              ]
+            }
+          },
+          {
+            "type": "renderer",
+            "renderMode": "billboard",
+            "blend": "additive"
+          }
+        ]
+      },
+      "path": "stroke",
+      "colorRole": "main"
+    },
+    "drips": {
+      "name": "Drips",
+      "type": "particles",
+      "order": 3,
+      "start": {
+        "at": "impact",
+        "offset": 0.16
+      },
+      "duration": 0.2,
+      "inline": {
+        "version": 1,
+        "duration": 1,
+        "looping": false,
+        "simulationMode": "analytic",
+        "maxParticles": 32,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 0.6,
+              "constantMax": 1.1
+            },
+            "startSpeed": 0,
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.08,
+              "constantMax": 0.2
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 0,
+            "bursts": [
+              {
+                "time": 0,
+                "count": 6
+              },
+              {
+                "time": 0.075,
+                "count": 6
+              },
+              {
+                "time": 0.15,
+                "count": 6
+              }
+            ]
+          },
+          {
+            "type": "shape",
+            "shape": "path",
+            "radius": 0.02,
+            "radiusThickness": 0
+          },
+          {
+            "type": "limitVelocity",
+            "dampen": 0,
+            "drag": 0.5,
+            "multiplyBySize": false
+          },
+          {
+            "type": "forceOverLifetime",
+            "y": -5,
+            "space": "world"
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 1],
+                  [0.7, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 0.5, 2.5, 2.5],
+                [0.2, 1, 0, 0],
+                [1, 0.6, -0.5, -0.5]
+              ]
+            }
+          },
+          {
+            "type": "renderer",
+            "renderMode": "billboard",
+            "texture": "vfx/sprites/drop.png",
+            "blend": "additive"
+          }
+        ]
+      },
+      "path": "stroke",
+      "colorRole": "main"
+    },
+    "shake": {
+      "name": "Shake",
+      "type": "screen",
+      "order": 4,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.3,
+      "flashColor": [1, 1, 1],
+      "flashAmount": 0,
+      "shakeAmplitude": 0.12,
+      "shakeFrequency": 10
+    },
+    "sfxZan": {
+      "name": "SFX Zan",
+      "type": "lettering",
+      "order": 5,
+      "start": {
+        "at": "impact",
+        "offset": 0.2
+      },
+      "duration": 1.2,
+      "placement": {
+        "position": [1.9, 2.45, -0.2]
+      },
+      "animation": "SFX",
+      "scale": 1.35,
+      "jitterAmount": 0.03,
+      "text": "斬",
+      "template": "sfx/slash"
+    },
+    "cutLines": {
+      "name": "Cut Lines",
+      "type": "overlay",
+      "order": 6,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.6,
+      "kind": "speedLines",
+      "color": [0.082, 0.075, 0.11],
+      "opacity": 0.85,
+      "visibilityCurve": [
+        [0, 1, 0, 0],
+        [0.5, 1, 0, 0],
+        [1, 0, -2, -2]
+      ],
+      "density": 60,
+      "thickness": 0.45,
+      "innerRadius": 0.2,
+      "skip": 0.3,
+      "boilRate": 0,
+      "scrollSpeed": 8,
+      "angle": -16
+    },
+    "impactFrame": {
+      "name": "Impact Frame",
+      "type": "overlay",
+      "order": 7,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.08,
+      "kind": "impactFrame",
+      "color": [0.047, 0.043, 0.063],
+      "threshold": 0.5
+    }
+  },
+  "preview": {
+    "camera": {
+      "target": [0, 1.15, 0],
+      "yaw": 11.5,
+      "pitch": 38.4,
+      "distance": 8.2
+    },
+    "look": "look/ink_and_paper"
+  },
+  "library": {
+    "id": "manga/brush_cleave",
+    "name": {
+      "en": "Brush Cleave",
+      "ja": "筆の斬撃"
+    },
+    "tags": ["manga", "slash", "brush", "ink", "comic", "monochrome", "melee", "sfx"],
+    "synonyms": ["sumi slash", "calligraphy cut", "ink cut", "sword slash", "brush slash", "zan"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "renamed; constants ported"
+    }
+  }
+}

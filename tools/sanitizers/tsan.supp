@@ -1,0 +1,33 @@
+# TSAN suppressions (tools/build.sh passes this file in TSAN_OPTIONS; docs/testing.md, "Sanitizers").
+# Only third-party code may be listed: Mesa (llvmpipe, lavapipe), X11, fontconfig and the vendored
+# libraries under libs/ and engine/libs/. Engine and editor code is never suppressed: fix it.
+# Every entry has a comment line above it giving the reason.
+# stb_image's failure reason is one global in this build: decoders on several threads write it (a
+# failed format probe does on every decode), and a wrong message of a failed decode is all it can do
+race:stbi__err
+# Mesa's llvmpipe (the software GL of the test image): an uninstrumented driver, whose own mutexes
+# TSan half sees (a pthread_mutex_destroy in swrast_dri.so against its threads). A report whose stack
+# has a frame in the driver is about the driver's memory: one in our code alone still stops the run
+race:swrast_dri.so
+# Jolt's JPH::Mutex (JPH_ENABLE_ASSERTS, which Jolt turns on with JPH_DEBUG in our Debug builds) keeps its owner in a plain
+# std::thread::id for an assert, and try_lock reads it before it takes the lock: a race on that
+# debug field only, never on what the mutex guards (BuoyancyBench, Jolt/Core/Mutex.h)
+race:JPH::Mutex::try_lock
+# Jolt's BroadPhaseQuadTree::AddBodiesPrepare, the background half of a batch add (BodyInterface.h:
+# "can be done on a background thread"), checks each body index against BodyManager's body array
+# size in a JPH_DEBUG assert while the main thread appends other bodies to that array, which Jolt
+# reserved at Init so it never moves (VoxelSystem's voxel-add-bodies job): the assert's read only
+race:JPH::BroadPhaseQuadTree::AddBodiesPrepare
+# FFmpeg (the system's libavcodec and libavutil, not instrumented) decodes on threads it starts itself
+# and hands frames between them with its own atomics, which TSan cannot see: a report with a frame in
+# those libraries is about FFmpeg's buffers (the Linux video backend, FFmpegBackendImpl; VideoMp4Test)
+race:libavcodec.so
+race:libavutil.so
+# stb_vorbis (soloud's copy) fills its global CRC table on every decoder it opens, with the same
+# values each time: decoders opened on two threads write it together (AudioFileCheck, AudioAnalysis)
+race:crc32_init
+# astc-encoder fills its global angle tables in every astcenc_context_alloc and picks its preset table
+# in every astcenc_config_init, with the same values each time, while contexts on other threads read
+# them: its documented use is one context per thread (astcenc.h, "Threading"; editor/texture/AstcEncoder.cpp)
+race:prepare_angular_tables
+race:astcenc_config_init

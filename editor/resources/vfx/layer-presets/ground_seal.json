@@ -1,0 +1,67 @@
+{
+  "format": "jasperengine.vfx.layerPreset",
+  "version": 1,
+  "library": {
+    "id": "ground_seal",
+    "name": {
+      "en": "Ground Seal",
+      "ja": "地面の魔法陣"
+    },
+    "tags": ["mesh", "disc", "sigil", "ground", "sustained"],
+    "synonyms": ["magic circle", "sigil", "rune circle"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "A4 4.3 Ground seal: size 1.7-2.4 -> 2.05, tile 5-9 -> 7, scroll .06-.12 -> .09, spin 25-40 -> 32, the life envelope cv(0,0,.12,1,.82,1,1,0) and the rise size curve; core from presets.js:177"
+    }
+  },
+  "layer": {
+    "name": "Ground Seal",
+    "type": "mesh",
+    "start": 0,
+    "duration": 3,
+    "placement": {
+      "position": [0, 0.03, 0]
+    },
+    "shape": "disc",
+    "size": [2.05, 1, 2.05],
+    "sizeCurve": [
+      [0, 0.3, 4.6667, 4.6667],
+      [0.15, 1, 0, 0],
+      [1, 1, 0, 0]
+    ],
+    "visibilityCurve": [
+      [0, 0, 8.3333, 8.3333],
+      [0.12, 1, 0, 0],
+      [0.82, 1, 0, 0],
+      [1, 0, -5.5556, -5.5556]
+    ],
+    "spin": 32,
+    "fadeStart": 0,
+    "fadeEnd": 0,
+    "pattern": "sigil",
+    "tiling": [7, 1],
+    "scroll": [0.09, 0],
+    "cutoff": 0,
+    "fill": 0,
+    "softness": 0.08,
+    "core": 0.3,
+    "coreThreshold": 0.8,
+    "gradientSource": "life",
+    "intensity": 2.2,
+    "gradient": "accent"
+  },
+  "gradients": {
+    "accent": {
+      "colorKeys": [
+        [0, 1, 1, 1],
+        [0.22, 0.561, 0.953, 1],
+        [0.6, 0.184, 0.49, 1],
+        [1, 0.082, 0.133, 0.722]
+      ],
+      "alphaKeys": []
+    }
+  }
+}

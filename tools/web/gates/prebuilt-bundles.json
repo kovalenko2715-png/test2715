@@ -1,0 +1,16 @@
+{
+  "description": "tools/fixtures/bundles built with the prebuilt web player, base only (tools/ci/test_player_cli.py --only bundles-web, docs/specs/content-bundles.md AC12): the player starts with its embedded base and no file in data://bundles/ (the IndexedDB mount /datafs); the menu downloads the minigame bundle with Http.download from another origin into Bundles.directory, mounts it and loads its scene, which saves a slot (its completion comes after the IndexedDB sync); the gate then reloads the page in the same profile, and the next start finds the bundle in /datafs/bundles, verifies it and plays its scene at once. No pixel check: the scenes draw nothing.",
+  "isolated": true,
+  "reload_after": "[bundles] saved",
+  "seconds": 8,
+  "console": [
+    {"text": "Bundles: 1 embedded, 0 files in /datafs/bundles; active: base 1000 (embedded)", "level": "log"},
+    {"text": "[bundles] mounted minigame scenes=Mini", "level": "log"},
+    {"text": "[bundles] mini scene: mini-only", "level": "log"},
+    {"text": "[bundles] saved", "level": "log"},
+    {"text": "Bundles: 1 embedded, 1 files in /datafs/bundles; active: base 1000 (embedded), minigame 2000 (file)", "level": "log"},
+    {"text": "[bundles] the minigame was there at start", "level": "log"},
+    {"text": "[bundles] mini scene: mini-only", "level": "log"}
+  ],
+  "ordered": true
+}

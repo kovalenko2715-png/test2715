@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- (c) Eduardo Doria and contributors. SPDX-License-Identifier: MIT
+     The manifest of a prebuilt Android player's game (docs/specs/S30-shipping.md R13): the editor
+     fills the {{MARKERS}} from Project Settings > Android and links it with aapt2 against the
+     player's compiled resources (stable ids); aapt2 renames the package to the game's id. Class
+     names are fully qualified: they are the player's code, whatever the game's package.
+     extractNativeLibs: false (stored libraries, loaded from the APK); an APK for minSdk < 23
+     compresses them and says true (AndroidPackager compressesNativeLibraries). The native plugin
+     settings without code (android.extra_permissions, manifest_xml, manifest_application_xml) go
+     into the NATIVE markers; code and Gradle dependencies make the build compile instead.
+     The DEBUGGABLE marker: filled in a Development Build, so Patch And Run can reach the app's files
+     through `adb shell run-as` (docs/specs/build-and-run-on-device.md R9). The BACKUP_RULES marker: the
+     Auto Backup rules that leave the game's downloaded bundles (files/bundles) out of its backup. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.jaspergameengine.jasperengine"
+    android:versionCode="{{VERSION_CODE}}"
+    android:versionName="{{VERSION_NAME}}">
+
+    <uses-sdk android:minSdkVersion="{{MIN_SDK}}" android:targetSdkVersion="{{TARGET_SDK}}" />
+{{PERMISSIONS}}
+    <uses-feature android:glEsVersion="0x00030000" android:required="true" />
+{{TEXTURE_SUPPORT}}{{NATIVE_MANIFEST_XML}}
+    <application
+        android:allowBackup="{{ALLOW_BACKUP}}"{{BACKUP_RULES}}
+        android:icon="{{ICON}}"
+        android:label="{{LABEL}}"
+        android:hasCode="true"
+        android:extractNativeLibs="false"{{DEBUGGABLE}}>
+
+        <activity android:name="com.jaspergameengine.jasperengine.MainActivity"
+            android:label="{{LABEL}}"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|screenLayout|smallestScreenSize|uiMode|density|locale|layoutDirection"
+            android:theme="{{THEME}}"{{ORIENTATION}}
+            android:exported="true">
+            <meta-data android:name="android.app.lib_name" android:value="jasperengine-android" />
+            <meta-data android:name="jasperengine.fullscreen" android:value="{{FULLSCREEN}}" />
+            <meta-data android:name="jasperengine.keepScreenOn" android:value="{{KEEP_SCREEN_ON}}" />
+            <meta-data android:name="jasperengine.endProcessOnQuit" android:value="{{END_PROCESS_ON_QUIT}}" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+{{NATIVE_APPLICATION_XML}}    </application>
+</manifest>

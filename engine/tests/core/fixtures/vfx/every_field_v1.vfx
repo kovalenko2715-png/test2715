@@ -1,0 +1,459 @@
+{
+  "format": "jasperengine.vfx",
+  "version": 1,
+  "guid": "0123456789abcdef0123456789abcdef",
+  "duration": 1.5,
+  "loop": true,
+  "seed": 7,
+  "fromStarter": "slash/crescent",
+  "markers": {
+    "impact": {
+      "time": 0.12,
+      "sound": "Sounds/slash_hit.soundevent"
+    },
+    "end": 1.2
+  },
+  "paths": {
+    "swing": {
+      "template": "arc",
+      "radius": 2.2,
+      "angle": 150,
+      "tilt": 20,
+      "height": 1.1,
+      "depth": -0.3
+    },
+    "ring": {
+      "template": "circle",
+      "radius": 1.6,
+      "height": 0.1,
+      "tilt": 90,
+      "knots": 8
+    },
+    "flight": {
+      "knots": [
+        [0, 0, 0],
+        {
+          "position": [1, 1, 0],
+          "tangentIn": [-0.5, 0, 0],
+          "tangentOut": [0.5, 0, 0],
+          "radius": 0.5,
+          "roll": 10,
+          "mode": "aligned"
+        },
+        [2, 0.5, 1]
+      ],
+      "type": "cubicBezier",
+      "closed": true,
+      "upAxis": [0, 0, 1]
+    }
+  },
+  "gradients": {
+    "main": {
+      "colorKeys": [
+        [0, 0.1, 0.1, 0.5],
+        [0.6, 0.4, 0.6, 1],
+        [1, 1, 1, 1]
+      ],
+      "alphaKeys": []
+    },
+    "accent": {
+      "colorKeys": [
+        [0, 1, 0.5, 0.2],
+        [1, 1, 1, 1]
+      ],
+      "alphaKeys": [
+        [0, 1],
+        [1, 0]
+      ],
+      "mode": "fixed",
+      "linear": true
+    }
+  },
+  "exposed": {
+    "power": {
+      "type": "float",
+      "default": 1,
+      "min": 0,
+      "max": 2,
+      "targets": [
+        {
+          "layer": "b1",
+          "field": "intensity",
+          "mode": "scale"
+        },
+        {
+          "layer": "m1",
+          "field": "size"
+        }
+      ]
+    },
+    "tint": {
+      "type": "color",
+      "default": [1, 0.5, 0.25],
+      "targets": [
+        {
+          "layer": "h1",
+          "field": "flashColor"
+        }
+      ]
+    },
+    "palette": {
+      "type": "gradient",
+      "role": "main",
+      "default": {
+        "colorKeys": [
+          [0, 0.2, 0, 0],
+          [1, 1, 0.8, 0.4]
+        ],
+        "alphaKeys": []
+      }
+    }
+  },
+  "layers": {
+    "s1": {
+      "name": "Tip sparks",
+      "type": "particles",
+      "order": 1,
+      "start": {
+        "at": "impact",
+        "offset": 0.02
+      },
+      "duration": 0.3,
+      "placement": {
+        "path": "swing",
+        "at": 1
+      },
+      "effect": "Effects/sparks.particles",
+      "overrides": {
+        "emission": {
+          "rateOverTime": 40
+        }
+      },
+      "path": "swing",
+      "colorRole": "main"
+    },
+    "s2": {
+      "name": "Dust",
+      "type": "particles",
+      "enabled": false,
+      "order": 2,
+      "start": 0.5,
+      "placement": {
+        "position": [0, 0.2, 0]
+      },
+      "inline": {
+        "version": 1,
+        "duration": 1,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": 0.5
+          }
+        ]
+      }
+    },
+    "b1": {
+      "name": "Blade",
+      "type": "ribbon",
+      "order": 0,
+      "start": 0,
+      "duration": 0.8,
+      "placement": {
+        "path": "swing",
+        "from": 0.1,
+        "to": 0.9,
+        "ease": "cubicOut",
+        "align": "path"
+      },
+      "mode": "full",
+      "width": 1.1,
+      "widthCurve": [
+        [0, 0, 0, 0],
+        [0.3, 1, 0, 0, "clampedAuto"],
+        [1, 0, 0, 0]
+      ],
+      "travel": 0.3,
+      "tailDelay": 0.5,
+      "tailErode": 0.4,
+      "pathEase": "cubicOut",
+      "facing": "flat",
+      "edgePower": 1.5,
+      "edgeBias": 0.55,
+      "visibilityCurve": [
+        [0, 1, 0, 0],
+        [0.38, 1, 0, 0],
+        [1, 0, -1.6129, -1.6129]
+      ],
+      "segments": 120,
+      "strands": 3,
+      "strandVariation": 0.4,
+      "helixRadius": 0.24,
+      "helixTurns": 6,
+      "helixSpin": 7,
+      "jitterAmplitude": 0.12,
+      "jitterFrequency": 12,
+      "jitterRate": 30,
+      "jitterPin": 0.6,
+      "pattern": "texture",
+      "patternTexture": "Textures/noise.png",
+      "tiling": [1.4, 2.4],
+      "scroll": [2.2, 0],
+      "contrast": 1.7,
+      "skew": 0.5,
+      "distortion": 0.3,
+      "distortionTiling": [1, 2],
+      "distortionScroll": [0.8, 0],
+      "cutoff": 0.14,
+      "fill": 0.62,
+      "softness": 0.02,
+      "edgeBoost": 1,
+      "edgeWidth": 0.08,
+      "core": 0.85,
+      "coreThreshold": 0.72,
+      "bands": 4,
+      "gradientSource": "life",
+      "additive": 0.9,
+      "intensity": 3,
+      "gradient": "main",
+      "softIntersection": 0.5
+    },
+    "m1": {
+      "name": "Spikes",
+      "type": "mesh",
+      "order": 3,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.38,
+      "placement": {
+        "position": [0, 1.2, 0],
+        "rotation": [90, 0, 0],
+        "align": "camera"
+      },
+      "shape": "spikeBurst",
+      "size": [3.6, 3.6, 3.6],
+      "innerRadius": 0.1,
+      "taper": 1.5,
+      "spikeCount": 44,
+      "seed": 4,
+      "sizeCurve": [
+        [0, 0.1, 0, 0],
+        [0.25, 0.9, 0, 0],
+        [1, 1.1, 0, 0]
+      ],
+      "visibilityCurve": [
+        [0, 1, 0, 0],
+        [0.3, 1, 0, 0],
+        [1, 0, 0, 0]
+      ],
+      "spin": 30,
+      "twist": 1.3,
+      "wobble": 0.28,
+      "wobbleTiling": 4,
+      "wobbleSpeed": 1.5,
+      "fresnel": -0.7,
+      "fresnelPower": 1.2,
+      "fadeStart": 0,
+      "fadeEnd": 0.6,
+      "pattern": "none",
+      "patternTexture": "Textures/mask.png",
+      "tiling": [16, 1],
+      "scroll": [0, 1.2],
+      "contrast": 1.3,
+      "skew": -0.8,
+      "distortion": 0.6,
+      "distortionTiling": [3, 2],
+      "distortionScroll": [0, 0.8],
+      "cutoff": 0.25,
+      "fill": 1,
+      "softness": 0.2,
+      "edgeBoost": 1.2,
+      "edgeWidth": 0.2,
+      "core": 0.8,
+      "coreThreshold": 0.2,
+      "bands": 5,
+      "gradientSource": "v",
+      "additive": 0.45,
+      "intensity": 3.8,
+      "gradient": {
+        "colorKeys": [
+          [0, 1, 1, 1],
+          [0.5, 1, 0.827, 0.302],
+          [1, 1, 0.416, 0.078]
+        ],
+        "alphaKeys": [
+          [0, 1],
+          [1, 0.5]
+        ]
+      },
+      "softIntersection": 0.25
+    },
+    "h1": {
+      "name": "Hit",
+      "type": "screen",
+      "order": 4,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.22,
+      "flashColor": [0.75, 0.91, 1],
+      "flashAmount": 0.1,
+      "flashBlend": "alpha",
+      "flashCurve": [
+        [0, 1, 0, 0],
+        [1, 0, 0, 0]
+      ],
+      "shakeAmplitude": 0.07,
+      "shakeFrequency": 10,
+      "shakeRadius": 12,
+      "shakeCurve": [
+        [0, 1, 0, 0],
+        [0.5, 0.5, 0, 0],
+        [1, 0, 0, 0]
+      ],
+      "shakePreset": "Shakes/hit.shake"
+    },
+    "t1": {
+      "name": "Zan",
+      "type": "lettering",
+      "order": 5,
+      "start": {
+        "at": "impact",
+        "offset": 0.05
+      },
+      "duration": 1.2,
+      "title": "Effects/slash.zan.titleart",
+      "text": "斬",
+      "template": "sfx/slash",
+      "animation": "stamp_in",
+      "space": "screen",
+      "facing": "none",
+      "scale": 1.5,
+      "sizeCurve": [
+        [0, 0, 0, 0],
+        [0.1, 1.2, 0, 0],
+        [1, 1, 0, 0]
+      ],
+      "visibilityCurve": [
+        [0, 1, 0, 0],
+        [1, 0, 0, 0]
+      ],
+      "jitterAmount": 0.1,
+      "jitterRate": 20
+    },
+    "o1": {
+      "name": "Speed lines",
+      "type": "overlay",
+      "order": 6,
+      "start": 0.1,
+      "duration": 1,
+      "placement": {
+        "position": [0, 1.2, 0]
+      },
+      "kind": "speedLines",
+      "color": [0, 0, 0],
+      "color2": [1, 0.95, 0.9, 0.5],
+      "opacity": 0.8,
+      "visibilityCurve": [
+        [0, 0, 0, 0],
+        [0.2, 1, 0, 0],
+        [1, 0, 0, 0]
+      ],
+      "density": 200,
+      "thickness": 0.3,
+      "innerRadius": 0.7,
+      "innerVariation": 0.5,
+      "skip": 0.4,
+      "boilRate": 8,
+      "scrollSpeed": -3,
+      "angle": 45,
+      "dotSize": 2,
+      "gradientRange": [0.1, 0.8],
+      "threshold": 0.5,
+      "invert": false,
+      "seed": 7,
+      "anchor": "world"
+    },
+    "c1": {
+      "name": "Pillar",
+      "type": "occluder",
+      "order": 7,
+      "start": 0.3,
+      "duration": 1.1,
+      "placement": {
+        "path": "flight",
+        "ease": "inOut"
+      },
+      "shape": "box",
+      "size": [0.75, 2.7, 0.75],
+      "sizeCurve": [
+        [0, 0.5, 0, 0],
+        [1, 1, 0, 0]
+      ],
+      "alwaysOn": false
+    },
+    "d1": {
+      "name": "Card",
+      "type": "media",
+      "order": 8,
+      "start": 0,
+      "duration": 1.5,
+      "placement": {
+        "position": [1, 1.5, -2],
+        "rotation": [0, 45, 0]
+      },
+      "source": "Textures/card.png",
+      "scale": 3,
+      "facing": "camera",
+      "opacity": 0.7,
+      "brightness": 1.5,
+      "additive": 0.5,
+      "hidesEffectsBehindIt": false,
+      "sizeCurve": {
+        "keys": [
+          [0, 0.8, 0, 0],
+          [1, 1.2, 0, 0]
+        ],
+        "postWrapMode": "pingPong"
+      },
+      "visibilityCurve": [
+        [0, 1, 0, 0],
+        [1, 0.5, 0, 0]
+      ],
+      "key": "chroma",
+      "keyColor": [0, 0, 1],
+      "keyThreshold": 0.3,
+      "keySoftness": 0.1,
+      "keyInvert": true,
+      "videoOffset": 1.5,
+      "videoRate": 2,
+      "videoLoop": false
+    }
+  },
+  "preview": {
+    "camera": {
+      "target": [0, 1.1, 0],
+      "yaw": 11.5,
+      "pitch": 40,
+      "distance": 8
+    },
+    "background": "checker",
+    "figure": true,
+    "look": "look/anime_glow",
+    "backdrop": "Textures/sky.png",
+    "foreground": "Textures/fg.png"
+  },
+  "library": {
+    "id": "slash/crescent",
+    "name": {
+      "en": "Crescent Cut",
+      "ja": "三日月斬り"
+    },
+    "tags": ["slash", "melee"],
+    "synonyms": ["swipe"],
+    "provenance": {
+      "source": "ported",
+      "commit": "336b3a5"
+    }
+  }
+}

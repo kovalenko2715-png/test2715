@@ -1,0 +1,42 @@
+{
+  "format": "jasperengine.post_processing_preset",
+  "version": 1,
+  "id": "look/manga_tone",
+  "name": {
+    "en": "Manga Tone",
+    "ja": "漫画トーン"
+  },
+  "description": "Screentone: the picture as ink dots on a 45-degree grid over paper, bigger where it is brighter, with a faint vignette. One pass; no bloom, which would glow the paper.",
+  "tags": [
+    "manga",
+    "halftone",
+    "screentone",
+    "monochrome"
+  ],
+  "provenance": "Look \"Manga tone\" of VFX.LAB js/presets.js (LOOKS) at 336b3a5, MIT, (c) 2026 Spellbound Labs: its values mapped onto this engine's post-processing for 8-bit targets",
+  "cost": {
+    "low": "moderate",
+    "medium": "light",
+    "high": "light",
+    "ultra": "light"
+  },
+  "settings": {
+    "tonemap": "neutral",
+    "dither_enabled": true,
+    "vignette_enabled": true,
+    "vignette_intensity": 0.16,
+    "vignette_smoothness": 1.0,
+    "vignette_roundness": 0.0
+  },
+  "passes": [
+    {
+      "shader": "library:halftone",
+      "uniforms": {
+        "amount": 1.0,
+        "sourceColor": 0.0,
+        "ink": "#1B1A22",
+        "paper": "#F3EFE6"
+      }
+    }
+  ]
+}

@@ -1,0 +1,486 @@
+{
+  "format": "jasperengine.vfx",
+  "version": 1,
+  "guid": "529d7b4c646f41c3917c1b558c7df584",
+  "duration": 1.9,
+  "seed": 1,
+  "markers": {
+    "impact": 0.3
+  },
+  "paths": {
+    "bolt": {
+      "knots": [
+        [0.9, 6.6, 0.2],
+        [0.2, 4.7, -0.3],
+        [-0.5, 3.1, 0.3],
+        [0.3, 1.5, 0],
+        [0, 0, 0]
+      ],
+      "type": "catmullRom"
+    }
+  },
+  "gradients": {
+    "main": {
+      "colorKeys": [
+        [0, 0.102, 0.165, 0.541],
+        [0.5, 0.435, 0.718, 1],
+        [1, 1, 1, 1]
+      ],
+      "alphaKeys": []
+    },
+    "accent": {
+      "colorKeys": [
+        [0, 1, 1, 1],
+        [0.5, 0.659, 0.847, 1],
+        [1, 0.247, 0.42, 1]
+      ],
+      "alphaKeys": []
+    }
+  },
+  "layers": {
+    "leader": {
+      "name": "Leader",
+      "type": "ribbon",
+      "order": 0,
+      "start": {
+        "at": "impact",
+        "offset": -0.26
+      },
+      "duration": 0.26,
+      "placement": {
+        "path": "bolt"
+      },
+      "width": 0.05,
+      "widthCurve": [
+        [0, 1, -0.7, -0.7],
+        [1, 0.3, -0.7, -0.7]
+      ],
+      "travel": 1,
+      "tailDelay": 0.35,
+      "pathEase": "in",
+      "jitterAmplitude": 0.12,
+      "jitterFrequency": 12,
+      "jitterRate": 30,
+      "pattern": "none",
+      "fill": 1,
+      "core": 1,
+      "coreThreshold": 0.3,
+      "gradientSource": "life",
+      "intensity": 3.5,
+      "gradient": "accent"
+    },
+    "bolt": {
+      "name": "Main Bolt",
+      "type": "ribbon",
+      "order": 1,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.42,
+      "placement": {
+        "path": "bolt"
+      },
+      "mode": "full",
+      "width": 0.26,
+      "widthCurve": [
+        [0, 0.7, 0.6, 0.6],
+        [0.5, 1, 0, 0],
+        [1, 0.8, -0.4, -0.4]
+      ],
+      "edgePower": 1.4,
+      "visibilityCurve": [
+        [0, 1, -1.8, -1.8],
+        [0.25, 0.55, 0, 0],
+        [0.4, 1, 0, 0],
+        [1, 0, -1.6667, -1.6667]
+      ],
+      "jitterAmplitude": 0.26,
+      "jitterFrequency": 11,
+      "jitterRate": 24,
+      "jitterPin": 0.6,
+      "pattern": "none",
+      "fill": 1,
+      "softness": 0.05,
+      "edgeBoost": 1,
+      "core": 1,
+      "coreThreshold": 0.35,
+      "gradientSource": "life",
+      "intensity": 5,
+      "gradient": {
+        "colorKeys": [
+          [0, 0.749, 0.886, 1],
+          [1, 0.435, 0.608, 1]
+        ],
+        "alphaKeys": []
+      }
+    },
+    "branches": {
+      "name": "Branches",
+      "type": "ribbon",
+      "order": 2,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.36,
+      "placement": {
+        "path": "bolt"
+      },
+      "mode": "full",
+      "width": 0.07,
+      "visibilityCurve": [
+        [0, 1, -0.4, -0.4],
+        [0.5, 0.8, -1, -1],
+        [1, 0, -1.6, -1.6]
+      ],
+      "strands": 5,
+      "strandVariation": 0.6,
+      "jitterAmplitude": 0.55,
+      "jitterFrequency": 8,
+      "jitterRate": 20,
+      "jitterPin": 1,
+      "pattern": "none",
+      "fill": 1,
+      "core": 0.8,
+      "coreThreshold": 0.4,
+      "gradientSource": "life",
+      "intensity": 3,
+      "gradient": "accent"
+    },
+    "flash": {
+      "name": "Flash",
+      "type": "screen",
+      "order": 3,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.3,
+      "flashColor": [0.812, 0.894, 1],
+      "flashAmount": 0.3,
+      "shakeAmplitude": 0.16
+    },
+    "shockwave": {
+      "name": "Shockwave",
+      "type": "mesh",
+      "order": 4,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.6,
+      "placement": {
+        "position": [0, 0.05, 0],
+        "path": "bolt",
+        "at": 1
+      },
+      "size": [4.2, 1, 4.2],
+      "innerRadius": 0.8,
+      "sizeCurve": [
+        [0, 0.05, 2.6, 2.6],
+        [0.25, 0.7, 1.5, 1.1595],
+        [1, 1, 0.3092, 0.3092]
+      ],
+      "visibilityCurve": [
+        [0, 1, -0.3333, -0.3333],
+        [0.3, 0.9, -0.8095, -0.8095],
+        [1, 0, -1.2857, -1.2857]
+      ],
+      "tiling": [14, 1],
+      "scroll": [0, 1.4],
+      "cutoff": 0.25,
+      "fill": 0.35,
+      "core": 0.6,
+      "intensity": 3,
+      "gradient": "main"
+    },
+    "groundFlash": {
+      "name": "Ground Flash",
+      "type": "mesh",
+      "order": 5,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.32,
+      "placement": {
+        "path": "bolt",
+        "at": 1
+      },
+      "shape": "dome",
+      "size": [1.5, 1.2, 1.5],
+      "sizeCurve": [
+        [0, 0.2, 3.2, 3.2],
+        [0.25, 1, 1.7333, 0.7907],
+        [1, 1.2, 0.1216, 0.1216]
+      ],
+      "fresnel": -0.3,
+      "fadeStart": 0.05,
+      "fadeEnd": 0.5,
+      "pattern": "flames",
+      "tiling": [6, 1.5],
+      "scroll": [0, 2.4],
+      "cutoff": 0.25,
+      "fill": 0.2,
+      "core": 0.7,
+      "intensity": 2.2,
+      "gradient": "main"
+    },
+    "scorch": {
+      "name": "Scorch Seal",
+      "type": "mesh",
+      "order": 6,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 1.4,
+      "placement": {
+        "position": [0, 0.03, 0],
+        "path": "bolt",
+        "at": 1
+      },
+      "shape": "disc",
+      "size": [1.9, 1, 1.9],
+      "sizeCurve": [
+        [0, 0.5, 5, 5],
+        [0.1, 1, 0, 0],
+        [1, 1, 0, 0]
+      ],
+      "visibilityCurve": [
+        [0, 1, -1.25, -1.25],
+        [0.2, 0.75, -1.0938, -1.0938],
+        [1, 0, -0.9375, -0.9375]
+      ],
+      "fadeStart": 0.1,
+      "fadeEnd": 0.6,
+      "pattern": "flames",
+      "tiling": [14, 0.8],
+      "scroll": [0.15, 0.5],
+      "contrast": 2.4,
+      "cutoff": 0.35,
+      "fill": 0,
+      "intensity": 2.2,
+      "gradient": {
+        "colorKeys": [
+          [0, 0.086, 0.125, 0.431],
+          [0.5, 0.31, 0.545, 1],
+          [1, 0.851, 0.925, 1]
+        ],
+        "alphaKeys": []
+      }
+    },
+    "sparks": {
+      "name": "Ground Sparks",
+      "type": "particles",
+      "order": 7,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.1,
+      "placement": {
+        "path": "bolt",
+        "at": 1
+      },
+      "inline": {
+        "version": 1,
+        "duration": 1,
+        "looping": false,
+        "simulationMode": "analytic",
+        "maxParticles": 170,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 0.35,
+              "constantMax": 0.95
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 2.5,
+              "constantMax": 7.5
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.06,
+              "constantMax": 0.16
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 0,
+            "bursts": [
+              {
+                "time": 0,
+                "count": 170
+              }
+            ]
+          },
+          {
+            "type": "shape",
+            "shape": "hemisphere",
+            "radius": 0.05
+          },
+          {
+            "type": "limitVelocity",
+            "dampen": 0,
+            "drag": 1.6,
+            "multiplyBySize": false
+          },
+          {
+            "type": "forceOverLifetime",
+            "y": -9,
+            "space": "world"
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 1],
+                  [0.7, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 1, -1, -1],
+                [1, 0, -1, -1]
+              ]
+            }
+          },
+          {
+            "type": "renderer",
+            "renderMode": "stretchedBillboard",
+            "speedScale": 0.09,
+            "lengthScale": 1,
+            "texture": "vfx/sprites/streak.png",
+            "blend": "additive"
+          }
+        ]
+      },
+      "colorRole": "accent"
+    },
+    "static": {
+      "name": "Static",
+      "type": "particles",
+      "order": 8,
+      "start": {
+        "at": "impact",
+        "offset": 0.04
+      },
+      "duration": 0.9,
+      "placement": {
+        "position": [0, 0.5, 0],
+        "path": "bolt",
+        "at": 1
+      },
+      "inline": {
+        "version": 1,
+        "duration": 0.9,
+        "looping": false,
+        "simulationMode": "analytic",
+        "maxParticles": 32,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 0.12,
+              "constantMax": 0.3
+            },
+            "startSpeed": 0,
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.16,
+              "constantMax": 0.48
+            },
+            "startRotation": {
+              "mode": "twoConstants",
+              "constant": 0,
+              "constantMax": 360
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 66.6667
+          },
+          {
+            "type": "shape",
+            "shape": "sphere",
+            "radius": 1.3,
+            "scale": [1, 0.5, 1]
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 1],
+                  [0.7, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 1, -1.2, -1.2],
+                [0.5, 0.4, -1, -1],
+                [1, 0, -0.8, -0.8]
+              ]
+            }
+          },
+          {
+            "type": "renderer",
+            "renderMode": "billboard",
+            "texture": "vfx/sprites/cross.png",
+            "blend": "additive"
+          }
+        ]
+      },
+      "colorRole": "accent"
+    }
+  },
+  "preview": {
+    "camera": {
+      "target": [0, 2.4, 0],
+      "yaw": 28.6,
+      "pitch": 15.5,
+      "distance": 11.5
+    },
+    "look": "look/anime_glow"
+  },
+  "library": {
+    "id": "strike/forked_skybolt",
+    "name": {
+      "en": "Forked Skybolt",
+      "ja": "叉状の落雷"
+    },
+    "tags": ["strike", "lightning", "electric", "sky", "impact", "storm"],
+    "synonyms": ["lightning strike", "thunderbolt", "bolt from above", "zap", "smite", "storm call"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "renamed; constants ported"
+    }
+  }
+}

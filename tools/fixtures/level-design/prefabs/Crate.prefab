@@ -1,0 +1,71 @@
+type: Prefab
+version: 11
+guid: 37d1a552188f6cc1c0cc70a5d15ed9ac
+nextEntity: 1002
+root: 1001
+members:
+  - type: Entity
+    entity: 1001
+    name: Crate
+    components:
+      transform:
+        position: [0, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      script:
+        scripts:
+          - type: lua
+            path: CrateCheck.lua
+            pathGuid: 96a9f2c43fca920a31da7efcfea20770
+            className: CrateCheck
+            enabled: true
+            properties:
+              - name: floorY
+                displayName: floorY
+                type: Float
+                value: 32
+                defaultValue: 32
+      rigidbody2d:
+        enabled: true
+        type: dynamic
+        numColliders: 1
+        gravityScale: 1
+        linearDamping: 0
+        angularDamping: 0
+        fixedRotation: false
+        collisionDetection: discrete
+        sleepingMode: start_awake
+        useAutoMass: true
+        mass: 1
+        autoCenterOfMass: true
+        centerOfMass: [0, 0]
+        autoInertia: true
+        inertia: 0
+        material: ""
+        colliders:
+          - type: polygon
+            pointA: [0, 0]
+            pointB: [0, 0]
+            radius: 0
+            loop: false
+            density: 1
+            friction: 0.6
+            restitution: 0
+            sensor: false
+            enableHitEvents: false
+            contactEvents: true
+            preSolveEvents: false
+            sensorEvents: false
+            categoryBits: 1
+            maskBits: 65535
+            groupIndex: 0
+            points:
+              - [-6, -6]
+              - [6, -6]
+              - [6, 6]
+              - [-6, 6]

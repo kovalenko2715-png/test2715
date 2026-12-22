@@ -1,0 +1,464 @@
+{
+  "format": "jasperengine.vfx",
+  "version": 1,
+  "guid": "1f6bef1e1d2b4184ade5bc27743979f5",
+  "duration": 4,
+  "loop": true,
+  "seed": 1,
+  "paths": {
+    "gust": {
+      "knots": [
+        [1.7, 0.25, 0],
+        [1.01, 0.46, 1.292],
+        [-0.382, 0.67, 1.533],
+        [-1.389, 0.88, 0.618],
+        [-1.289, 1.09, -0.685],
+        [-0.243, 1.3, -1.379],
+        [0.897, 1.51, -0.996],
+        [1.277, 1.72, 0.089],
+        [0.682, 1.93, 1.011],
+        [-0.358, 2.14, 1.103],
+        [-1.034, 2.35, 0.376],
+        [-0.882, 2.56, -0.551],
+        [-0.102, 2.77, -0.975],
+        [0.662, 2.98, -0.639],
+        [0.852, 3.19, 0.12]
+      ],
+      "type": "catmullRom"
+    }
+  },
+  "gradients": {
+    "main": {
+      "colorKeys": [
+        [0, 0.839, 0.271, 0.498],
+        [0.5, 1, 0.718, 0.847],
+        [1, 1, 1, 1]
+      ],
+      "alphaKeys": []
+    },
+    "accent": {
+      "colorKeys": [
+        [0, 1, 1, 1],
+        [0.3333, 1, 0.761, 0.867],
+        [0.6667, 1, 0.478, 0.714],
+        [1, 0.839, 0.271, 0.498]
+      ],
+      "alphaKeys": []
+    }
+  },
+  "layers": {
+    "bloomRing": {
+      "name": "Bloom ring",
+      "type": "mesh",
+      "order": 0,
+      "start": 0,
+      "duration": 4,
+      "placement": {
+        "position": [0, 0.03, 0]
+      },
+      "shape": "disc",
+      "size": [2.2, 1, 2.2],
+      "visibilityCurve": [
+        [0, 0, 8.3333, 8.3333],
+        [0.12, 1, 0, 0],
+        [0.85, 1, 0, 0],
+        [1, 0, -6.6667, -6.6667]
+      ],
+      "fadeStart": 0.1,
+      "fadeEnd": 0.5,
+      "pattern": "waves",
+      "tiling": [6, 1.5],
+      "scroll": [0.08, -0.25],
+      "contrast": 1.6,
+      "cutoff": 0.34,
+      "fill": 0,
+      "softness": 0.05,
+      "intensity": 1.3,
+      "gradient": "main"
+    },
+    "softGust": {
+      "name": "Soft gust",
+      "type": "ribbon",
+      "order": 1,
+      "start": 0,
+      "duration": 3.7,
+      "placement": {
+        "path": "gust"
+      },
+      "width": 0.6,
+      "widthCurve": [
+        [0, 0, 5, 5],
+        [0.2, 1, 0, 0],
+        [1, 0, -1.25, -1.25]
+      ],
+      "travel": 0.72,
+      "tailDelay": 0.26,
+      "visibilityCurve": [
+        [0, 0.6, 0, 0],
+        [1, 0.6, 0, 0]
+      ],
+      "pattern": "clouds",
+      "tiling": [0.6, 6],
+      "contrast": 1.8,
+      "cutoff": 0.4,
+      "fill": 0,
+      "softness": 0.05,
+      "edgeBoost": 0,
+      "core": 0,
+      "intensity": 1.3,
+      "gradient": {
+        "colorKeys": [
+          [0, 1, 0.478, 0.714],
+          [0.5, 1, 0.839, 0.91],
+          [1, 1, 1, 1]
+        ],
+        "alphaKeys": []
+      }
+    },
+    "windLines": {
+      "name": "Wind lines",
+      "type": "ribbon",
+      "order": 2,
+      "start": 0,
+      "duration": 3.7,
+      "placement": {
+        "path": "gust"
+      },
+      "width": 0.045,
+      "widthCurve": [
+        [0, 0, 5, 5],
+        [0.2, 1, 0, 0],
+        [1, 0, -1.25, -1.25]
+      ],
+      "travel": 0.72,
+      "tailDelay": 0.22,
+      "tailErode": 0.3,
+      "visibilityCurve": [
+        [0, 0.8, 0, 0],
+        [1, 0.8, 0, 0]
+      ],
+      "strands": 3,
+      "strandVariation": 0.4,
+      "helixRadius": 0.28,
+      "helixSpin": 2,
+      "pattern": "none",
+      "cutoff": 0,
+      "fill": 1,
+      "coreThreshold": 0.4,
+      "gradientSource": "life",
+      "intensity": 1.8,
+      "gradient": {
+        "colorKeys": [
+          [0, 1, 1, 1],
+          [1, 1, 0.761, 0.867]
+        ],
+        "alphaKeys": []
+      }
+    },
+    "petals": {
+      "name": "Petals",
+      "type": "particles",
+      "order": 3,
+      "start": 0,
+      "duration": 4,
+      "inline": {
+        "version": 1,
+        "duration": 4,
+        "looping": true,
+        "prewarm": true,
+        "simulationMode": "analytic",
+        "maxParticles": 256,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 1.6,
+              "constantMax": 2.8
+            },
+            "startSpeed": 0,
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.12,
+              "constantMax": 0.28
+            },
+            "startRotation": {
+              "mode": "twoConstants",
+              "constant": 0,
+              "constantMax": 360
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 70
+          },
+          {
+            "type": "shape",
+            "shape": "path",
+            "radius": 0.55
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 0],
+                  [0.15, 1],
+                  [0.8, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 0.6, 1.3333, 1.3333],
+                [0.3, 1, 0, 0],
+                [1, 0.8, -0.2857, -0.2857]
+              ]
+            }
+          },
+          {
+            "type": "rotationOverLifetime",
+            "angularVelocity": 229.2
+          },
+          {
+            "type": "followPath",
+            "travel": {
+              "mode": "curve",
+              "curve": [
+                [0, 0, 0.42, 0.42],
+                [1, 0.42, 0.42, 0.42]
+              ]
+            },
+            "orbit": 0.7
+          },
+          {
+            "type": "renderer",
+            "renderMode": "billboard",
+            "blend": "alpha"
+          }
+        ]
+      },
+      "path": "gust",
+      "colorRole": "accent"
+    },
+    "fallingPetals": {
+      "name": "Falling petals",
+      "type": "particles",
+      "order": 4,
+      "start": 0,
+      "duration": 4,
+      "placement": {
+        "position": [0, 3.6, 0]
+      },
+      "inline": {
+        "version": 1,
+        "duration": 4,
+        "looping": true,
+        "prewarm": true,
+        "simulationMode": "analytic",
+        "maxParticles": 96,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 2.2,
+              "constantMax": 3.4
+            },
+            "startSpeed": 0,
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.1,
+              "constantMax": 0.22
+            },
+            "startRotation": {
+              "mode": "twoConstants",
+              "constant": 0,
+              "constantMax": 360
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 17.5
+          },
+          {
+            "type": "shape",
+            "shape": "box",
+            "scale": [4.8, 0.48, 4.8]
+          },
+          {
+            "type": "velocityOverLifetime",
+            "y": -0.55,
+            "space": "world"
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 0],
+                  [0.15, 1],
+                  [0.8, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 0.2, 4, 4],
+                [0.2, 1, 0, 0],
+                [1, 0.3, -0.875, -0.875]
+              ]
+            }
+          },
+          {
+            "type": "rotationOverLifetime",
+            "angularVelocity": 171.9
+          },
+          {
+            "type": "renderer",
+            "renderMode": "billboard",
+            "blend": "alpha"
+          }
+        ]
+      },
+      "colorRole": "accent"
+    },
+    "glints": {
+      "name": "Glints",
+      "type": "particles",
+      "order": 5,
+      "start": 0,
+      "duration": 4,
+      "inline": {
+        "version": 1,
+        "duration": 4,
+        "looping": true,
+        "prewarm": true,
+        "simulationMode": "analytic",
+        "maxParticles": 32,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 0.6,
+              "constantMax": 1.3
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 0,
+              "constantMax": 0.3
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.08,
+              "constantMax": 0.2
+            },
+            "startRotation": {
+              "mode": "twoConstants",
+              "constant": 0,
+              "constantMax": 360
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 15
+          },
+          {
+            "type": "shape",
+            "shape": "path",
+            "radius": 0.6
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 1],
+                  [0.7, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 0, 3.3333, 3.3333],
+                [0.3, 1, 0, 0],
+                [1, 0, -1.4286, -1.4286]
+              ]
+            }
+          },
+          {
+            "type": "rotationOverLifetime",
+            "angularVelocity": 114.6
+          },
+          {
+            "type": "renderer",
+            "renderMode": "billboard",
+            "texture": "vfx/sprites/star.png",
+            "blend": "additive"
+          }
+        ]
+      },
+      "path": "gust",
+      "colorRole": "accent"
+    }
+  },
+  "preview": {
+    "camera": {
+      "target": [0, 1.6, 0],
+      "yaw": 22.9,
+      "pitch": 21.2,
+      "distance": 10.5
+    },
+    "look": "look/pastel_dream"
+  },
+  "library": {
+    "id": "aura/blossom_whirl",
+    "name": {
+      "en": "Blossom Whirl",
+      "ja": "桜の渦"
+    },
+    "tags": ["aura", "ambient", "flowers", "wind", "loop", "nature"],
+    "synonyms": ["sakura", "cherry blossoms", "flower tornado", "spring wind", "falling flowers"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "renamed; constants ported"
+    }
+  }
+}

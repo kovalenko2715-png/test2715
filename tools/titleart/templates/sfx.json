@@ -1,0 +1,1083 @@
+{
+  "templates": [
+    {
+      "id": "sfx/impact",
+      "name": {
+        "en": "Impact (heavy tilted punch)",
+        "ja": "インパクト (重く傾いた一撃)"
+      },
+      "description": {
+        "en": "Comic sound-effect lettering: heavy tilted letters scattered per letter, white to yellow in a thick dark outline and a white keyline; punches in large, overshoots, shakes briefly, holds and fades.",
+        "ja": "漫画の描き文字：一文字ずつ散らした重く傾いた文字。白から黄色の面、太い暗色の縁と白い外縁。大きく打ち込み、行き過ぎて戻り、短く震えて止まり、消える。"
+      },
+      "family": "sfx",
+      "provenance": {
+        "source": "jasperengine",
+        "license_note": "made for JasperEngine; no upstream file is copied"
+      },
+      "tags": [
+        "sfx",
+        "comic",
+        "manga",
+        "impact",
+        "onomatopoeia",
+        "punch",
+        "outline",
+        "animated"
+      ],
+      "synonyms": {
+        "en": [
+          "sound effect",
+          "hit",
+          "boom",
+          "slam",
+          "onomatopoeia"
+        ],
+        "ja": [
+          "擬音",
+          "効果音",
+          "描き文字",
+          "ドン",
+          "衝撃",
+          "dokan"
+        ]
+      },
+      "canvas": [
+        1024,
+        512
+      ],
+      "canvas_note": "1024 × 512, transparent; one text layer, stored with the Japanese sample",
+      "language": "ja",
+      "texts": {
+        "text": {
+          "en": "BOOM!",
+          "ja": "ドン!"
+        }
+      },
+      "sfx": {
+        "chaos": 0.35,
+        "seed": 11,
+        "fallback_font": "mochiy-pop-one"
+      },
+      "ops": [
+        {
+          "op": "set",
+          "layer": "Title",
+          "values": {
+            "font": {
+              "path": "TitleArt/Fonts/dela-gothic-one/DelaGothicOne-Regular.ttf",
+              "guid": ""
+            },
+            "size": 230,
+            "shear": 10,
+            "transform.rotation": -8,
+            "face.fill.kind": "linear",
+            "face.fill.angle": 90,
+            "face.fill.gradient": {
+              "stops": [
+                {
+                  "pos": 0,
+                  "color": "#ffffff",
+                  "alpha": 1,
+                  "mid": 0.5
+                },
+                {
+                  "pos": 1,
+                  "color": "#ffd23c",
+                  "alpha": 1,
+                  "mid": 0.5
+                }
+              ],
+              "interp": "rgb"
+            }
+          }
+        },
+        {
+          "op": "add_rim",
+          "layer": "Title",
+          "values": {
+            "width": 8,
+            "join": "round",
+            "material.fill.kind": "solid",
+            "material.fill.color": "#16101e"
+          }
+        },
+        {
+          "op": "add_rim",
+          "layer": "Title",
+          "values": {
+            "width": 2.5,
+            "join": "round",
+            "material.fill.kind": "solid",
+            "material.fill.color": "#ffffff"
+          }
+        },
+        {
+          "op": "add_animation",
+          "name": "SFX",
+          "role": "custom",
+          "duration": 1.2,
+          "wrap": "once"
+        },
+        {
+          "op": "apply_animation_preset",
+          "animation": "SFX",
+          "preset": "stamp_in",
+          "params": {
+            "duration": 0.2,
+            "from_scale": 2.6,
+            "overshoot": 0.9,
+            "shake_px": 16
+          }
+        },
+        {
+          "op": "set_track",
+          "animation": "SFX",
+          "field": "opacity",
+          "keys": [
+            [
+              0,
+              0
+            ],
+            [
+              0.05,
+              1
+            ],
+            [
+              0.95,
+              1,
+              "sine_in"
+            ],
+            [
+              1.2,
+              0
+            ]
+          ]
+        },
+        {
+          "op": "set_animation",
+          "animation": "SFX",
+          "values": {
+            "duration": 1.2,
+            "role": "custom",
+            "wrap": "once"
+          }
+        },
+        {
+          "op": "set_default_animation",
+          "animation": "SFX"
+        }
+      ]
+    },
+    {
+      "id": "sfx/rumble",
+      "name": {
+        "en": "Rumble (vertical menace)",
+        "ja": "ゴゴゴ (縦書きの威圧)"
+      },
+      "description": {
+        "en": "Comic sound-effect lettering set vertically with wide spacing: pale violet letters in a dark outline and a white keyline that settle in and keep trembling slowly until they fade.",
+        "ja": "縦書きで字間を広げた漫画の描き文字：暗い縁と白い外縁の淡い紫の文字が現れ、消えるまでゆっくり震え続ける。"
+      },
+      "family": "sfx",
+      "provenance": {
+        "source": "jasperengine",
+        "license_note": "made for JasperEngine; no upstream file is copied"
+      },
+      "tags": [
+        "sfx",
+        "comic",
+        "manga",
+        "rumble",
+        "menace",
+        "vertical",
+        "tremor",
+        "animated"
+      ],
+      "synonyms": {
+        "en": [
+          "sound effect",
+          "menacing",
+          "ominous",
+          "tension",
+          "onomatopoeia"
+        ],
+        "ja": [
+          "擬音",
+          "描き文字",
+          "ゴゴゴ",
+          "威圧",
+          "緊張",
+          "gogogo"
+        ]
+      },
+      "canvas": [
+        640,
+        1600
+      ],
+      "canvas_note": "640 × 1600, transparent; vertical text, stored with the Japanese sample",
+      "language": "ja",
+      "texts": {
+        "text": {
+          "en": "RUMBLE",
+          "ja": "ゴゴゴ"
+        }
+      },
+      "sfx": {
+        "chaos": 0.25,
+        "seed": 23,
+        "fallback_font": "mochiy-pop-one"
+      },
+      "ops": [
+        {
+          "op": "set",
+          "layer": "Title",
+          "values": {
+            "font": {
+              "path": "TitleArt/Fonts/reggae-one/ReggaeOne-Regular.ttf",
+              "guid": ""
+            },
+            "size": 180,
+            "tracking": 220,
+            "vertical": true,
+            "face.fill.kind": "linear",
+            "face.fill.angle": 90,
+            "face.fill.gradient": {
+              "stops": [
+                {
+                  "pos": 0,
+                  "color": "#f2eaff",
+                  "alpha": 1,
+                  "mid": 0.5
+                },
+                {
+                  "pos": 1,
+                  "color": "#b496ff",
+                  "alpha": 1,
+                  "mid": 0.5
+                }
+              ],
+              "interp": "rgb"
+            }
+          }
+        },
+        {
+          "op": "add_rim",
+          "layer": "Title",
+          "values": {
+            "width": 7,
+            "join": "round",
+            "material.fill.kind": "solid",
+            "material.fill.color": "#1a0f24"
+          }
+        },
+        {
+          "op": "add_rim",
+          "layer": "Title",
+          "values": {
+            "width": 2,
+            "join": "round",
+            "material.fill.kind": "solid",
+            "material.fill.color": "#ffffff"
+          }
+        },
+        {
+          "op": "add_animation",
+          "name": "SFX",
+          "role": "custom",
+          "duration": 1.2,
+          "wrap": "once"
+        },
+        {
+          "op": "apply_animation_preset",
+          "animation": "SFX",
+          "preset": "stamp_in",
+          "params": {
+            "duration": 0.2,
+            "from_scale": 1.5,
+            "overshoot": 0.96,
+            "shake_px": 0
+          }
+        },
+        {
+          "op": "apply_animation_preset",
+          "animation": "SFX",
+          "preset": "shake",
+          "at": 0.15,
+          "params": {
+            "duration": 1.05,
+            "amplitude": 5,
+            "frequency": 10,
+            "rotation": 1.2,
+            "decay": 0,
+            "seed": 7
+          }
+        },
+        {
+          "op": "set_track",
+          "animation": "SFX",
+          "field": "opacity",
+          "keys": [
+            [
+              0,
+              0
+            ],
+            [
+              0.08,
+              1
+            ],
+            [
+              0.95,
+              1,
+              "sine_in"
+            ],
+            [
+              1.2,
+              0
+            ]
+          ]
+        },
+        {
+          "op": "set_animation",
+          "animation": "SFX",
+          "values": {
+            "duration": 1.2,
+            "role": "custom",
+            "wrap": "once"
+          }
+        },
+        {
+          "op": "set_default_animation",
+          "animation": "SFX"
+        }
+      ]
+    },
+    {
+      "id": "sfx/bang",
+      "name": {
+        "en": "Bang (bursting pop)",
+        "ja": "バン (はじける破裂)"
+      },
+      "description": {
+        "en": "Comic sound-effect lettering: bold condensed letters in bright yellow to orange with a thick dark outline and a white keyline; they burst out from the centre with a flash and a short shake, hold and fade.",
+        "ja": "漫画の描き文字：明るい黄色からオレンジの太い縦長の文字、太い暗色の縁と白い外縁。中心から閃光と短い揺れではじけ出て、止まり、消える。"
+      },
+      "family": "sfx",
+      "provenance": {
+        "source": "jasperengine",
+        "license_note": "made for JasperEngine; no upstream file is copied"
+      },
+      "tags": [
+        "sfx",
+        "comic",
+        "manga",
+        "bang",
+        "burst",
+        "explosion",
+        "bright",
+        "animated"
+      ],
+      "synonyms": {
+        "en": [
+          "sound effect",
+          "bam",
+          "blast",
+          "pop",
+          "onomatopoeia"
+        ],
+        "ja": [
+          "擬音",
+          "描き文字",
+          "バン",
+          "破裂",
+          "爆発",
+          "ban"
+        ]
+      },
+      "canvas": [
+        1024,
+        512
+      ],
+      "canvas_note": "1024 × 512, transparent; one text layer; Japanese text falls back to Dela Gothic One",
+      "language": "en",
+      "texts": {
+        "text": {
+          "en": "BAM!",
+          "ja": "バァン!"
+        }
+      },
+      "sfx": {
+        "chaos": 0.4,
+        "seed": 37,
+        "fallback_font": "mochiy-pop-one"
+      },
+      "ops": [
+        {
+          "op": "set",
+          "layer": "Title",
+          "values": {
+            "font": {
+              "path": "TitleArt/Fonts/bangers/Bangers-Regular.ttf",
+              "guid": ""
+            },
+            "fallback_fonts": [
+              {
+                "path": "TitleArt/Fonts/dela-gothic-one/DelaGothicOne-Regular.ttf",
+                "guid": ""
+              }
+            ],
+            "size": 260,
+            "transform.rotation": 6,
+            "face.fill.kind": "linear",
+            "face.fill.angle": 90,
+            "face.fill.gradient": {
+              "stops": [
+                {
+                  "pos": 0,
+                  "color": "#fff25a",
+                  "alpha": 1,
+                  "mid": 0.5
+                },
+                {
+                  "pos": 1,
+                  "color": "#ff9a1c",
+                  "alpha": 1,
+                  "mid": 0.5
+                }
+              ],
+              "interp": "rgb"
+            }
+          }
+        },
+        {
+          "op": "add_rim",
+          "layer": "Title",
+          "values": {
+            "width": 8.5,
+            "join": "round",
+            "material.fill.kind": "solid",
+            "material.fill.color": "#1a0a06"
+          }
+        },
+        {
+          "op": "add_rim",
+          "layer": "Title",
+          "values": {
+            "width": 2.5,
+            "join": "round",
+            "material.fill.kind": "solid",
+            "material.fill.color": "#ffffff"
+          }
+        },
+        {
+          "op": "add_animation",
+          "name": "SFX",
+          "role": "custom",
+          "duration": 1.2,
+          "wrap": "once"
+        },
+        {
+          "op": "apply_animation_preset",
+          "animation": "SFX",
+          "preset": "zoom_punch",
+          "params": {
+            "duration": 0.2,
+            "from_scale": 0.3
+          }
+        },
+        {
+          "op": "apply_animation_preset",
+          "animation": "SFX",
+          "preset": "flash",
+          "at": 0.12,
+          "params": {
+            "duration": 0.15,
+            "amount": 1.2,
+            "color": "#ffffff",
+            "count": 1
+          }
+        },
+        {
+          "op": "apply_animation_preset",
+          "animation": "SFX",
+          "preset": "shake",
+          "at": 0.14,
+          "params": {
+            "duration": 0.25,
+            "amplitude": 12,
+            "frequency": 28,
+            "rotation": 3,
+            "decay": 1.5,
+            "seed": 11
+          }
+        },
+        {
+          "op": "set_track",
+          "animation": "SFX",
+          "field": "opacity",
+          "keys": [
+            [
+              0,
+              0
+            ],
+            [
+              0.04,
+              1
+            ],
+            [
+              0.95,
+              1,
+              "sine_in"
+            ],
+            [
+              1.2,
+              0
+            ]
+          ]
+        },
+        {
+          "op": "set_animation",
+          "animation": "SFX",
+          "values": {
+            "duration": 1.2,
+            "role": "custom",
+            "wrap": "once"
+          }
+        },
+        {
+          "op": "set_default_animation",
+          "animation": "SFX"
+        }
+      ]
+    },
+    {
+      "id": "sfx/slash",
+      "name": {
+        "en": "Slash (sharp brush swipe)",
+        "ja": "斬 (鋭い筆の一閃)"
+      },
+      "description": {
+        "en": "Comic sound-effect lettering in a brush face with a strong italic shear: cold white letters in a sharp dark outline and a white keyline that swipe in along their baseline, overshoot, hold and fade.",
+        "ja": "強く斜めに傾けた筆文字の漫画の描き文字：鋭い暗色の縁と白い外縁の冷たい白の文字が、ベースラインに沿って切り込み、行き過ぎて止まり、消える。"
+      },
+      "family": "sfx",
+      "provenance": {
+        "source": "jasperengine",
+        "license_note": "made for JasperEngine; no upstream file is copied"
+      },
+      "tags": [
+        "sfx",
+        "comic",
+        "manga",
+        "slash",
+        "blade",
+        "brush",
+        "italic",
+        "animated"
+      ],
+      "synonyms": {
+        "en": [
+          "sound effect",
+          "sword",
+          "cut",
+          "swipe",
+          "onomatopoeia"
+        ],
+        "ja": [
+          "擬音",
+          "描き文字",
+          "斬撃",
+          "一閃",
+          "刀",
+          "zan"
+        ]
+      },
+      "canvas": [
+        1280,
+        512
+      ],
+      "canvas_note": "1280 × 512, transparent; one text layer, stored with the Japanese sample",
+      "language": "ja",
+      "texts": {
+        "text": {
+          "en": "SLASH",
+          "ja": "斬"
+        }
+      },
+      "sfx": {
+        "chaos": 0.15,
+        "seed": 41,
+        "fallback_font": "mochiy-pop-one"
+      },
+      "ops": [
+        {
+          "op": "set",
+          "layer": "Title",
+          "values": {
+            "font": {
+              "path": "TitleArt/Fonts/yuji-syuku/YujiSyuku-Regular.ttf",
+              "guid": ""
+            },
+            "size": 260,
+            "shear": 24,
+            "transform.rotation": -4,
+            "face.fill.kind": "linear",
+            "face.fill.angle": 90,
+            "face.fill.gradient": {
+              "stops": [
+                {
+                  "pos": 0,
+                  "color": "#ffffff",
+                  "alpha": 1,
+                  "mid": 0.5
+                },
+                {
+                  "pos": 1,
+                  "color": "#c8ecff",
+                  "alpha": 1,
+                  "mid": 0.5
+                }
+              ],
+              "interp": "rgb"
+            }
+          }
+        },
+        {
+          "op": "add_rim",
+          "layer": "Title",
+          "values": {
+            "width": 6,
+            "join": "miter",
+            "material.fill.kind": "solid",
+            "material.fill.color": "#0a1020"
+          }
+        },
+        {
+          "op": "add_rim",
+          "layer": "Title",
+          "values": {
+            "width": 2,
+            "join": "miter",
+            "material.fill.kind": "solid",
+            "material.fill.color": "#ffffff"
+          }
+        },
+        {
+          "op": "add_animation",
+          "name": "SFX",
+          "role": "custom",
+          "duration": 1.2,
+          "wrap": "once"
+        },
+        {
+          "op": "apply_animation_preset",
+          "animation": "SFX",
+          "preset": "slide_in",
+          "params": {
+            "duration": 0.18,
+            "from": "left",
+            "distance": 45
+          }
+        },
+        {
+          "op": "set_track",
+          "animation": "SFX",
+          "field": "opacity",
+          "keys": [
+            [
+              0,
+              0
+            ],
+            [
+              0.06,
+              1
+            ],
+            [
+              0.95,
+              1,
+              "sine_in"
+            ],
+            [
+              1.2,
+              0
+            ]
+          ]
+        },
+        {
+          "op": "set_animation",
+          "animation": "SFX",
+          "values": {
+            "duration": 1.2,
+            "role": "custom",
+            "wrap": "once"
+          }
+        },
+        {
+          "op": "set_default_animation",
+          "animation": "SFX"
+        }
+      ]
+    },
+    {
+      "id": "sfx/pop",
+      "name": {
+        "en": "Pop (round and bouncy)",
+        "ja": "ポン (丸くはずむ)"
+      },
+      "description": {
+        "en": "Comic sound-effect lettering in a round friendly face: pink letters in a dark outline and a white keyline that pop up one after another with an elastic overshoot, squash, hold and fade.",
+        "ja": "丸く親しみやすい書体の漫画の描き文字：暗い縁と白い外縁のピンクの文字が一文字ずつ弾むように飛び出し、つぶれて戻り、止まり、消える。"
+      },
+      "family": "sfx",
+      "provenance": {
+        "source": "jasperengine",
+        "license_note": "made for JasperEngine; no upstream file is copied"
+      },
+      "tags": [
+        "sfx",
+        "comic",
+        "manga",
+        "pop",
+        "bouncy",
+        "cute",
+        "round",
+        "animated"
+      ],
+      "synonyms": {
+        "en": [
+          "sound effect",
+          "pow",
+          "boing",
+          "cheerful",
+          "onomatopoeia"
+        ],
+        "ja": [
+          "擬音",
+          "描き文字",
+          "ポン",
+          "ぽよん",
+          "かわいい",
+          "pon"
+        ]
+      },
+      "canvas": [
+        1024,
+        512
+      ],
+      "canvas_note": "1024 × 512, transparent; one text layer",
+      "language": "en",
+      "texts": {
+        "text": {
+          "en": "POW!",
+          "ja": "ポン!"
+        }
+      },
+      "sfx": {
+        "chaos": 0.3,
+        "seed": 53,
+        "fallback_font": "mochiy-pop-one"
+      },
+      "ops": [
+        {
+          "op": "set",
+          "layer": "Title",
+          "values": {
+            "font": {
+              "path": "TitleArt/Fonts/potta-one/PottaOne-Regular.ttf",
+              "guid": ""
+            },
+            "size": 230,
+            "face.fill.kind": "linear",
+            "face.fill.angle": 90,
+            "face.fill.gradient": {
+              "stops": [
+                {
+                  "pos": 0,
+                  "color": "#ffa6dc",
+                  "alpha": 1,
+                  "mid": 0.5
+                },
+                {
+                  "pos": 1,
+                  "color": "#ff4f9a",
+                  "alpha": 1,
+                  "mid": 0.5
+                }
+              ],
+              "interp": "rgb"
+            }
+          }
+        },
+        {
+          "op": "add_rim",
+          "layer": "Title",
+          "values": {
+            "width": 8,
+            "join": "round",
+            "material.fill.kind": "solid",
+            "material.fill.color": "#2a0a1e"
+          }
+        },
+        {
+          "op": "add_rim",
+          "layer": "Title",
+          "values": {
+            "width": 2.5,
+            "join": "round",
+            "material.fill.kind": "solid",
+            "material.fill.color": "#ffffff"
+          }
+        },
+        {
+          "op": "add_animation",
+          "name": "SFX",
+          "role": "custom",
+          "duration": 1.2,
+          "wrap": "once"
+        },
+        {
+          "op": "apply_animation_preset",
+          "animation": "SFX",
+          "preset": "pop_in",
+          "params": {
+            "duration": 0.14,
+            "per_glyph": true,
+            "each": 0.02
+          }
+        },
+        {
+          "op": "apply_animation_preset",
+          "animation": "SFX",
+          "preset": "jelly",
+          "at": 0.2,
+          "params": {
+            "duration": 0.4,
+            "amount": 0.12
+          }
+        },
+        {
+          "op": "set_track",
+          "animation": "SFX",
+          "field": "opacity",
+          "keys": [
+            [
+              0,
+              1
+            ],
+            [
+              0.95,
+              1,
+              "sine_in"
+            ],
+            [
+              1.2,
+              0
+            ]
+          ]
+        },
+        {
+          "op": "set_animation",
+          "animation": "SFX",
+          "values": {
+            "duration": 1.2,
+            "role": "custom",
+            "wrap": "once",
+            "flipbook.scale": 0.6
+          }
+        },
+        {
+          "op": "set_default_animation",
+          "animation": "SFX"
+        }
+      ]
+    },
+    {
+      "id": "sfx/emote",
+      "name": {
+        "en": "Emote (small and floaty)",
+        "ja": "エモート (小さくふわり)"
+      },
+      "description": {
+        "en": "Small comic reaction lettering: light cream letters in a dark outline and a white keyline that pop in, drift upward and fade, for surprise, doubt or a heartbeat.",
+        "ja": "小さな漫画のリアクション文字：暗い縁と白い外縁の明るいクリーム色の文字がぽんと現れ、上へ漂って消える。驚き、疑問、ドキッとした瞬間に。"
+      },
+      "family": "sfx",
+      "provenance": {
+        "source": "jasperengine",
+        "license_note": "made for JasperEngine; no upstream file is copied"
+      },
+      "tags": [
+        "sfx",
+        "comic",
+        "manga",
+        "emote",
+        "reaction",
+        "small",
+        "float",
+        "animated"
+      ],
+      "synonyms": {
+        "en": [
+          "sound effect",
+          "surprise",
+          "question",
+          "exclamation",
+          "reaction"
+        ],
+        "ja": [
+          "擬音",
+          "描き文字",
+          "リアクション",
+          "びっくり",
+          "ドキッ",
+          "doki"
+        ]
+      },
+      "canvas": [
+        512,
+        512
+      ],
+      "canvas_note": "512 × 512, transparent; one text layer",
+      "language": "en",
+      "texts": {
+        "text": {
+          "en": "!?",
+          "ja": "ドキッ"
+        }
+      },
+      "sfx": {
+        "chaos": 0.2,
+        "seed": 67,
+        "fallback_font": "mochiy-pop-one"
+      },
+      "ops": [
+        {
+          "op": "set",
+          "layer": "Title",
+          "values": {
+            "font": {
+              "path": "TitleArt/Fonts/rocknroll-one/RocknRollOne-Regular.ttf",
+              "guid": ""
+            },
+            "size": 130,
+            "transform.rotation": -5,
+            "face.fill.kind": "linear",
+            "face.fill.angle": 90,
+            "face.fill.gradient": {
+              "stops": [
+                {
+                  "pos": 0,
+                  "color": "#fffdf4",
+                  "alpha": 1,
+                  "mid": 0.5
+                },
+                {
+                  "pos": 1,
+                  "color": "#ffe9a8",
+                  "alpha": 1,
+                  "mid": 0.5
+                }
+              ],
+              "interp": "rgb"
+            }
+          }
+        },
+        {
+          "op": "add_rim",
+          "layer": "Title",
+          "values": {
+            "width": 7.5,
+            "join": "round",
+            "material.fill.kind": "solid",
+            "material.fill.color": "#241a3a"
+          }
+        },
+        {
+          "op": "add_rim",
+          "layer": "Title",
+          "values": {
+            "width": 2.5,
+            "join": "round",
+            "material.fill.kind": "solid",
+            "material.fill.color": "#ffffff"
+          }
+        },
+        {
+          "op": "add_animation",
+          "name": "SFX",
+          "role": "custom",
+          "duration": 1.2,
+          "wrap": "once"
+        },
+        {
+          "op": "apply_animation_preset",
+          "animation": "SFX",
+          "preset": "pop_in",
+          "params": {
+            "duration": 0.2
+          }
+        },
+        {
+          "op": "set_track",
+          "animation": "SFX",
+          "field": "transform.position",
+          "relative": true,
+          "keys": [
+            [
+              0.2,
+              [
+                0,
+                0
+              ],
+              "sine_out"
+            ],
+            [
+              1.2,
+              [
+                0,
+                28
+              ]
+            ]
+          ]
+        },
+        {
+          "op": "set_track",
+          "animation": "SFX",
+          "field": "opacity",
+          "keys": [
+            [
+              0,
+              0
+            ],
+            [
+              0.05,
+              1
+            ],
+            [
+              0.9,
+              1,
+              "sine_in"
+            ],
+            [
+              1.2,
+              0
+            ]
+          ]
+        },
+        {
+          "op": "set_animation",
+          "animation": "SFX",
+          "values": {
+            "duration": 1.2,
+            "role": "custom",
+            "wrap": "once"
+          }
+        },
+        {
+          "op": "set_default_animation",
+          "animation": "SFX"
+        }
+      ]
+    }
+  ]
+}

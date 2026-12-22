@@ -1,0 +1,51 @@
+{
+  "format": "jasperengine.post_processing_preset",
+  "version": 1,
+  "id": "look/cel_shade",
+  "name": {
+    "en": "Cel Shade",
+    "ja": "セルシェード"
+  },
+  "description": "Flat cel bands: each channel in six levels with a saturation lift, dark ink outlines, a touch of contrast and a short bloom. One pass, the uber pass and the bloom chain.",
+  "tags": [
+    "cel",
+    "toon",
+    "outline",
+    "anime"
+  ],
+  "provenance": "Look \"Cel shade\" of VFX.LAB js/presets.js (LOOKS) at 336b3a5, MIT, (c) 2026 Spellbound Labs: its values mapped onto this engine's post-processing for 8-bit targets",
+  "cost": {
+    "low": "heavy",
+    "medium": "moderate",
+    "high": "light",
+    "ultra": "light"
+  },
+  "settings": {
+    "tonemap": "neutral",
+    "dither_enabled": true,
+    "color_grading_enabled": true,
+    "contrast": 1.1,
+    "edge_detect_enabled": true,
+    "edge_detect_intensity": 0.85,
+    "edge_detect_threshold": 0.3,
+    "edge_detect_color": "#0A0A14",
+    "vignette_enabled": true,
+    "vignette_intensity": 0.4,
+    "vignette_smoothness": 1.0,
+    "vignette_roundness": 0.0,
+    "bloom_enabled": true,
+    "bloom_intensity": 0.35,
+    "bloom_threshold": 0.88,
+    "bloom_scatter": 0.56
+  },
+  "passes": [
+    {
+      "shader": "library:posterize",
+      "uniforms": {
+        "levels": 6,
+        "dither": 0,
+        "saturation": 1.2
+      }
+    }
+  ]
+}

@@ -1,0 +1,57 @@
+{
+  "format": "jasperengine.post_processing_preset",
+  "version": 1,
+  "id": "look/ink_and_paper",
+  "name": {
+    "en": "Ink And Paper",
+    "ja": "墨と紙"
+  },
+  "description": "Ink on paper: four levels mapped from warm paper (dark) to ink (bright), so glow is drawn in ink, with ink outlines, light grain and a faint vignette. Two passes and the uber pass.",
+  "tags": [
+    "ink",
+    "monochrome",
+    "paper",
+    "manga"
+  ],
+  "provenance": "Look \"Ink & paper\" of VFX.LAB js/presets.js (LOOKS) at 336b3a5, MIT, (c) 2026 Spellbound Labs: its values mapped onto this engine's post-processing for 8-bit targets",
+  "cost": {
+    "low": "heavy",
+    "medium": "moderate",
+    "high": "light",
+    "ultra": "light"
+  },
+  "settings": {
+    "tonemap": "neutral",
+    "dither_enabled": true,
+    "edge_detect_enabled": true,
+    "edge_detect_intensity": 1.0,
+    "edge_detect_threshold": 0.3,
+    "edge_detect_color": "#15131C",
+    "film_grain_enabled": true,
+    "film_grain_intensity": 0.08,
+    "film_grain_response": 0.0,
+    "vignette_enabled": true,
+    "vignette_intensity": 0.2,
+    "vignette_smoothness": 1.0,
+    "vignette_roundness": 0.0
+  },
+  "passes": [
+    {
+      "shader": "library:posterize",
+      "uniforms": {
+        "levels": 4,
+        "dither": 0,
+        "saturation": 1.0
+      }
+    },
+    {
+      "shader": "library:duotone",
+      "uniforms": {
+        "amount": 1.0,
+        "darkColor": "#EFE6D2",
+        "lightColor": "#15131C",
+        "contrast": 1.4
+      }
+    }
+  ]
+}

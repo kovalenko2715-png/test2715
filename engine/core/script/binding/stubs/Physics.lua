@@ -1,0 +1,72 @@
+---@meta _
+-- Hand-written: the options tables the physics queries read with the Lua C API
+-- (PhysicsQueriesLua.cpp), which the generator does not read, and Unity's name of a hit.
+-- docs/mcp/guide/physics.md "Shape casts and overlaps".
+
+---Unity's RaycastHit: what Physics.raycast, the casts and sweepTest return (`hit`, `distance`,
+---`point`, `normal`, `body`, `colliderIndex`, `collider`, `gameObject`, `rigidbody`, `transform`)
+---@alias RaycastHit RayReturn
+
+---The options of Physics.raycast and the 3D shape queries (all optional)
+---@class PhysicsQueryOptions
+---@field ignore? (GameObject|Rigidbody|EntityHandle|integer)[] # their bodies are skipped (a caster's own body, say)
+---@field triggers? integer # QueryTriggerInteraction.USE_GLOBAL (Physics.queriesHitTriggers, true), IGNORE or COLLIDE
+---@field hitFromInside? boolean # report a collider the ray or shape starts in, at distance 0 (Unity: not reported)
+---@field hitBackfaces? boolean # mesh and heightfield triangles seen from behind (default Physics.queriesHitBackfaces)
+---@field maxHits? integer # the most hits of an ...All query or an overlap (256)
+
+---The options of Physics2D.raycast and the 2D shape queries (all optional)
+---@class PhysicsQueryOptions2D
+---@field ignore? (GameObject|Rigidbody2D|EntityHandle|integer)[] # their bodies are skipped
+---@field triggers? integer # QueryTriggerInteraction.USE_GLOBAL (Physics2D.queriesHitTriggers, true), IGNORE or COLLIDE
+---@field startInColliders? boolean # report a collider the ray or shape starts in, at distance 0 (default Physics2D.queriesStartInColliders, false)
+---@field maxHits? integer # the most hits of an ...All query or an overlap (256)
+
+---The table Physics.raycastXYZ writes the closest hit into (keep it and pass it again: no garbage)
+---@class PhysicsRaycastResult
+---@field hit boolean
+---@field distance number # 0 on a miss, as every field below
+---@field pointX number
+---@field pointY number
+---@field pointZ number
+---@field normalX number
+---@field normalY number
+---@field normalZ number
+---@field body integer # the GameObject id of the collider's body
+---@field colliderIndex integer # the collider's index in that body (from 0)
+
+---The table Physics2D.raycastXY writes the closest hit into (keep it and pass it again: no garbage)
+---@class PhysicsRaycastResult2D
+---@field hit boolean
+---@field distance number # 0 on a miss, as every field below
+---@field pointX number
+---@field pointY number
+---@field normalX number
+---@field normalY number
+---@field body integer # the GameObject id of the collider's body
+---@field colliderIndex integer # the collider's index in that body (from 0)
+
+---The options of Physics.solveLaunch / Physics2D.solveLaunch (docs/specs/physics-gameplay-volumes.md R4):
+---flightTime, or speed with arc; the rest optional
+---@class LaunchSolveOptions
+---@field flightTime? number # seconds: always reaches
+---@field speed? number # m/s (2D points/s): the low or high arc at that speed, or nil, minSpeed
+---@field arc? "low"|"high" # with speed (default "low")
+---@field gravity? Vector3|Vector2 # default the scene's (2D in points per second squared)
+---@field drag? number # linear damping 1/s, compensated
+---@field timeStep? number # the integrator's step: the flight rounded to whole steps, landing exactly
+---@field rigidbody? Rigidbody|Rigidbody2D # its gravity factor (scale), linear damping and the fixed step
+
+---The options of Physics.predictTrajectory / Physics2D.predictTrajectory (all optional; the query
+---options too: ignore, triggers, hitBackfaces / startInColliders)
+---@class TrajectoryQueryOptions
+---@field radius? number # the swept sphere (2D circle) radius; 0 a ray
+---@field gravity? Vector3|Vector2
+---@field drag? number
+---@field timeStep? number # default the fixed step
+---@field maxTime? number # seconds (10)
+---@field maxPoints? integer # 1024: the step widens to fit
+---@field layerMask? integer
+---@field rigidbody? Rigidbody|Rigidbody2D
+---@field ignore? (GameObject|Rigidbody|Rigidbody2D|EntityHandle|integer)[]
+---@field triggers? integer # QueryTriggerInteraction (default IGNORE here)

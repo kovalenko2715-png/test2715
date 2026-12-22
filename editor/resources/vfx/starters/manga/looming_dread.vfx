@@ -1,0 +1,448 @@
+{
+  "format": "jasperengine.vfx",
+  "version": 1,
+  "guid": "935d6a7d7bc34623be5e86585d39a0e0",
+  "duration": 3.6,
+  "loop": true,
+  "seed": 1,
+  "paths": {
+    "rise": {
+      "template": "rise",
+      "base": 0.2
+    }
+  },
+  "gradients": {
+    "main": {
+      "colorKeys": [
+        [0, 1, 1, 1],
+        [1, 1, 1, 1]
+      ],
+      "alphaKeys": []
+    },
+    "smoke": {
+      "colorKeys": [
+        [0, 0.29, 0.29, 0.29],
+        [0.5, 0.541, 0.541, 0.541],
+        [1, 0.816, 0.816, 0.816]
+      ],
+      "alphaKeys": []
+    }
+  },
+  "layers": {
+    "dreadTone": {
+      "name": "Dread Tone",
+      "type": "overlay",
+      "order": 0,
+      "start": 0,
+      "duration": 3.6,
+      "kind": "screentone",
+      "color": [0.106, 0.102, 0.133],
+      "opacity": 0.6,
+      "visibilityCurve": [
+        [0, 0, 10, 10],
+        [0.1, 1, 0, 0],
+        [0.88, 1, 0, 0],
+        [1, 0, -8.3333, -8.3333]
+      ],
+      "angle": 90,
+      "dotSize": 1.1,
+      "gradientRange": [0.45, 1]
+    },
+    "risingLines": {
+      "name": "Rising Lines",
+      "type": "overlay",
+      "order": 1,
+      "start": 0,
+      "duration": 3.6,
+      "kind": "speedLines",
+      "color": [0.106, 0.102, 0.133],
+      "opacity": 0.4,
+      "visibilityCurve": [
+        [0, 0, 10, 10],
+        [0.1, 1, 0, 0],
+        [0.88, 1, 0, 0],
+        [1, 0, -8.3333, -8.3333]
+      ],
+      "density": 34,
+      "thickness": 0.4,
+      "innerRadius": 0.45,
+      "skip": 0.4,
+      "boilRate": 0,
+      "angle": 90
+    },
+    "rumble": {
+      "name": "Rumble",
+      "type": "screen",
+      "order": 2,
+      "start": 0.1,
+      "duration": 3.4,
+      "flashColor": [1, 1, 1],
+      "flashAmount": 0,
+      "shakeAmplitude": 0.03,
+      "shakeFrequency": 13,
+      "shakeCurve": [
+        [0, 0, 6.6667, 6.6667],
+        [0.15, 1, 0, 0],
+        [0.85, 1, 0, 0],
+        [1, 0, -6.6667, -6.6667]
+      ]
+    },
+    "groundCracks": {
+      "name": "Ground Cracks",
+      "type": "mesh",
+      "order": 3,
+      "start": 0,
+      "duration": 3.6,
+      "placement": {
+        "position": [0, 0.03, 0]
+      },
+      "shape": "disc",
+      "size": [2.2, 1, 2.2],
+      "sizeCurve": [
+        [0, 0.3, 3.5, 3.5],
+        [0.2, 1, 0, 0],
+        [1, 1, 0, 0]
+      ],
+      "visibilityCurve": [
+        [0, 0, 10, 10],
+        [0.1, 1, 0, 0],
+        [0.88, 1, 0, 0],
+        [1, 0, -8.3333, -8.3333]
+      ],
+      "fadeStart": 0.1,
+      "fadeEnd": 0.4,
+      "pattern": "flames",
+      "tiling": [10, 1],
+      "scroll": [0.04, 0.1],
+      "contrast": 2.4,
+      "cutoff": 0.42,
+      "fill": 0,
+      "softness": 0.01,
+      "gradientSource": "life",
+      "intensity": 1.8,
+      "gradient": "main"
+    },
+    "auraFlames": {
+      "name": "Aura Flames",
+      "type": "mesh",
+      "order": 4,
+      "start": 0,
+      "duration": 3.6,
+      "shape": "cylinder",
+      "size": [0.95, 3.2, 0.95],
+      "taper": 1.35,
+      "sizeCurve": [
+        [0, 0.3, 4.6667, 4.6667],
+        [0.15, 1, 0, 0],
+        [1, 1, 0, 0]
+      ],
+      "visibilityCurve": [
+        [0, 0, 10, 10],
+        [0.1, 1, 0, 0],
+        [0.88, 1, 0, 0],
+        [1, 0, -8.3333, -8.3333]
+      ],
+      "twist": 0.8,
+      "fadeStart": 0.03,
+      "fadeEnd": 0.95,
+      "tiling": [6, 0.8],
+      "scroll": [0.25, 1.3],
+      "contrast": 1.2,
+      "distortion": 0.7,
+      "distortionTiling": [3, 1],
+      "distortionScroll": [-0.2, 0.9],
+      "cutoff": 0.32,
+      "fill": 0,
+      "softness": 0.01,
+      "edgeBoost": 0,
+      "bands": 3,
+      "additive": 0.3,
+      "intensity": 0.8,
+      "gradient": "smoke"
+    },
+    "floatingRubble": {
+      "name": "Floating Rubble",
+      "type": "particles",
+      "order": 5,
+      "start": 0,
+      "duration": 3.6,
+      "placement": {
+        "position": [0, 0.1, 0]
+      },
+      "inline": {
+        "version": 1,
+        "duration": 1,
+        "looping": true,
+        "simulationMode": "analytic",
+        "maxParticles": 32,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 1.6,
+              "constantMax": 2.6
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 0.3,
+              "constantMax": 0.9
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.12,
+              "constantMax": 0.34
+            },
+            "startRotation": {
+              "mode": "twoConstants",
+              "constant": 0,
+              "constantMax": 360
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 7.2222
+          },
+          {
+            "type": "shape",
+            "shape": "cone",
+            "radius": 1.6,
+            "radiusThickness": 0.6,
+            "angle": 6
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 0],
+                  [0.15, 1],
+                  [0.8, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "rotationOverLifetime",
+            "angularVelocity": 115
+          },
+          {
+            "type": "renderer",
+            "renderMode": "billboard",
+            "texture": "vfx/sprites/shard.png",
+            "blend": "additive"
+          }
+        ]
+      },
+      "colorRole": "main"
+    },
+    "flecks": {
+      "name": "Flecks",
+      "type": "particles",
+      "order": 6,
+      "start": 0,
+      "duration": 3.6,
+      "inline": {
+        "version": 1,
+        "duration": 1,
+        "looping": true,
+        "simulationMode": "analytic",
+        "maxParticles": 64,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 0.8,
+              "constantMax": 1.6
+            },
+            "startSpeed": 0,
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.04,
+              "constantMax": 0.1
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 25
+          },
+          {
+            "type": "shape",
+            "shape": "path",
+            "radius": 1.1,
+            "radiusThickness": 0,
+            "arcMode": "loop",
+            "arcSpeed": 0
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 1],
+                  [0.7, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 0, 3.3333, 3.3333],
+                [0.3, 1, 0, 0],
+                [1, 0, -1.4286, -1.4286]
+              ]
+            }
+          },
+          {
+            "type": "followPath",
+            "travel": {
+              "mode": "curve",
+              "curve": [
+                [0, 0, 0.76, 0.76],
+                [1, 0.76, 0.76, 0.76]
+              ]
+            },
+            "orbit": 0.19
+          },
+          {
+            "type": "renderer",
+            "renderMode": "stretchedBillboard",
+            "speedScale": 0.08,
+            "lengthScale": 1,
+            "texture": "vfx/sprites/streak.png",
+            "blend": "additive"
+          }
+        ]
+      },
+      "path": "rise",
+      "colorRole": "main"
+    },
+    "go1": {
+      "name": "Go 1",
+      "type": "lettering",
+      "order": 7,
+      "start": 0.2,
+      "duration": 3.3,
+      "placement": {
+        "position": [-2, 1.1, 0.2]
+      },
+      "animation": "SFX",
+      "scale": 0.7,
+      "visibilityCurve": [
+        [0, 1, 0, 0],
+        [0.85, 1, 0, 0],
+        [1, 0, -6.6667, -6.6667]
+      ],
+      "jitterAmount": 0.07,
+      "jitterRate": 10,
+      "text": "ゴ",
+      "template": "sfx/rumble"
+    },
+    "go2": {
+      "name": "Go 2",
+      "type": "lettering",
+      "order": 8,
+      "start": 0.7,
+      "duration": 2.8,
+      "placement": {
+        "position": [-1.75, 2.35, 0]
+      },
+      "animation": "SFX",
+      "visibilityCurve": [
+        [0, 1, 0, 0],
+        [0.85, 1, 0, 0],
+        [1, 0, -6.6667, -6.6667]
+      ],
+      "jitterAmount": 0.07,
+      "jitterRate": 10,
+      "text": "ゴ",
+      "template": "sfx/rumble"
+    },
+    "go3": {
+      "name": "Go 3",
+      "type": "lettering",
+      "order": 9,
+      "start": 1.2,
+      "duration": 2.3,
+      "placement": {
+        "position": [1.8, 1.6, 0.2]
+      },
+      "animation": "SFX",
+      "scale": 0.8,
+      "visibilityCurve": [
+        [0, 1, 0, 0],
+        [0.85, 1, 0, 0],
+        [1, 0, -6.6667, -6.6667]
+      ],
+      "jitterAmount": 0.07,
+      "jitterRate": 10,
+      "text": "ゴ",
+      "template": "sfx/rumble"
+    },
+    "go4": {
+      "name": "Go 4",
+      "type": "lettering",
+      "order": 10,
+      "start": 1.7,
+      "duration": 1.8,
+      "placement": {
+        "position": [2.05, 2.9, 0]
+      },
+      "animation": "SFX",
+      "scale": 1.05,
+      "visibilityCurve": [
+        [0, 1, 0, 0],
+        [0.85, 1, 0, 0],
+        [1, 0, -6.6667, -6.6667]
+      ],
+      "jitterAmount": 0.07,
+      "jitterRate": 10,
+      "text": "ゴ",
+      "template": "sfx/rumble"
+    }
+  },
+  "preview": {
+    "camera": {
+      "target": [0, 1.5, 0],
+      "yaw": 22.9,
+      "pitch": 18.4,
+      "distance": 9.5
+    },
+    "figure": true,
+    "look": "look/manga_tone"
+  },
+  "library": {
+    "id": "manga/looming_dread",
+    "name": {
+      "en": "Looming Dread",
+      "ja": "迫りくる威圧"
+    },
+    "tags": ["manga", "aura", "menace", "comic", "monochrome", "sustained", "loop", "sfx"],
+    "synonyms": ["menacing aura", "dread", "intimidation", "rumble", "ominous presence", "go go go"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "renamed; constants ported"
+    }
+  }
+}

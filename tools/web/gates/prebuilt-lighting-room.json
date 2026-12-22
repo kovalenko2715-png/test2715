@@ -1,0 +1,21 @@
+{
+  "description": "tools/fixtures/lighting/room (S105 AC18) built with the prebuilt web player (jasperengine-editor build --platform web), in the headless shell (SwiftShader WebGL2): the scene loads its cooked .lightbake, and the fixture's Lua check logs once its Candle and Spot lights are BAKED (it logs an error after 90 frames otherwise). The check logs by the ready frame (the engine is ready once every scene and its bake are loaded); the player then runs 3 frames at a fixed 60 fps and quits. The centre pixel is the top of the room's dividing wall in the editor's frame of the scene (smoke-golden.png).",
+  "isolated": true,
+  "expect": [
+    "[gate] baked room: Candle Light and Spot Light are BAKED",
+    "JasperEngine exit code 0"
+  ],
+  "query": [
+    "quit-after=3",
+    "fixed-fps=60",
+    "after-ready"
+  ],
+  "seconds": 30,
+  "capture_timeout": 300,
+  "rgb": [
+    81,
+    81,
+    81
+  ],
+  "tolerance": 24
+}

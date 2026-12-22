@@ -1,0 +1,41 @@
+$ tools/ci/mcp_shard.sh 5 build/ci-plan
+== test_project_open_errors.py [chunk 1/1]
+[open] GUI: running True; editor.log tail:
+2026-12-07 08:25:00 [INFO ] Created project directory: "/tmp/MyJasperEngineProject"
+2026-12-07 08:25:00 [INFO ] Created GameObject 'Directional Light' in scene 'New Scene'
+2026-12-07 08:25:00 [INFO ] Created GameObject 'Skybox' in scene 'New Scene'
+2026-12-07 08:25:01 [BUILD] Shader sky (glsl410) generated successfully
+2026-12-07 08:25:01 [BUILD] Shader mesh:Puc,Nor,Vc4,Ibl,Dlo (glsl410) generated successfully
+2026-12-07 08:25:01 [INFO ] Synced engine API in project: /tmp/MyJasperEngineProject/.jasperengine/engine-api (3747 files updated, 3747 read, 0 unchanged since the last sync)
+stderr tail:
+Failed to create /home/runner/.cache for shader cache (Permission denied)---disabling.
+PASS test_project_open_errors.py::test_gui_start_with_a_broken_last_project (5.7s)
+[open] mcp: exit 2 ['[mcp] project_unavailable: could not open the project at /tmp/jasper-open-v3l5vbp2/broken: Failed to load project YAML: "/tmp/jasper-open-v3l5vbp2/broken/project.yaml:2:1: end of sequence flow not found"']
+[open] call: exit 2 p/jasper-open-v3l5vbp2/broken in /tmp/jasper-call-65bf5269; it closes after this command and does not save on its own
+[call] the editor (pid 16117) closed; unsaved edits of that session are gone
+error: project_unavailable: could not open the project at /tmp/jasper-open-v3l5vbp2/broken: Failed to load project YAML: "/tmp/jasper-open-v3l5vbp2/broken/project.yaml:2:1: end of sequence flow not found"
+
+PASS test_project_open_errors.py::test_mcp_project_that_does_not_parse (1.3s)
+[open] create: exit 2 ['[mcp] project_unavailable: could not create the project at /tmp/jasper-create-znpf5a3t/file.txt/proj: Failed to create project: /tmp/jasper-create-znpf5a3t/file.txt/proj is not a folder']
+PASS test_project_open_errors.py::test_mcp_create_that_cannot_be_made (0.6s)
+== test_ui_render_stats.py [chunk 1/1]
+[harness] editor logs saved: build/test-results/mcp-failed-logs/test_ui_render_stats.py_test_render_stats
+FAIL test_ui_render_stats.py::test_render_stats (2.8s)
+       File "/src/tools/mcp/run_tests.py", line 163, in _run_file
+         await _run_guarded(fn(e), e, timeout)
+       File "/src/tools/mcp/run_tests.py", line 108, in _run_guarded
+         task.result()
+       File "/src/tools/mcp/tests/test_ui_render_stats.py", line 105, in test_render_stats
+         ed.check(got["drawCalls"] > 0, f"the document draws: {got}")
+       File "/src/tools/mcp/harness.py", line 1272, in check
+         self.fail(message)
+       File "/src/tools/mcp/harness.py", line 1257, in fail
+         raise TestFailure(message + "\n" + self._tail_block())
+     harness.TestFailure: the document draws: {'analyticClips': 0, 'atlasBytes': 1048576, 'atlasEvictions': 0, 'blendBackdropCopies': 0, 'boxShadowTextures': 0, 'clipMasksRedrawn': 0, 'compositePixels': 294912, 'compositeTiles': 72, 'compositesFused': 0, 'depthStencilStores': 0, 'drawCalls': 0, 'filtersApplied': 0, 'framesKept': 1, 'geometryBytes': 0, 'geometryLive': 37, 'geometrySubmitted': 104, 'glyphsRasterized': 0, 'imageCacheHits': 0, 'imagesDecoded': 0, 'imagesPending': 0, 'instancesDrawn': 0, 'keptMismatches': 0, 'layerCacheBytes': 0, 'layerCacheHits': 0, 'layerCacheMisses': 0, 'layerPixels': 0, 'layersPushed': 0, 'liveSources': 0, 'msdfGlyphsPending': 0, 'passes': 0, 'pipelineApplies': 0, 'pipelineCacheMisses': 0, 'regionLayers': 0, 'regionTargetsCreated': 0, 'runCacheHits': 0, 'runsMerged': 0, 'samples': 4, 'stencilClipsElided': 0, 'stencilDraws': 0, 'targetBytes': 16584192, 'textEffectFallbacks': 0, 'textRegenerations': 0, 'textureBinds': 0, 'verticesGathered': 0}
+     --- editor stderr tail (/tmp/jasper-mcp-9bwv2pmf/editor.stderr.log) ---
+== summary
+FAIL test_ui_render_stats.py::test_render_stats
+665 passed, 1 failed, 10 skipped in 2131.8s
+mcp_shard: run_tests.py exited 1
+mcp_gate: FAIL: test_ui_render_stats.py::test_render_stats failed: --- end ---
+mcp_gate: 676 ran: 665 passed, 1 failed, 10 skipped (10 allowed), 0 crashed: FAILED

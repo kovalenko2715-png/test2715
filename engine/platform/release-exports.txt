@@ -1,0 +1,42 @@
+# The dynamic symbols a release binary may export (docs/specs/content-bundles.md R60): what the
+# platform's loader, or the Java side on Android, looks up, and nothing of the engine. One list for
+# both checks: the editor's (editor/export/BinarySymbols.cpp, embedded at build time) and CI's
+# (tools/ci/check_stripped.py). A Development Build is not checked (R62).
+#
+#   <platform> <binary> <symbol>
+#
+# platform  linux and android (ELF: Android's carry .note.android.ident), windows (PE), apple (Mach-O,
+#           macOS and iOS)
+# binary    executable: any executable of that platform (the player, a compiled game); else a library
+#           by its file name. A library not named here (an SDK's) is not the engine's: its exports are
+#           its own, and only the symbol-table and debug rules apply to it
+# symbol    a name; a trailing * matches any rest, * alone everything (a toolchain runtime's API)
+#
+# An ELF executable may also export what a copy relocation points at (a library's data, which the
+# loader copies into the executable). Keep the android lines and platform/android/exports.map the same
+# (check_stripped.py --self-test compares them).
+
+# glibc's crt1 defines it, and libc reads it to tell the stdio ABI the executable was built against
+linux executable _IO_stdin_used
+# glibc's environment pointer, when the executable reads it (a compiled game does): its copy relocation
+# exports it under its aliases, of which only the one the relocation names counts as copy-relocated
+linux executable environ
+linux executable _environ
+linux executable __environ
+# the std templates the executable instantiates and libstdc++.so also defines (std::string's members):
+# the linker exports them so the loader binds the library's uses and the executable's to one copy.
+# Hidden engine types make any instantiation over them hidden, so these name the standard library only
+linux executable _ZNSt*
+linux executable _ZNKSt*
+linux executable _ZSt*
+
+# libjasperengine-android.so: what platform/android/exports.map keeps global
+android libjasperengine-android.so Java_*
+android libjasperengine-android.so JNI_On*
+android libjasperengine-android.so GameActivity_onCreate
+android libjasperengine-android.so ANativeActivity_*
+# the NDK's C++ runtime (ANDROID_STL=c++_shared): its exports are the C++ library the engine imports
+android libc++_shared.so *
+
+# ld64 exports the Mach header of every executable; dyld and the Objective-C runtime look it up
+apple executable __mh_execute_header

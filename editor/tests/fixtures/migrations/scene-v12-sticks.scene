@@ -1,0 +1,92 @@
+formatVersion: 12
+id: 9570
+name: Sticks v12
+scene:
+  backgroundColor: [0, 0, 0, 1]
+sceneType: scene_ui
+mainCamera: 0
+entities:
+  - type: Entity
+    entity: 1001
+    name: On-Screen Stick
+    components:
+      transform:
+        position: [0, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+      recttransform:
+        width: 300
+        height: 300
+        ignoreScissor: false
+      ui:
+        color: [1, 1, 1, 0]
+      image:
+        patchMarginLeft: 0
+      onscreenstick:
+        enabled: true
+        mode: fixed
+        background: 1002
+        handle: 1003
+    children:
+      - type: Entity
+        entity: 1002
+        name: Background
+        components:
+          transform:
+            position: [0, 0, 0]
+            rotation: [1, 0, 0, 0]
+            scale: [1, 1, 1]
+          recttransform:
+            width: 160
+            height: 160
+            ignoreScissor: false
+          ui:
+            color: [1, 1, 1, 1]
+          image:
+            patchMarginLeft: 0
+        children:
+          - type: Entity
+            entity: 1003
+            name: Handle
+            components:
+              transform:
+                position: [0, 0, 0]
+                rotation: [1, 0, 0, 0]
+                scale: [1, 1, 1]
+              recttransform:
+                width: 64
+                height: 64
+              ui:
+                color: [1, 1, 1, 1]
+              image:
+                patchMarginLeft: 0
+      - type: Entity
+        entity: 1004
+        name: Label
+        components:
+          transform:
+            position: [0, 0, 0]
+            rotation: [1, 0, 0, 0]
+            scale: [1, 1, 1]
+          recttransform:
+            width: 100
+            height: 20
+            ignoreScissor: false
+          ui:
+            color: [1, 1, 1, 1]
+  - type: Entity
+    entity: 1005
+    name: Panel
+    components:
+      transform:
+        position: [0, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+      recttransform:
+        width: 400
+        height: 200
+        ignoreScissor: false
+      ui:
+        color: [1, 1, 1, 1]
+      image:
+        patchMarginLeft: 0

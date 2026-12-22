@@ -1,0 +1,214 @@
+$ SANITIZE=address,undefined UNIT_SUITE=editor UNIT_TEST_ARGS=--gtest_filter=\*-\*GpuSlow\* tools/build.sh unit-tests
+[4714/4714] Linking CXX executable jasperengine-editor-tests
+Note: Google Test filter = *-*GpuSlow*
+[==========] Running 7219 tests from 1102 test suites.
+[----------] 6 tests from CrashLeftovers
+[ RUN      ] CrashLeftovers.AZipImportKilledMidway
+Note: Google Test filter = CrashLeftovers.AZipImportKilledMidway
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from CrashLeftovers
+[ RUN      ] CrashLeftovers.AZipImportKilledMidway
+[       OK ] CrashLeftovers.AZipImportKilledMidway (736 ms)
+[ RUN      ] CrashLeftovers.ATemplateCopyKilledMidway
+Removed /tmp/jasper-crash-zip-16068-315/Projects/Game.importing, left by a stopped import or template copy
+Note: Google Test filter = CrashLeftovers.ATemplateCopyKilledMidway
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from CrashLeftovers
+[ RUN      ] CrashLeftovers.ATemplateCopyKilledMidway
+[       OK ] CrashLeftovers.ATemplateCopyKilledMidwayRemoved /tmp/jasper-crash-template-16068-316/Projects/New.importing, left by a stopped import or template copy
+ (742 ms)
+[ RUN      ] CrashLeftovers.ASaveAsTemplateKilledMidway
+Note: Google Test filter = CrashLeftovers.ASaveAsTemplateKilledMidway
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from CrashLeftovers
+[ RUN      ] CrashLeftovers.ASaveAsTemplateKilledMidway
+[       OK ] CrashLeftovers.ASaveAsTemplateKilledMidway (748 ms)
+[ RUN      ] CrashLeftovers.TheNextStartRemovesWhatTheJournalNames
+Removed /tmp/jasper-crash-save-16068-317/settings/templates/.staging/saved.importing, left by a stopped import or template copy
+Note: Google Test filter = CrashLeftovers.TheNextStartRemovesWhatTheJournalNames
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from CrashLeftovers
+[ RUN      ] CrashLeftovers.TheNextStartRemovesWhatTheJournalNames
+[       OK ] CrashLeftovers.TheNextStartRemovesWhatTheJournalNames (745 ms)
+[ RUN      ] CrashLeftovers.ALiveOwnerInAnotherProcessIsNeverTouched
+Removed /tmp/jasper-crash-journal-16068-318/Anywhere/Game.importing, left by a stopped import or template copy
+Note: Google Test filter = CrashLeftovers.ALiveOwnerInAnotherProcessIsNeverTouched
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from CrashLeftovers
+[ RUN      ] CrashLeftovers.ALiveOwnerInAnotherProcessIsNeverTouched
+[       OK ] CrashLeftovers.ALiveOwnerInAnotherProcessIsNeverTouched (736 ms)
+[ RUN      ] CrashLeftovers.AGitImportKilledMidway
+Removed /tmp/jasper-crash-live-16068-319/Projects/Game.importing, left by a stopped import or template copy
+Note: Google Test filter = CrashLeftovers.AGitImportKilledMidway
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from CrashLeftovers
+[ RUN      ] CrashLeftovers.AGitImportKilledMidway
+Removed /tmp/jasper-crash-git-16068-320/Projects/Game.importing, left by a stopped import or template copy
+[       OK ] CrashLeftovers.AGitImportKilledMidway (774 ms)
+[----------] 6 tests from CrashLeftovers (4486 ms total)
+
+[----------] 2 tests from LoggerCrashFlushTest
+[ RUN      ] LoggerCrashFlushTest.TailIsWrittenBeforeTheReport
+JASPERENGINE CRASH: SIGSEGV (invalid memory access) report=/src/build/linux/editor-tests-address-undefined/tests/jasperengine-editor-tests/test-tmp/LoggerCrashFlushTest.TailIsWrittenBeforeTheReport-16068-402/reports/20261219T201717Z-20241
+AddressSanitizer:DEADLYSIGNAL
+=================================================================
+==20241==ERROR: AddressSanitizer: SEGV on unknown address 0x03e900004f11 (pc 0x7ff88fe938ec bp 0x000000004f11 sp 0x7ffcc1a5a570 T0)
+==20241==The signal is caused by a READ memory access.
+    #0 0x7ff88fe938ec in pthread_kill (/lib/x86_64-linux-gnu/libc.so.6+0x968ec)
+    #1 0x7ff88fe3f405 in raise (/lib/x86_64-linux-gnu/libc.so.6+0x42405)
+    #2 0x55bc8949242c in crash /src/editor/tests/util/LogCrashHelper.cpp:26
+    #3 0x55bc8949242c in main /src/editor/tests/util/LogCrashHelper.cpp:64
+    #4 0x7ff88fe26d8f  (/lib/x86_64-linux-gnu/libc.so.6+0x29d8f)
+    #5 0x7ff88fe26e3f in __libc_start_main (/lib/x86_64-linux-gnu/libc.so.6+0x29e3f)
+    #6 0x55bc89490564 in _start (/src/build/linux/editor-tests-address-undefined/je_log_crash_helper+0xb564)
+
+AddressSanitizer can not provide additional info.
+SUMMARY: AddressSanitizer: SEGV (/lib/x86_64-linux-gnu/libc.so.6+0x968ec) in pthread_kill
+==20241==ABORTING
+[       OK ] LoggerCrashFlushTest.TailIsWrittenBeforeTheReport (383 ms)
+[ RUN      ] LoggerCrashFlushTest.CrashInsideASinkReportsTheTailLost
+JASPERENGINE CRASH: SIGSEGV (invalid memory access) report=/src/build/linux/editor-tests-address-undefined/tests/jasperengine-editor-tests/test-tmp/LoggerCrashFlushTest.CrashInsideASinkReportsTheTailLost-16068-403/reports/20261219T201717Z-20244
+AddressSanitizer:DEADLYSIGNAL
+=================================================================
+==20244==ERROR: AddressSanitizer: SEGV on unknown address 0x03e900004f14 (pc 0x7fdadf2928ec bp 0x000000004f16 sp 0x7fdad919bb60 T1)
+==20244==The signal is caused by a READ memory access.
+    #0 0x7fdadf2928ec in pthread_kill (/lib/x86_64-linux-gnu/libc.so.6+0x968ec)
+    #1 0x7fdadf23e405 in raise (/lib/x86_64-linux-gnu/libc.so.6+0x42405)
+    #2 0x5619e2266a92 in crash /src/editor/tests/util/LogCrashHelper.cpp:26
+    #3 0x5619e2266a92 in operator() /src/editor/tests/util/LogCrashHelper.cpp:50
+    #4 0x5619e2266a92 in __invoke_impl<void, main(int, char**)::<lambda(const jasperengine::LogRecord&)>&, const jasperengine::LogRecord&> /usr/include/c++/11/bits/invoke.h:61
+    #5 0x5619e2266a92 in __invoke_r<void, main(int, char**)::<lambda(const jasperengine::LogRecord&)>&, const jasperengine::LogRecord&> /usr/include/c++/11/bits/invoke.h:111
+    #6 0x5619e2266a92 in _M_invoke /usr/include/c++/11/bits/std_function.h:290
+    #7 0x7fdaf740615a in std::function<void (jasperengine::LogRecord const&)>::operator()(jasperengine::LogRecord const&) const /usr/include/c++/11/bits/std_function.h:590
+    #8 0x7fdaf740615a in jasperengine::CallbackSink::write(jasperengine::LogRecord const&) /src/engine/core/log/sinks/CallbackSink.cpp:13
+    #9 0x7fdaf73c1648 in je_logger::dispatchToSink(je_logger::SinkEntry&, jasperengine::LogRecord const&) /src/engine/core/log/Logger.cpp:415
+    #10 0x7fdaf73e1f51 in je_logger::drainLoop() /src/engine/core/log/Logger.cpp:822
+    #11 0x7fdaf73eaf5e in void std::__invoke_impl<void, void (*)()>(std::__invoke_other, void (*&&)()) /usr/include/c++/11/bits/invoke.h:61
+    #12 0x7fdaf73eaf5e in std::__invoke_result<void (*)()>::type std::__invoke<void (*)()>(void (*&&)()) /usr/include/c++/11/bits/invoke.h:96
+    #13 0x7fdaf73eaf5e in void std::thread::_Invoker<std::tuple<void (*)()> >::_M_invoke<0ul>(std::_Index_tuple<0ul>) /usr/include/c++/11/bits/std_thread.h:259
+    #14 0x7fdaf73eaf5e in std::thread::_Invoker<std::tuple<void (*)()> >::operator()() /usr/include/c++/11/bits/std_thread.h:266
+    #15 0x7fdaf73eaf5e in std::thread::_State_impl<std::thread::_Invoker<std::tuple<void (*)()> > >::_M_run() /usr/include/c++/11/bits/std_thread.h:211
+    #16 0x7fdadfc3d252  (/lib/x86_64-linux-gnu/libstdc++.so.6+0xdc252)
+    #17 0x7fdadf2909b2  (/lib/x86_64-linux-gnu/libc.so.6+0x949b2)
+    #18 0x7fdadf3218d3 in __clone (/lib/x86_64-linux-gnu/libc.so.6+0x1258d3)
+
+AddressSanitizer can not provide additional info.
+SUMMARY: AddressSanitizer: SEGV (/lib/x86_64-linux-gnu/libc.so.6+0x968ec) in pthread_kill
+Thread T1 created by T0 here:
+    #0 0x7fdb1b964685 in __interceptor_pthread_create ../../../../src/libsanitizer/asan/asan_interceptors.cpp:216
+    #1 0x7fdadfc3d328 in std::thread::_M_start_thread(std::unique_ptr<std::thread::_State, std::default_delete<std::thread::_State> >, void (*)()) (/lib/x86_64-linux-gnu/libstdc++.so.6+0xdc328)
+    #2 0x5619e2266da9 in main /src/editor/tests/util/LogCrashHelper.cpp:43
+    #3 0x7fdadf225d8f  (/lib/x86_64-linux-gnu/libc.so.6+0x29d8f)
+
+==20244==ABORTING
+[       OK ] LoggerCrashFlushTest.CrashInsideASinkReportsTheTailLost (306 ms)
+[----------] 2 tests from LoggerCrashFlushTest (690 ms total)
+
+[----------] Global test environment tear-down
+[==========] 7219 tests from 1102 test suites ran. (1308918 ms total)
+[  PASSED  ] 7219 tests.
+
+  YOU HAVE 15 DISABLED TESTS
+
+
+=================================================================
+==16068==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 80 byte(s) in 5 object(s) allocated from:
+    #0 0x7ffb87786887 in __interceptor_malloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:145
+    #1 0x560f0f27b22c in __wrap_malloc /src/engine/tests/core/support/AllocationCounter.cpp:109
+    #2 0x560f0bb2ab38 in probeAllocate /src/editor/tests/support/AllocationProbe.cpp:17
+    #3 0x560f0bb2ab80 in operator new(unsigned long) /src/editor/tests/support/AllocationProbe.cpp:30
+    #4 0x560ef6aa5227 in releaser /src/editor/util/BackgroundRelease.cpp:27
+    #5 0x560ef6aa6214 in jasperengine::editor::BackgroundRelease::pendingForTesting() /src/editor/util/BackgroundRelease.cpp:37
+    #6 0x560f0bb2d03f in jasperengine::editor::test::waitForBackgroundReleases(double) /src/editor/tests/support/EditorTestSupport.cpp:122
+    #7 0x560f0bb2d4b4 in OnTestEnd /src/editor/tests/support/EditorTestSupport.cpp:68
+    #8 0x560f112ec7bb in testing::internal::TestEventRepeater::OnTestEnd(testing::TestInfo const&) /src/libs/googletest/googletest/src/gtest.cc:3911
+    #9 0x560f11395174 in testing::TestInfo::Run() /src/libs/googletest/googletest/src/gtest.cc:2898
+    #10 0x560f1139beb3 in testing::TestSuite::Run() /src/libs/googletest/googletest/src/gtest.cc:3063
+    #11 0x560f113ad56b in testing::internal::UnitTestImpl::RunAllTests() /src/libs/googletest/googletest/src/gtest.cc:6054
+    #12 0x560f113daf06 in bool testing::internal::HandleSehExceptionsInMethodIfSupported<testing::internal::UnitTestImpl, bool>(testing::internal::UnitTestImpl*, bool (testing::internal::UnitTestImpl::*)(), char const*) /src/libs/googletest/googletest/src/gtest.cc:2664
+    #13 0x560f113daf06 in bool testing::internal::HandleExceptionsInMethodIfSupported<testing::internal::UnitTestImpl, bool>(testing::internal::UnitTestImpl*, bool (testing::internal::UnitTestImpl::*)(), char const*) /src/libs/googletest/googletest/src/gtest.cc:2700
+    #14 0x560f1139452c in testing::UnitTest::Run() /src/libs/googletest/googletest/src/gtest.cc:5594
+    #15 0x560f0f2f09e4 in RUN_ALL_TESTS() /src/libs/googletest/googletest/include/gtest/gtest.h:2334
+    #16 0x560f0f2f09e4 in main /src/engine/tests/support/TestMain.cpp:127
+    #17 0x7ffb4af5bd8f  (/lib/x86_64-linux-gnu/libc.so.6+0x29d8f)
+
+Direct leak of 16 byte(s) in 1 object(s) allocated from:
+    #0 0x7ffb87786887 in __interceptor_malloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:145
+    #1 0x560f0f27b22c in __wrap_malloc /src/engine/tests/core/support/AllocationCounter.cpp:109
+    #2 0x560f0bb2ab38 in probeAllocate /src/editor/tests/support/AllocationProbe.cpp:17
+    #3 0x560f0bb2ab80 in operator new(unsigned long) /src/editor/tests/support/AllocationProbe.cpp:30
+    #4 0x560ef6aa5227 in releaser /src/editor/util/BackgroundRelease.cpp:27
+    #5 0x560ef6aa62ee in jasperengine::editor::BackgroundRelease::push(std::shared_ptr<void>) /src/editor/util/BackgroundRelease.cpp:43
+    #6 0x560f07388a5d in void jasperengine::editor::BackgroundRelease::release<std::shared_ptr<int> >(std::shared_ptr<int>&&) /src/editor/util/BackgroundRelease.h:31
+    #7 0x560f0736d4b1 in UndoHistoryTest_cpp::BackgroundReleaseWait_AJobSystemStartedAgainFreesOffTheCaller_Test::TestBody() /src/editor/tests/command/UndoHistoryTest.cpp:439
+    #8 0x560f113d9a86 in void testing::internal::HandleSehExceptionsInMethodIfSupported<testing::Test, void>(testing::Test*, void (testing::Test::*)(), char const*) /src/libs/googletest/googletest/src/gtest.cc:2664
+    #9 0x560f113d9a86 in void testing::internal::HandleExceptionsInMethodIfSupported<testing::Test, void>(testing::Test*, void (testing::Test::*)(), char const*) /src/libs/googletest/googletest/src/gtest.cc:2700
+    #10 0x560f11394285 in testing::Test::Run() /src/libs/googletest/googletest/src/gtest.cc:2739
+    #11 0x560f113952a7 in testing::TestInfo::Run() /src/libs/googletest/googletest/src/gtest.cc:2885
+    #12 0x560f1139beb3 in testing::TestSuite::Run() /src/libs/googletest/googletest/src/gtest.cc:3063
+    #13 0x560f113ad56b in testing::internal::UnitTestImpl::RunAllTests() /src/libs/googletest/googletest/src/gtest.cc:6054
+    #14 0x560f113daf06 in bool testing::internal::HandleSehExceptionsInMethodIfSupported<testing::internal::UnitTestImpl, bool>(testing::internal::UnitTestImpl*, bool (testing::internal::UnitTestImpl::*)(), char const*) /src/libs/googletest/googletest/src/gtest.cc:2664
+    #15 0x560f113daf06 in bool testing::internal::HandleExceptionsInMethodIfSupported<testing::internal::UnitTestImpl, bool>(testing::internal::UnitTestImpl*, bool (testing::internal::UnitTestImpl::*)(), char const*) /src/libs/googletest/googletest/src/gtest.cc:2700
+    #16 0x560f1139452c in testing::UnitTest::Run() /src/libs/googletest/googletest/src/gtest.cc:5594
+    #17 0x560f0f2f09e4 in RUN_ALL_TESTS() /src/libs/googletest/googletest/include/gtest/gtest.h:2334
+    #18 0x560f0f2f09e4 in main /src/engine/tests/support/TestMain.cpp:127
+    #19 0x7ffb4af5bd8f  (/lib/x86_64-linux-gnu/libc.so.6+0x29d8f)
+
+Indirect leak of 432 byte(s) in 3 object(s) allocated from:
+    #0 0x7ffb87786887 in __interceptor_malloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:145
+    #1 0x560f0f27b22c in __wrap_malloc /src/engine/tests/core/support/AllocationCounter.cpp:109
+    #2 0x560f0bb2ab38 in probeAllocate /src/editor/tests/support/AllocationProbe.cpp:17
+    #3 0x560f0bb2ab80 in operator new(unsigned long) /src/editor/tests/support/AllocationProbe.cpp:30
+    #4 0x7ffb6b7d1b39 in jasperengine::jobs::detail::createStrand(jasperengine::jobs::JobSystem*, char const*, jasperengine::jobs::Lane, jasperengine::jobs::GateClass) /src/engine/core/jobs/SerialQueue.cpp:14
+    #5 0x7ffb6b7d23e4 in jasperengine::jobs::SerialQueue::SerialQueue(char const*, jasperengine::jobs::Lane, jasperengine::jobs::GateClass, jasperengine::jobs::JobSystem*) /src/engine/core/jobs/SerialQueue.cpp:56
+    #6 0x560ef6aa53eb in releaser /src/editor/util/BackgroundRelease.cpp:27
+    #7 0x560ef6aa6214 in jasperengine::editor::BackgroundRelease::pendingForTesting() /src/editor/util/BackgroundRelease.cpp:37
+    #8 0x560f0bb2d03f in jasperengine::editor::test::waitForBackgroundReleases(double) /src/editor/tests/support/EditorTestSupport.cpp:122
+    #9 0x560f0bb2d4b4 in OnTestEnd /src/editor/tests/support/EditorTestSupport.cpp:68
+    #10 0x560f112ec7bb in testing::internal::TestEventRepeater::OnTestEnd(testing::TestInfo const&) /src/libs/googletest/googletest/src/gtest.cc:3911
+    #11 0x560f11395174 in testing::TestInfo::Run() /src/libs/googletest/googletest/src/gtest.cc:2898
+    #12 0x560f1139beb3 in testing::TestSuite::Run() /src/libs/googletest/googletest/src/gtest.cc:3063
+    #13 0x560f113ad56b in testing::internal::UnitTestImpl::RunAllTests() /src/libs/googletest/googletest/src/gtest.cc:6054
+    #14 0x560f113daf06 in bool testing::internal::HandleSehExceptionsInMethodIfSupported<testing::internal::UnitTestImpl, bool>(testing::internal::UnitTestImpl*, bool (testing::internal::UnitTestImpl::*)(), char const*) /src/libs/googletest/googletest/src/gtest.cc:2664
+    #15 0x560f113daf06 in bool testing::internal::HandleExceptionsInMethodIfSupported<testing::internal::UnitTestImpl, bool>(testing::internal::UnitTestImpl*, bool (testing::internal::UnitTestImpl::*)(), char const*) /src/libs/googletest/googletest/src/gtest.cc:2700
+    #16 0x560f1139452c in testing::UnitTest::Run() /src/libs/googletest/googletest/src/gtest.cc:5594
+    #17 0x560f0f2f09e4 in RUN_ALL_TESTS() /src/libs/googletest/googletest/include/gtest/gtest.h:2334
+    #18 0x560f0f2f09e4 in main /src/engine/tests/support/TestMain.cpp:127
+    #19 0x7ffb4af5bd8f  (/lib/x86_64-linux-gnu/libc.so.6+0x29d8f)
+
+Indirect leak of 144 byte(s) in 1 object(s) allocated from:
+    #0 0x7ffb87786887 in __interceptor_malloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:145
+    #1 0x560f0f27b22c in __wrap_malloc /src/engine/tests/core/support/AllocationCounter.cpp:109
+    #2 0x560f0bb2ab38 in probeAllocate /src/editor/tests/support/AllocationProbe.cpp:17
+    #3 0x560f0bb2ab80 in operator new(unsigned long) /src/editor/tests/support/AllocationProbe.cpp:30
+    #4 0x7ffb6b7d1b39 in jasperengine::jobs::detail::createStrand(jasperengine::jobs::JobSystem*, char const*, jasperengine::jobs::Lane, jasperengine::jobs::GateClass) /src/engine/core/jobs/SerialQueue.cpp:14
+    #5 0x7ffb6b7d23e4 in jasperengine::jobs::SerialQueue::SerialQueue(char const*, jasperengine::jobs::Lane, jasperengine::jobs::GateClass, jasperengine::jobs::JobSystem*) /src/engine/core/jobs/SerialQueue.cpp:56
+    #6 0x560ef6aa53eb in releaser /src/editor/util/BackgroundRelease.cpp:27
+    #7 0x560ef6aa62ee in jasperengine::editor::BackgroundRelease::push(std::shared_ptr<void>) /src/editor/util/BackgroundRelease.cpp:43
+    #8 0x560f07388a5d in void jasperengine::editor::BackgroundRelease::release<std::shared_ptr<int> >(std::shared_ptr<int>&&) /src/editor/util/BackgroundRelease.h:31
+    #9 0x560f0736d4b1 in UndoHistoryTest_cpp::BackgroundReleaseWait_AJobSystemStartedAgainFreesOffTheCaller_Test::TestBody() /src/editor/tests/command/UndoHistoryTest.cpp:439
+    #10 0x560f113d9a86 in void testing::internal::HandleSehExceptionsInMethodIfSupported<testing::Test, void>(testing::Test*, void (testing::Test::*)(), char const*) /src/libs/googletest/googletest/src/gtest.cc:2664
+    #11 0x560f113d9a86 in void testing::internal::HandleExceptionsInMethodIfSupported<testing::Test, void>(testing::Test*, void (testing::Test::*)(), char const*) /src/libs/googletest/googletest/src/gtest.cc:2700
+    #12 0x560f11394285 in testing::Test::Run() /src/libs/googletest/googletest/src/gtest.cc:2739
+    #13 0x560f113952a7 in testing::TestInfo::Run() /src/libs/googletest/googletest/src/gtest.cc:2885
+    #14 0x560f1139beb3 in testing::TestSuite::Run() /src/libs/googletest/googletest/src/gtest.cc:3063
+    #15 0x560f113ad56b in testing::internal::UnitTestImpl::RunAllTests() /src/libs/googletest/googletest/src/gtest.cc:6054
+    #16 0x560f113daf06 in bool testing::internal::HandleSehExceptionsInMethodIfSupported<testing::internal::UnitTestImpl, bool>(testing::internal::UnitTestImpl*, bool (testing::internal::UnitTestImpl::*)(), char const*) /src/libs/googletest/googletest/src/gtest.cc:2664
+    #17 0x560f113daf06 in bool testing::internal::HandleExceptionsInMethodIfSupported<testing::internal::UnitTestImpl, bool>(testing::internal::UnitTestImpl*, bool (testing::internal::UnitTestImpl::*)(), char const*) /src/libs/googletest/googletest/src/gtest.cc:2700
+    #18 0x560f1139452c in testing::UnitTest::Run() /src/libs/googletest/googletest/src/gtest.cc:5594
+    #19 0x560f0f2f09e4 in RUN_ALL_TESTS() /src/libs/googletest/googletest/include/gtest/gtest.h:2334
+    #20 0x560f0f2f09e4 in main /src/engine/tests/support/TestMain.cpp:127
+    #21 0x7ffb4af5bd8f  (/lib/x86_64-linux-gnu/libc.so.6+0x29d8f)
+
+SUMMARY: AddressSanitizer: 672 byte(s) leaked in 10 allocation(s).
+tools/with-xvfb.sh: line 52: 16068 Aborted                 DISPLAY=":$display" "$@"
+gtest-gate: build/test-results/editor-address-undefined.xml: 7219 ran, 0 failed, 0 skipped, 15 disabled
+  disabled: AudioCookBench.DISABLED_HundredMiBOfSyntheticOgg

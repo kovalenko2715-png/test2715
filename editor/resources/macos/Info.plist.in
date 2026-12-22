@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleExecutable</key>
+	<string>@JASPERENGINE_BUNDLE_NAME@</string>
+	<key>CFBundleIconFile</key>
+	<string>@JASPERENGINE_BUNDLE_ICON_NAME@</string>
+	<key>CFBundleIdentifier</key>
+	<string>@JASPERENGINE_BUNDLE_IDENTIFIER@</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>@JASPERENGINE_BUNDLE_NAME@</string>
+	<key>CFBundleDisplayName</key>
+	<string>@JASPERENGINE_BUNDLE_NAME@</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@JASPERENGINE_BUNDLE_VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@JASPERENGINE_BUNDLE_VERSION@</string>
+	<key>CFBundleGetInfoString</key>
+	<string>@JASPERENGINE_EDITOR_VERSION@</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright (C) 2026 Eduardo Doria and contributors. MIT License.</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>@JASPERENGINE_BUNDLE_MIN_OS@</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.developer-tools</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<!-- Play runs the game's Http in the editor, which enforces the project's own
+		     plain-HTTP policy (player.allow_insecure_http) on every platform -->
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
+	<!-- macOS asks the first time a game's Play records (Microphone.start in a project with a
+	     Microphone Usage Description); the editor itself never opens a microphone -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>A game in Play mode records from the microphone when its project uses one.</string>
+</dict>
+</plist>

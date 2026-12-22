@@ -1,0 +1,837 @@
+{
+  "format": "jasperengine.vfx",
+  "version": 1,
+  "guid": "480f0a21b4df4493bc0da0c7d6788a2e",
+  "duration": 3.2,
+  "seed": 1,
+  "markers": {
+    "impact": 1
+  },
+  "paths": {
+    "fall": {
+      "knots": [
+        [4.6, 8, -1.6],
+        [2.5, 4.2, -0.8],
+        [0, 0.2, 0]
+      ],
+      "type": "catmullRom"
+    }
+  },
+  "gradients": {
+    "main": {
+      "colorKeys": [
+        [0, 0.353, 0.051, 0.024],
+        [0.3, 0.847, 0.188, 0.047],
+        [0.58, 1, 0.541, 0.122],
+        [0.82, 1, 0.827, 0.302],
+        [1, 1, 0.984, 0.878]
+      ],
+      "alphaKeys": []
+    },
+    "accent": {
+      "colorKeys": [
+        [0, 1, 0.984, 0.878],
+        [0.5, 1, 0.69, 0.18],
+        [1, 0.847, 0.188, 0.047]
+      ],
+      "alphaKeys": []
+    },
+    "smoke": {
+      "colorKeys": [
+        [0, 0.788, 0.541, 0.322],
+        [0.3, 0.416, 0.271, 0.188],
+        [1, 0.133, 0.102, 0.11]
+      ],
+      "alphaKeys": []
+    }
+  },
+  "layers": {
+    "scorch": {
+      "name": "Scorch",
+      "type": "mesh",
+      "order": 0,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 2.1,
+      "placement": {
+        "position": [0, -0.15, 0],
+        "path": "fall",
+        "at": 1
+      },
+      "shape": "disc",
+      "sizeCurve": [
+        [0, 0.4, 6, 6],
+        [0.1, 1, 0, 0],
+        [1, 1, 0, 0]
+      ],
+      "visibilityCurve": [
+        [0, 1, -0.8, -0.8],
+        [0.25, 0.8, -0.9333, -0.9333],
+        [1, 0, -1.0667, -1.0667]
+      ],
+      "fadeStart": 0.05,
+      "fadeEnd": 0.6,
+      "pattern": "flames",
+      "tiling": [16, 0.8],
+      "scroll": [0.1, 0.3],
+      "contrast": 2.2,
+      "cutoff": 0.36,
+      "fill": 0,
+      "intensity": 2,
+      "gradient": {
+        "colorKeys": [
+          [0, 0.353, 0.051, 0.024],
+          [0.5, 1, 0.416, 0.078],
+          [1, 1, 0.914, 0.659]
+        ],
+        "alphaKeys": []
+      }
+    },
+    "smokeTrail": {
+      "name": "Smoke trail",
+      "type": "ribbon",
+      "order": 1,
+      "start": {
+        "at": "impact",
+        "offset": -0.75
+      },
+      "duration": 2,
+      "placement": {
+        "path": "fall"
+      },
+      "width": 1.7,
+      "widthCurve": [
+        [0, 0.4, 4, 4],
+        [0.15, 1, 0, 0],
+        [1, 0.7, -0.3529, -0.3529]
+      ],
+      "travel": 0.39,
+      "tailDelay": 0.5,
+      "tailErode": 0.4,
+      "pathEase": "in",
+      "visibilityCurve": [
+        [0, 0.85, 0, 0],
+        [0.45, 0.85, 0, 0],
+        [1, 0, -1.5455, -1.5455]
+      ],
+      "pattern": "clouds",
+      "tiling": [3, 1],
+      "scroll": [0.4, 0],
+      "contrast": 1.3,
+      "distortion": 0.5,
+      "cutoff": 0.3,
+      "fill": 0.08,
+      "softness": 0.06,
+      "edgeBoost": 0,
+      "core": 0,
+      "bands": 3,
+      "additive": 0,
+      "intensity": 1,
+      "gradient": {
+        "colorKeys": [
+          [0, 0.11, 0.082, 0.094],
+          [0.5, 0.29, 0.208, 0.188],
+          [1, 0.541, 0.396, 0.314]
+        ],
+        "alphaKeys": []
+      }
+    },
+    "fireTail": {
+      "name": "Fire tail",
+      "type": "ribbon",
+      "order": 2,
+      "start": {
+        "at": "impact",
+        "offset": -0.8
+      },
+      "duration": 1.3,
+      "placement": {
+        "path": "fall"
+      },
+      "width": 1.15,
+      "widthCurve": [
+        [0, 0.5, 5, 5],
+        [0.1, 1, 0, 0],
+        [1, 0, -1.1111, -1.1111]
+      ],
+      "travel": 0.615,
+      "tailErode": 0.7,
+      "pathEase": "in",
+      "scroll": [3.2, 0],
+      "distortion": 0.5,
+      "cutoff": 0.24,
+      "fill": 0.14,
+      "edgeBoost": 0.6,
+      "core": 0.5,
+      "coreThreshold": 0.8,
+      "bands": 4,
+      "additive": 0.7,
+      "intensity": 2,
+      "gradient": "main"
+    },
+    "trailEmbers": {
+      "name": "Trail embers",
+      "type": "particles",
+      "order": 3,
+      "start": {
+        "at": "impact",
+        "offset": -0.4
+      },
+      "duration": 0.4,
+      "inline": {
+        "version": 1,
+        "duration": 0.4,
+        "looping": false,
+        "simulationMode": "analytic",
+        "maxParticles": 320,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 0.4,
+              "constantMax": 1
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 0.3,
+              "constantMax": 1.6
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.06,
+              "constantMax": 0.17
+            },
+            "startRotation": {
+              "mode": "twoConstants",
+              "constant": 0,
+              "constantMax": 360
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 275
+          },
+          {
+            "type": "shape",
+            "shape": "path",
+            "radius": 0.05,
+            "arcMode": "loop",
+            "arcSpeed": 2.5
+          },
+          {
+            "type": "limitVelocity",
+            "dampen": 0,
+            "drag": 1.6,
+            "multiplyBySize": false
+          },
+          {
+            "type": "forceOverLifetime",
+            "y": 0.5,
+            "space": "world"
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 1],
+                  [0.7, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 0.3, 3.5, 3.5],
+                [0.2, 1, 0, 0],
+                [1, 0, -1.25, -1.25]
+              ]
+            }
+          },
+          {
+            "type": "rotationOverLifetime",
+            "angularVelocity": 171.9
+          },
+          {
+            "type": "renderer",
+            "renderMode": "billboard",
+            "texture": "vfx/sprites/diamond.png",
+            "blend": "additive"
+          }
+        ]
+      },
+      "path": "fall",
+      "colorRole": "accent"
+    },
+    "rock": {
+      "name": "Rock",
+      "type": "mesh",
+      "order": 4,
+      "start": {
+        "at": "impact",
+        "offset": -0.8
+      },
+      "duration": 0.8,
+      "placement": {
+        "path": "fall",
+        "ease": "in"
+      },
+      "shape": "sphere",
+      "size": [0.45, 0.45, 0.45],
+      "spin": 300,
+      "wobble": 0.2,
+      "wobbleTiling": 4,
+      "wobbleSpeed": 0,
+      "fadeStart": 0,
+      "fadeEnd": 0,
+      "pattern": "cells",
+      "tiling": [5, 3],
+      "scroll": [0.4, 0],
+      "contrast": 1.2,
+      "cutoff": 0.06,
+      "fill": 0.6,
+      "softness": 0.02,
+      "edgeBoost": 0.8,
+      "bands": 3,
+      "additive": 0.2,
+      "gradient": {
+        "colorKeys": [
+          [0, 0.227, 0.102, 0.063],
+          [0.5, 1, 0.478, 0.122],
+          [1, 1, 0.914, 0.659]
+        ],
+        "alphaKeys": []
+      }
+    },
+    "impactHit": {
+      "name": "Impact",
+      "type": "screen",
+      "order": 5,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.5,
+      "flashColor": [1, 0.914, 0.761],
+      "flashAmount": 0.28,
+      "shakeAmplitude": 0.26,
+      "shakeFrequency": 8
+    },
+    "shockwave": {
+      "name": "Shockwave",
+      "type": "mesh",
+      "order": 6,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.85,
+      "placement": {
+        "position": [0, -0.1, 0],
+        "path": "fall",
+        "at": 1
+      },
+      "size": [6.8, 1, 6.8],
+      "innerRadius": 0.84,
+      "sizeCurve": [
+        [0, 0.05, 2.6, 2.6],
+        [0.25, 0.7, 1.5, 1.1595],
+        [1, 1, 0.3092, 0.3092]
+      ],
+      "visibilityCurve": [
+        [0, 1, -0.3333, -0.3333],
+        [0.3, 0.9, -0.8095, -0.8095],
+        [1, 0, -1.2857, -1.2857]
+      ],
+      "tiling": [18, 1],
+      "scroll": [0, 1.2],
+      "cutoff": 0.25,
+      "fill": 0.38,
+      "core": 0.6,
+      "intensity": 2.8,
+      "gradient": "main"
+    },
+    "dust": {
+      "name": "Dust",
+      "type": "particles",
+      "order": 7,
+      "start": {
+        "at": "impact",
+        "offset": 0.05
+      },
+      "duration": 0.2,
+      "placement": {
+        "position": [0, 0.3, 0],
+        "path": "fall",
+        "at": 1
+      },
+      "inline": {
+        "version": 1,
+        "duration": 1,
+        "looping": false,
+        "simulationMode": "analytic",
+        "maxParticles": 32,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 1.2,
+              "constantMax": 2
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 1.5,
+              "constantMax": 4.2
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 1.4,
+              "constantMax": 2.8
+            },
+            "startRotation": {
+              "mode": "twoConstants",
+              "constant": 0,
+              "constantMax": 360
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 0,
+            "bursts": [
+              {
+                "time": 0,
+                "count": 11
+              },
+              {
+                "time": 0.05,
+                "count": 11
+              },
+              {
+                "time": 0.1,
+                "count": 10
+              }
+            ]
+          },
+          {
+            "type": "shape",
+            "shape": "circle",
+            "radius": 1.1
+          },
+          {
+            "type": "velocityOverLifetime",
+            "y": 0.6,
+            "space": "world"
+          },
+          {
+            "type": "limitVelocity",
+            "dampen": 0,
+            "drag": 2,
+            "multiplyBySize": false
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 0.9],
+                  [0.6, 0.8],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 0.3, 2.4, 2.4],
+                [0.25, 0.9, 1.2667, 0.3978],
+                [1, 1, 0.0419, 0.0419]
+              ]
+            }
+          },
+          {
+            "type": "renderer",
+            "renderMode": "billboard",
+            "texture": "vfx/sprites/smoke.png",
+            "blend": "alpha"
+          }
+        ]
+      },
+      "colorRole": "smoke"
+    },
+    "fireDome": {
+      "name": "Fire dome",
+      "type": "mesh",
+      "order": 8,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.95,
+      "placement": {
+        "position": [0, -0.15, 0],
+        "path": "fall",
+        "at": 1
+      },
+      "shape": "dome",
+      "size": [2.3, 1.9, 2.3],
+      "sizeCurve": [
+        [0, 0.2, 3.5, 3.5],
+        [0.2, 0.9, 1.875, 0.7434],
+        [1, 1.1, 0.0991, 0.0991]
+      ],
+      "visibilityCurve": [
+        [0, 1, 0, 0],
+        [0.28, 1, 0, 0],
+        [1, 0, -1.3889, -1.3889]
+      ],
+      "wobble": 0.22,
+      "wobbleTiling": 4,
+      "wobbleSpeed": 1.5,
+      "fadeStart": 0.02,
+      "fadeEnd": 0.1,
+      "tiling": [5, 2],
+      "scroll": [0.2, 1],
+      "contrast": 1.3,
+      "distortion": 0.5,
+      "cutoff": 0.25,
+      "fill": 0.22,
+      "bands": 4,
+      "additive": 0.5,
+      "intensity": 1.9,
+      "gradient": "main"
+    },
+    "firePlume": {
+      "name": "Fire plume",
+      "type": "mesh",
+      "order": 9,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.9,
+      "placement": {
+        "position": [0, -0.15, 0],
+        "path": "fall",
+        "at": 1
+      },
+      "shape": "cylinder",
+      "size": [0.9, 3.6, 0.9],
+      "taper": 1.7,
+      "sizeCurve": [
+        [0, 0.3, 3.5, 3.5],
+        [0.2, 1, 0, 0],
+        [1, 1, 0, 0]
+      ],
+      "visibilityCurve": [
+        [0, 1, 0, 0],
+        [0.35, 1, 0, 0],
+        [1, 0, -1.5385, -1.5385]
+      ],
+      "fadeStart": 0.04,
+      "fadeEnd": 0.95,
+      "tiling": [6, 0.8],
+      "scroll": [0.3, 2.6],
+      "contrast": 1.15,
+      "distortion": 0.6,
+      "distortionTiling": [3, 1],
+      "distortionScroll": [0, 1.4],
+      "cutoff": 0.3,
+      "fill": 0,
+      "softness": 0.025,
+      "edgeBoost": 0.4,
+      "bands": 5,
+      "additive": 0.4,
+      "intensity": 1.5,
+      "gradient": "main"
+    },
+    "impactSpikes": {
+      "name": "Impact spikes",
+      "type": "mesh",
+      "order": 10,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.4,
+      "placement": {
+        "position": [0, 0.5, 0],
+        "path": "fall",
+        "at": 1
+      },
+      "shape": "spikes",
+      "size": [4.2, 4.2, 4.2],
+      "innerRadius": 0.1,
+      "spikeCount": 40,
+      "seed": 9,
+      "sizeCurve": [
+        [0, 0.1, 3.2, 3.2],
+        [0.25, 0.9, 1.7333, 0.7907],
+        [1, 1.1, 0.1216, 0.1216]
+      ],
+      "fadeStart": 0,
+      "fadeEnd": 0.6,
+      "pattern": "none",
+      "cutoff": 0,
+      "fill": 1,
+      "core": 0.8,
+      "coreThreshold": 0.2,
+      "gradientSource": "v",
+      "intensity": 3.6,
+      "gradient": {
+        "colorKeys": [
+          [0, 1, 1, 1],
+          [0.5, 1, 0.827, 0.302],
+          [1, 1, 0.416, 0.078]
+        ],
+        "alphaKeys": []
+      }
+    },
+    "debris": {
+      "name": "Debris",
+      "type": "particles",
+      "order": 11,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.1,
+      "placement": {
+        "position": [0, 0.2, 0],
+        "path": "fall",
+        "at": 1
+      },
+      "inline": {
+        "version": 1,
+        "duration": 1,
+        "looping": false,
+        "simulationMode": "analytic",
+        "maxParticles": 224,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 0.5,
+              "constantMax": 1.3
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 3.5,
+              "constantMax": 12
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.07,
+              "constantMax": 0.2
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 0,
+            "bursts": [
+              {
+                "time": 0,
+                "count": 210
+              }
+            ]
+          },
+          {
+            "type": "shape",
+            "shape": "hemisphere",
+            "radius": 0.2
+          },
+          {
+            "type": "limitVelocity",
+            "dampen": 0,
+            "drag": 1.3,
+            "multiplyBySize": false
+          },
+          {
+            "type": "forceOverLifetime",
+            "y": -9,
+            "space": "world"
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 1],
+                  [0.7, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 1, -1, -1],
+                [1, 0, -1, -1]
+              ]
+            }
+          },
+          {
+            "type": "renderer",
+            "renderMode": "stretchedBillboard",
+            "speedScale": 0.09,
+            "lengthScale": 1,
+            "texture": "vfx/sprites/streak.png",
+            "blend": "additive"
+          }
+        ]
+      },
+      "colorRole": "accent"
+    },
+    "rocks": {
+      "name": "Rocks",
+      "type": "particles",
+      "order": 12,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.1,
+      "placement": {
+        "position": [0, 0.2, 0],
+        "path": "fall",
+        "at": 1
+      },
+      "inline": {
+        "version": 1,
+        "duration": 1,
+        "looping": false,
+        "simulationMode": "analytic",
+        "maxParticles": 64,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 0.9,
+              "constantMax": 1.6
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 3.2,
+              "constantMax": 9
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.16,
+              "constantMax": 0.44
+            },
+            "startRotation": {
+              "mode": "twoConstants",
+              "constant": 0,
+              "constantMax": 360
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 0,
+            "bursts": [
+              {
+                "time": 0,
+                "count": 44
+              }
+            ]
+          },
+          {
+            "type": "shape",
+            "shape": "hemisphere",
+            "radius": 0.2
+          },
+          {
+            "type": "limitVelocity",
+            "dampen": 0,
+            "drag": 0.5,
+            "multiplyBySize": false
+          },
+          {
+            "type": "forceOverLifetime",
+            "y": -9.5,
+            "space": "world"
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 1],
+                  [0.85, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "rotationOverLifetime",
+            "angularVelocity": 515.7
+          },
+          {
+            "type": "renderer",
+            "renderMode": "billboard",
+            "texture": "vfx/sprites/shard.png",
+            "blend": "alpha"
+          }
+        ]
+      },
+      "colorRole": "smoke"
+    }
+  },
+  "preview": {
+    "camera": {
+      "target": [0.7, 2.6, 0],
+      "yaw": 28.6,
+      "pitch": 17.2,
+      "distance": 14
+    },
+    "look": "look/anime_glow"
+  },
+  "library": {
+    "id": "strike/skyfall_boulder",
+    "name": {
+      "en": "Skyfall Boulder",
+      "ja": "天墜の岩塊"
+    },
+    "tags": ["strike", "sky", "fire", "impact", "projectile", "explosion"],
+    "synonyms": ["meteor", "falling rock", "fireball from the sky", "comet impact", "bombardment"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "renamed; constants ported"
+    }
+  }
+}

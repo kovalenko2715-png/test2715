@@ -1,0 +1,14 @@
+---@meta _
+
+---Any CSS property, camelCase (`style.backgroundColor`; `style.webkitLineClamp` is `-webkit-line-clamp`) or hyphenated (`style["background-color"]`):
+---reading gives the computed value as CSS text, assigning sets the inline style ("" or nil removes it).
+---@class UIStyle
+---The inline declarations as text; assigning replaces them all (phase 2)
+---@field cssText string
+---Per-character text animation (engine extension, inherited): "wave(0.15em 1.5s)", "typewriter(30 0.1s)", "gradient(2s add #ff0, #f80)", "none"
+---@field textEffect string
+---How many times the one-shot text effects run: "infinite" or an integer (texteffectend after the last)
+---@field textEffectIteration string
+---The text effects' clock: "auto" (the document's Update Mode, default), "ui" (unscaled), "game" (scaled) or "pausable" (real time that holds while the game is paused)
+---@field textEffectTime string
+---@field [string] string

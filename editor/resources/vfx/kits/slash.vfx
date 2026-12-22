@@ -1,0 +1,354 @@
+{
+  "format": "jasperengine.vfx",
+  "version": 1,
+  "guid": "820966ad4c3c7eec8b52c8ce9b492bca",
+  "duration": 1.4,
+  "seed": 1,
+  "markers": {
+    "impact": 0.12
+  },
+  "paths": {
+    "swing": {
+      "template": "arc",
+      "radius": 1.95,
+      "tilt": 14.38,
+      "height": 1.15
+    }
+  },
+  "gradients": {
+    "main": {
+      "colorKeys": [
+        [0, 0.082, 0.133, 0.722],
+        [0.4, 0.184, 0.49, 1],
+        [0.78, 0.561, 0.953, 1],
+        [1, 1, 1, 1]
+      ],
+      "alphaKeys": []
+    },
+    "accent": {
+      "colorKeys": [
+        [0, 1, 1, 1],
+        [0.22, 0.561, 0.953, 1],
+        [0.6, 0.184, 0.49, 1],
+        [1, 0.082, 0.133, 0.722]
+      ],
+      "alphaKeys": []
+    }
+  },
+  "layers": {
+    "blade": {
+      "name": "Blade",
+      "type": "ribbon",
+      "order": 0,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.8,
+      "placement": {
+        "path": "swing"
+      },
+      "width": 1.08,
+      "widthCurve": [
+        [0, 0, 3.3333, 3.3333],
+        [0.3, 1, 0, 0],
+        [1, 0, -1.4286, -1.4286]
+      ],
+      "travel": 0.29,
+      "tailDelay": 0.51,
+      "pathEase": "cubicOut",
+      "facing": "flat",
+      "edgePower": 1.5,
+      "edgeBias": 0.55,
+      "visibilityCurve": [
+        [0, 1, 0, 0],
+        [0.38, 1, 0, 0],
+        [1, 0, -1.6129, -1.6129]
+      ],
+      "pattern": "clouds",
+      "tiling": [1.4, 2.4],
+      "scroll": [2.2, 0],
+      "contrast": 1.7,
+      "distortion": 0.3,
+      "distortionTiling": [1, 2],
+      "distortionScroll": [0.8, 0],
+      "cutoff": 0.14,
+      "fill": 0.6,
+      "softness": 0.02,
+      "edgeBoost": 1,
+      "core": 0.85,
+      "coreThreshold": 0.72,
+      "additive": 0.9,
+      "gradient": "main"
+    },
+    "edge": {
+      "name": "Edge Line",
+      "type": "ribbon",
+      "order": 1,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.62,
+      "placement": {
+        "path": "swing"
+      },
+      "width": 0.13,
+      "widthCurve": [
+        [0, 0, 4, 4],
+        [0.25, 1, 0, 0],
+        [1, 0, -1.3333, -1.3333]
+      ],
+      "travel": 0.38,
+      "tailDelay": 0.34,
+      "tailErode": 0,
+      "pathEase": "cubicOut",
+      "facing": "flat",
+      "visibilityCurve": [
+        [0, 1, 0, 0],
+        [0.55, 1, 0, 0],
+        [1, 0, -2.2222, -2.2222]
+      ],
+      "pattern": "none",
+      "fill": 1,
+      "core": 1,
+      "coreThreshold": 0.3,
+      "gradientSource": "life",
+      "intensity": 3.6,
+      "gradient": "accent"
+    },
+    "tipSparks": {
+      "name": "Tip Sparks",
+      "type": "particles",
+      "order": 2,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.1,
+      "placement": {
+        "path": "swing",
+        "at": 1
+      },
+      "inline": {
+        "version": 1,
+        "duration": 1,
+        "looping": false,
+        "simulationMode": "analytic",
+        "maxParticles": 256,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 0.35,
+              "constantMax": 0.95
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 3,
+              "constantMax": 8.5
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.06,
+              "constantMax": 0.2
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 0,
+            "bursts": [
+              {
+                "time": 0,
+                "count": 170
+              }
+            ]
+          },
+          {
+            "type": "shape",
+            "shape": "sphere",
+            "radius": 0.1
+          },
+          {
+            "type": "limitVelocity",
+            "dampen": 0,
+            "drag": 2.4,
+            "multiplyBySize": false
+          },
+          {
+            "type": "forceOverLifetime",
+            "y": -5.8,
+            "space": "world"
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 1],
+                  [0.7, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 1, -1, -1],
+                [1, 0, -1, -1]
+              ]
+            }
+          },
+          {
+            "type": "renderer",
+            "renderMode": "stretchedBillboard",
+            "speedScale": 0.1,
+            "lengthScale": 1,
+            "texture": "vfx/sprites/streak.png",
+            "blend": "additive"
+          }
+        ]
+      },
+      "colorRole": "accent"
+    },
+    "glints": {
+      "name": "Glints Along",
+      "type": "particles",
+      "order": 3,
+      "start": {
+        "at": "impact",
+        "offset": 0.1
+      },
+      "duration": 0.2,
+      "inline": {
+        "version": 1,
+        "duration": 1,
+        "looping": false,
+        "simulationMode": "analytic",
+        "maxParticles": 64,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 0.4,
+              "constantMax": 0.9
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 0.2,
+              "constantMax": 1
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.16,
+              "constantMax": 0.4
+            },
+            "startRotation": {
+              "mode": "twoConstants",
+              "constant": 0,
+              "constantMax": 360
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 0,
+            "bursts": [
+              {
+                "time": 0,
+                "count": 11
+              },
+              {
+                "time": 0.05,
+                "count": 11
+              },
+              {
+                "time": 0.1,
+                "count": 11
+              }
+            ]
+          },
+          {
+            "type": "shape",
+            "shape": "path",
+            "radius": 0.1
+          },
+          {
+            "type": "limitVelocity",
+            "dampen": 0,
+            "drag": 2,
+            "multiplyBySize": false
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 0, 3.3333, 3.3333],
+                [0.3, 1, 0, 0],
+                [1, 0, -1.4286, -1.4286]
+              ]
+            }
+          },
+          {
+            "type": "rotationOverLifetime",
+            "angularVelocity": 150
+          },
+          {
+            "type": "renderer",
+            "renderMode": "billboard",
+            "texture": "vfx/sprites/star.png",
+            "blend": "additive"
+          }
+        ]
+      },
+      "path": "swing",
+      "colorRole": "accent"
+    },
+    "hit": {
+      "name": "Hit Flash",
+      "type": "screen",
+      "order": 4,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.22,
+      "flashAmount": 0.18,
+      "shakeAmplitude": 0.15,
+      "shakeFrequency": 9.5
+    }
+  },
+  "preview": {
+    "camera": {
+      "target": [0, 1.1, 0],
+      "yaw": 11.5,
+      "pitch": 40.7,
+      "distance": 8
+    },
+    "look": "look/anime_glow"
+  },
+  "library": {
+    "id": "kit/slash",
+    "name": {
+      "en": "Slash Kit",
+      "ja": "斬撃キット"
+    },
+    "tags": ["kit", "slash", "sword", "arc"],
+    "synonyms": ["sword trail kit", "cut kit", "swing kit"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "A4 4.3 Slash: a blade ribbon and its edge line on the swing (cubicOut), tip sparks at the path's end, glints along it about .1 s later and a short hit screen, all from the impact (.12 s in); the layers are the Blade, Edge Line, Spark Burst, Glints and Hit Flash presets"
+    }
+  }
+}

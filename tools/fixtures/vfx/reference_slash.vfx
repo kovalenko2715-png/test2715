@@ -1,0 +1,241 @@
+{
+  "format": "jasperengine.vfx",
+  "version": 1,
+  "guid": "5e1a5b1c0d0e4f00a1b2c3d4e5f60001",
+  "duration": 1.5,
+  "seed": 1,
+  "markers": {
+    "impact": 0.12
+  },
+  "paths": {
+    "swing": {
+      "template": "arc",
+      "radius": 1.95,
+      "tilt": 14.38,
+      "height": 1.15
+    }
+  },
+  "gradients": {
+    "main": {
+      "colorKeys": [
+        [0, 0.082, 0.133, 0.722],
+        [0.4, 0.184, 0.49, 1],
+        [0.78, 0.561, 0.953, 1],
+        [1, 1, 1, 1]
+      ],
+      "alphaKeys": []
+    },
+    "accent": {
+      "colorKeys": [
+        [0, 1, 1, 1],
+        [1, 0.624, 0.953, 1]
+      ],
+      "alphaKeys": []
+    }
+  },
+  "layers": {
+    "blade": {
+      "name": "Blade",
+      "type": "ribbon",
+      "order": 0,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.8,
+      "placement": {
+        "path": "swing"
+      },
+      "width": 1.15,
+      "widthCurve": [
+        [0, 0, 3.3333, 3.3333],
+        [0.3, 1, 0, 0],
+        [1, 0, -1.4286, -1.4286]
+      ],
+      "travel": 0.3,
+      "tailDelay": 0.52,
+      "pathEase": "cubicOut",
+      "facing": "flat",
+      "edgePower": 1.5,
+      "edgeBias": 0.55,
+      "visibilityCurve": [
+        [0, 1, 0, 0],
+        [0.38, 1, 0, 0],
+        [1, 0, -1.6129, -1.6129]
+      ],
+      "pattern": "clouds",
+      "tiling": [1.4, 2.4],
+      "scroll": [2.2, 0],
+      "contrast": 1.7,
+      "distortion": 0.3,
+      "distortionTiling": [1, 2],
+      "distortionScroll": [0.8, 0],
+      "cutoff": 0.14,
+      "fill": 0.62,
+      "softness": 0.02,
+      "edgeBoost": 1,
+      "core": 0.85,
+      "coreThreshold": 0.72,
+      "additive": 0.9,
+      "gradient": "main"
+    },
+    "edgeLine": {
+      "name": "Edge Line",
+      "type": "ribbon",
+      "order": 1,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.62,
+      "placement": {
+        "path": "swing"
+      },
+      "width": 0.13,
+      "widthCurve": [
+        [0, 0, 4, 4],
+        [0.25, 1, 0, 0],
+        [1, 0, -1.3333, -1.3333]
+      ],
+      "travel": 0.38,
+      "tailDelay": 0.34,
+      "tailErode": 0,
+      "pathEase": "cubicOut",
+      "facing": "flat",
+      "visibilityCurve": [
+        [0, 1, 0, 0],
+        [0.55, 1, 0, 0],
+        [1, 0, -2.2222, -2.2222]
+      ],
+      "pattern": "none",
+      "fill": 1,
+      "core": 1,
+      "coreThreshold": 0.3,
+      "gradientSource": "life",
+      "intensity": 4.2,
+      "gradient": "accent"
+    },
+    "hit": {
+      "name": "Hit",
+      "type": "screen",
+      "order": 2,
+      "start": {
+        "at": "impact"
+      },
+      "duration": 0.22,
+      "flashColor": [0.749, 0.91, 1],
+      "flashAmount": 0.1,
+      "shakeAmplitude": 0.07,
+      "shakeFrequency": 10
+    },
+    "sparks": {
+      "name": "Sparks",
+      "type": "particles",
+      "order": 3,
+      "start": {
+        "at": "impact",
+        "offset": 0.02
+      },
+      "duration": 0.1,
+      "placement": {
+        "path": "swing",
+        "at": 1
+      },
+      "inline": {
+        "version": 1,
+        "duration": 1,
+        "looping": false,
+        "simulationMode": "analytic",
+        "maxParticles": 256,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 0.35,
+              "constantMax": 0.95
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 3,
+              "constantMax": 8.5
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.03,
+              "constantMax": 0.1
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 0,
+            "bursts": [
+              {
+                "time": 0,
+                "count": 170
+              }
+            ]
+          },
+          {
+            "type": "shape",
+            "shape": "sphere",
+            "radius": 0.1
+          },
+          {
+            "type": "limitVelocity",
+            "dampen": 0,
+            "drag": 2.4,
+            "multiplyBySize": false
+          },
+          {
+            "type": "forceOverLifetime",
+            "y": -5.8,
+            "space": "world"
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 1],
+                  [0.7, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 1, -1, -1],
+                [1, 0, -1, -1]
+              ]
+            }
+          },
+          {
+            "type": "renderer",
+            "renderMode": "stretchedBillboard",
+            "speedScale": 0.05,
+            "lengthScale": 1,
+            "blend": "additive"
+          }
+        ]
+      },
+      "colorRole": "accent"
+    }
+  },
+  "preview": {
+    "camera": {
+      "target": [0, 1.1, 0],
+      "yaw": 11.5,
+      "pitch": 40.7,
+      "distance": 8
+    }
+  }
+}

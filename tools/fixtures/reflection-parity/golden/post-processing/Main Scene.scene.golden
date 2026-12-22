@@ -1,0 +1,105 @@
+formatVersion: 12
+guid: 2385f1a5e2877b94bc16d5309fb19aca
+id: 1
+name: Main Scene
+scene:
+  backgroundColor: [0.16, 0.18, 0.24, 1]
+  shadowQuality: auto
+  meshLodEnabled: false
+  meshLodThreshold: 1
+  depthPrepassEnabled: false
+  htmlUiRenderMode: camera
+  lightState: auto
+  globalIlluminationIntensity: 0.1
+  globalIlluminationColor: [1, 1, 1]
+  ambientLight2DIntensity: 1
+  ambientLight2DColor: [1, 1, 1]
+  shadow2DQuality: low
+  ssaoEnabled: false
+  ssaoRadius: 0.5
+  ssaoIntensity: 1
+  ssaoBias: 0.025
+  ssrEnabled: false
+  ssrMaxDistance: 8
+  ssrThickness: 0.5
+  ssrMaxSteps: 48
+  ssrIntensity: 1
+  ssrBlur: 0
+  gravity2D: [0, -9.81]
+  gravity3D: [0, -9.81, 0]
+  fixedResolutionEnabled: false
+  fixedResolutionWidth: 640
+  fixedResolutionHeight: 360
+  fixedResolutionFilter: nearest
+  enableUIEvents: not_set
+sceneType: scene_3d
+mainCamera: 0
+shaderKeys:
+  - type: blit
+  - type: blit
+    properties: 1
+  - type: blit
+    properties: 2
+  - type: blit
+    properties: 4
+  - type: blit
+    properties: 8
+  - type: blit
+    properties: 16
+  - type: blit
+    properties: 32
+  - type: blit
+    properties: 64
+  - type: blit
+    properties: 128
+  - type: blit
+    properties: 256
+  - type: blit
+    properties: 512
+  - type: blit
+    properties: 1024
+  - type: blit
+    properties: 2048
+  - type: blit
+    properties: 4096
+  - type: blit
+    properties: 8192
+  - type: blit
+    properties: 16384
+  - type: blit
+    properties: 32768
+  - type: blit
+    properties: 65568
+  - type: blit
+    properties: 131104
+  - type: bloom
+  - type: bloom
+    properties: 1
+  - type: bloom
+    properties: 3
+  - type: bloom
+    properties: 4
+  - type: bloom
+    properties: 12
+  - type: background
+entities:
+  - type: Entity
+    entity: 1001
+    name: Game
+    components:
+      transform:
+        position: [0, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      script:
+        scripts:
+          - type: lua
+            path: PostProcessing.lua
+            pathGuid: 2e35c8d2b2025aeb3b746a5ef19b4176
+            className: PostProcessing
+            enabled: true

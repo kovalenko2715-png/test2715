@@ -1,0 +1,424 @@
+{
+  "format": "jasperengine.vfx",
+  "version": 1,
+  "guid": "078369fecbf04f629c0f9eaed709dc48",
+  "duration": 3.2,
+  "loop": true,
+  "seed": 1,
+  "gradients": {
+    "main": {
+      "colorKeys": [
+        [0, 1, 1, 1],
+        [0.5, 1, 0.718, 0.847],
+        [1, 1, 0.361, 0.616]
+      ],
+      "alphaKeys": []
+    },
+    "accent": {
+      "colorKeys": [
+        [0, 1, 1, 1],
+        [1, 1, 0.761, 0.867]
+      ],
+      "alphaKeys": []
+    }
+  },
+  "layers": {
+    "sunburst": {
+      "name": "Sunburst",
+      "type": "overlay",
+      "order": 0,
+      "start": 0,
+      "duration": 3.2,
+      "placement": {
+        "position": [0, 1.5, 0]
+      },
+      "kind": "sunburst",
+      "color": [1, 0.612, 0.784],
+      "opacity": 0.12,
+      "visibilityCurve": [
+        [0, 0, 10, 10],
+        [0.1, 1, 0, 0],
+        [0.88, 1, 0, 0],
+        [1, 0, -8.3333, -8.3333]
+      ],
+      "density": 14,
+      "innerRadius": 0,
+      "scrollSpeed": 0.12,
+      "anchor": "world"
+    },
+    "pinkTone": {
+      "name": "Pink Tone",
+      "type": "overlay",
+      "order": 1,
+      "start": 0,
+      "duration": 3.2,
+      "kind": "screentone",
+      "color": [1, 0.478, 0.714],
+      "opacity": 0.35,
+      "visibilityCurve": [
+        [0, 0, 10, 10],
+        [0.1, 1, 0, 0],
+        [0.88, 1, 0, 0],
+        [1, 0, -8.3333, -8.3333]
+      ],
+      "angle": 90,
+      "dotSize": 1.2,
+      "gradientRange": [0.55, 1]
+    },
+    "glowRing": {
+      "name": "Glow Ring",
+      "type": "mesh",
+      "order": 2,
+      "start": 0,
+      "duration": 3.2,
+      "placement": {
+        "position": [0, 0.03, 0]
+      },
+      "shape": "disc",
+      "size": [1.6, 1, 1.6],
+      "visibilityCurve": [
+        [0, 0, 10, 10],
+        [0.1, 1, 0, 0],
+        [0.88, 1, 0, 0],
+        [1, 0, -8.3333, -8.3333]
+      ],
+      "fadeStart": 0.1,
+      "fadeEnd": 0.5,
+      "pattern": "waves",
+      "tiling": [5, 1.5],
+      "scroll": [0.08, -0.25],
+      "contrast": 1.6,
+      "cutoff": 0.34,
+      "fill": 0,
+      "softness": 0.05,
+      "intensity": 1.3,
+      "gradient": {
+        "colorKeys": [
+          [0, 0.839, 0.271, 0.498],
+          [0.5, 1, 0.718, 0.847],
+          [1, 1, 1, 1]
+        ],
+        "alphaKeys": []
+      }
+    },
+    "hearts": {
+      "name": "Hearts",
+      "type": "particles",
+      "order": 3,
+      "start": 0,
+      "duration": 3.2,
+      "placement": {
+        "position": [0, 1.1, 0]
+      },
+      "inline": {
+        "version": 1,
+        "duration": 1,
+        "looping": true,
+        "simulationMode": "analytic",
+        "maxParticles": 32,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 1.4,
+              "constantMax": 2.3
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 0.4,
+              "constantMax": 1
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.24,
+              "constantMax": 0.6
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 8.125
+          },
+          {
+            "type": "shape",
+            "shape": "cone",
+            "radius": 0.95,
+            "radiusThickness": 0.7,
+            "angle": 18
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 0],
+                  [0.15, 1],
+                  [0.8, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 0, 6.6667, 6.6667],
+                [0.15, 1, 0, 0],
+                [0.3, 0.85, 0, 0],
+                [1, 0.9, 0.0714, 0.0714]
+              ]
+            }
+          },
+          {
+            "type": "renderer",
+            "renderMode": "billboard",
+            "texture": "vfx/sprites/heart.png",
+            "blend": "alpha"
+          }
+        ]
+      },
+      "colorRole": "main"
+    },
+    "bubbles": {
+      "name": "Bubbles",
+      "type": "particles",
+      "order": 4,
+      "start": 0,
+      "duration": 3.2,
+      "placement": {
+        "position": [0, 0.8, 0]
+      },
+      "inline": {
+        "version": 1,
+        "duration": 1,
+        "looping": true,
+        "simulationMode": "analytic",
+        "maxParticles": 16,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 1.2,
+              "constantMax": 2
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 0.3,
+              "constantMax": 0.8
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.12,
+              "constantMax": 0.3
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 7.5
+          },
+          {
+            "type": "shape",
+            "shape": "cone",
+            "radius": 1.2,
+            "angle": 15
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 0],
+                  [0.2, 0.8],
+                  [0.8, 0.8],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 0.2, 4, 4],
+                [0.2, 1, 0, 0],
+                [1, 0.3, -0.875, -0.875]
+              ]
+            }
+          },
+          {
+            "type": "renderer",
+            "renderMode": "billboard",
+            "texture": "vfx/sprites/ring.png",
+            "blend": "additive"
+          }
+        ]
+      },
+      "colorRole": "accent"
+    },
+    "sparkles": {
+      "name": "Sparkles",
+      "type": "particles",
+      "order": 5,
+      "start": 0,
+      "duration": 3.2,
+      "placement": {
+        "position": [0, 1.5, 0]
+      },
+      "inline": {
+        "version": 1,
+        "duration": 1,
+        "looping": true,
+        "simulationMode": "analytic",
+        "maxParticles": 32,
+        "modules": [
+          {
+            "type": "main",
+            "startLifetime": {
+              "mode": "twoConstants",
+              "constant": 0.6,
+              "constantMax": 1.3
+            },
+            "startSpeed": {
+              "mode": "twoConstants",
+              "constant": 0,
+              "constantMax": 0.3
+            },
+            "startSize": {
+              "mode": "twoConstants",
+              "constant": 0.08,
+              "constantMax": 0.24
+            },
+            "startRotation": {
+              "mode": "twoConstants",
+              "constant": 0,
+              "constantMax": 360
+            },
+            "startColor": [1, 1, 1, 1]
+          },
+          {
+            "type": "emission",
+            "rateOverTime": 18.75
+          },
+          {
+            "type": "shape",
+            "shape": "sphere",
+            "radius": 1.5
+          },
+          {
+            "type": "colorOverLifetime",
+            "color": {
+              "mode": "gradient",
+              "gradient": {
+                "colorKeys": [
+                  [0, 1, 1, 1],
+                  [1, 1, 1, 1]
+                ],
+                "alphaKeys": [
+                  [0, 1],
+                  [0.7, 1],
+                  [1, 0]
+                ]
+              }
+            }
+          },
+          {
+            "type": "sizeOverLifetime",
+            "size": {
+              "mode": "curve",
+              "curve": [
+                [0, 0, 3.3333, 3.3333],
+                [0.3, 1, 0, 0],
+                [1, 0, -1.4286, -1.4286]
+              ]
+            }
+          },
+          {
+            "type": "rotationOverLifetime",
+            "angularVelocity": 115
+          },
+          {
+            "type": "renderer",
+            "renderMode": "billboard",
+            "texture": "vfx/sprites/star.png",
+            "blend": "additive"
+          }
+        ]
+      },
+      "colorRole": "accent"
+    },
+    "doki1": {
+      "name": "Doki 1",
+      "type": "lettering",
+      "order": 6,
+      "start": 0.3,
+      "duration": 1.2,
+      "placement": {
+        "position": [1.45, 2.3, 0]
+      },
+      "animation": "SFX",
+      "scale": 0.48,
+      "jitterAmount": 0.04,
+      "jitterRate": 8,
+      "text": "ドキ",
+      "template": "sfx/pop"
+    },
+    "doki2": {
+      "name": "Doki 2",
+      "type": "lettering",
+      "order": 7,
+      "start": 1.5,
+      "duration": 1.2,
+      "placement": {
+        "position": [-1.5, 1.9, 0]
+      },
+      "animation": "SFX",
+      "scale": 0.56,
+      "jitterAmount": 0.04,
+      "jitterRate": 8,
+      "text": "ドキ",
+      "template": "sfx/pop"
+    }
+  },
+  "preview": {
+    "camera": {
+      "target": [0, 1.5, 0],
+      "yaw": 20.1,
+      "pitch": 18.4,
+      "distance": 7.6
+    },
+    "figure": true,
+    "look": "look/pastel_dream"
+  },
+  "library": {
+    "id": "manga/smitten_hearts",
+    "name": {
+      "en": "Smitten Hearts",
+      "ja": "ときめきハート"
+    },
+    "tags": ["manga", "emote", "love", "hearts", "status", "pastel", "loop", "sfx"],
+    "synonyms": ["crush", "in love", "heartbeat", "doki doki", "romance", "affection", "charmed"],
+    "provenance": {
+      "source": "vfx.lab",
+      "upstream": "js/presets.js",
+      "commit": "336b3a5",
+      "license": "MIT",
+      "note": "renamed; constants ported"
+    }
+  }
+}
