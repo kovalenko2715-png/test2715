@@ -165,4 +165,25 @@ TEST(TemplateCardLayout, ALongUserTemplateIsCutWithItsWholeTextKept) {
     }
 }
 
+TEST(TemplateCardLayout, CardsShrinkToANarrowPage) {
+    // a portrait phone's page is narrower than one full-width card: the card
+    // shrinks to the page (picture keeping 16:9) instead of running off its edge
+    HubContext ui;
+    const std::vector<TemplateCardText> cards = builtInTexts();
+    ASSERT_GE(cards.size(), 1u);
+    for (float scale : {1.0f, 2.75f}) {
+        for (float pageWidth : {180.0f, 260.0f}) {
+            const float page = pageWidth * scale;
+            const TemplateCardGrid grid = ui.layout(cards, page, scale, scale);
+            expectFits(ui, grid, page, "narrow page " + std::to_string(page));
+            for (const TemplateCardRect& card : grid.cards) {
+                EXPECT_LE(card.max.x - card.min.x, page + 0.5f) << "the card never exceeds the page";
+                const float pictureHeight = card.pictureBottom - card.min.y;
+                const float cardWidth = card.max.x - card.min.x;
+                EXPECT_NEAR(pictureHeight * 240.0f, cardWidth * 135.0f, 1.0f) << "the picture keeps 16:9 when the card shrinks";
+            }
+        }
+    }
+}
+
 }

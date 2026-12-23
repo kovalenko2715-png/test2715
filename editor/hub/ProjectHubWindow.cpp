@@ -208,8 +208,14 @@ void ProjectHubWindow::show() {
             !import.running()) {
             close();
         }
-        drawNavigation();
-        ImGui::SameLine();
+        // narrower than a sidebar page leaves room for (a portrait phone): the
+        // navigation becomes a top row and the page takes the whole width
+        if (viewport->WorkSize.x < Theme::dpi(720.0f)) {
+            drawNavigationCompact();
+        } else {
+            drawNavigation();
+            ImGui::SameLine();
+        }
         ImGui::BeginChild("##hubPage", ImVec2(0, 0), ImGuiChildFlags_Borders);
         switch (page) {
             case Page::Projects: drawProjects(); break;
@@ -239,6 +245,32 @@ void ProjectHubWindow::drawNavigation() {
     if (actions.hasProject && actions.hasProject()) {
         ImGui::Separator();
         if (ImGui::Selectable(ICON_FA_ARROW_LEFT "  Back to Project (Esc)")) close();
+    }
+    ImGui::EndChild();
+}
+
+void ProjectHubWindow::drawNavigationCompact() {
+    const float height = ImGui::GetFrameHeight() + 2.0f * ImGui::GetStyle().WindowPadding.y;
+    ImGui::BeginChild("##hubNavigationCompact", ImVec2(0, height), ImGuiChildFlags_Borders);
+    const bool hasProject = actions.hasProject && actions.hasProject();
+    const int count = 4 + (hasProject ? 1 : 0);
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    const float itemWidth = std::max(Theme::dpi(48.0f),
+                                     (ImGui::GetContentRegionAvail().x - (count - 1) * spacing) / (float)count);
+    struct Item {
+        const char* label;
+        Page page;
+    };
+    int index = 0;
+    for (const Item& item : {Item{ICON_FA_FOLDER_OPEN " Projects", Page::Projects}, Item{ICON_FA_PLUS " New", Page::NewProject},
+                             Item{ICON_FA_FOLDER " Open", Page::Open}, Item{ICON_FA_DOWNLOAD " Import", Page::Import}}) {
+        if (index++ > 0) ImGui::SameLine();
+        if (ImGui::Selectable(item.label, page == item.page, 0, ImVec2(itemWidth, 0))) page = item.page;
+        UIProbe::item("hub.page." + std::to_string((int)item.page));
+    }
+    if (hasProject) {
+        ImGui::SameLine();
+        if (ImGui::Selectable(ICON_FA_ARROW_LEFT " Back", false, 0, ImVec2(itemWidth, 0))) close();
     }
     ImGui::EndChild();
 }
@@ -293,12 +325,18 @@ void ProjectHubWindow::drawLeftovers() {
 
 void ProjectHubWindow::drawProjects() {
     ImGui::TextUnformatted("Projects");
-    ImGui::SetNextItemWidth(Theme::dpi(260.0f));
+    // search and sort share the row's width: on a narrow page both shrink
+    // instead of the sort running off the right edge
+    const float rowAvailable = ImGui::GetContentRegionAvail().x;
+    const float rowSpacing = ImGui::GetStyle().ItemSpacing.x;
+    const float sortWidth = std::min(Theme::dpi(130.0f), std::max(Theme::dpi(80.0f), rowAvailable * 0.32f));
+    const float searchWidth = std::max(0.0f, rowAvailable - sortWidth - rowSpacing);
+    ImGui::SetNextItemWidth(searchWidth);
     ImGui::InputTextWithHint("##hubSearch", ICON_FA_MAGNIFYING_GLASS " Search", search.data(), search.size());
     ImGui::SameLine();
     static const char* const kSorts[] = {"Last Opened", "Name"};
     int sortIndex = (int)sort;
-    ImGui::SetNextItemWidth(Theme::dpi(130.0f));
+    ImGui::SetNextItemWidth(sortWidth);
     if (ImGui::Combo("##hubSort", &sortIndex, kSorts, 2)) sort = (hub::recent::Sort)sortIndex;
     if (!projectsMessage.empty()) textfit::wrappedColored(ImVec4(1.0f, 0.7f, 0.3f, 1.0f), projectsMessage.c_str());
     ImGui::Separator();
@@ -311,7 +349,9 @@ void ProjectHubWindow::drawProjects() {
         return;
     }
     const auto now = std::chrono::system_clock::now();
-    const float thumbWidth = Theme::dpi(160.0f), thumbHeight = Theme::dpi(90.0f);
+    // a narrow page shrinks the thumbnail so the text keeps its share of the row
+    const float thumbWidth = std::min(Theme::dpi(160.0f), ImGui::GetContentRegionAvail().x * 0.35f);
+    const float thumbHeight = thumbWidth * (90.0f / 160.0f);
     const float pinWidth = ImGui::CalcTextSize(ICON_FA_THUMBTACK).x + 2.0f * ImGui::GetStyle().FramePadding.x;
     // the row holds the thumbnail and its three lines of text, whichever is taller
     const float rowHeight = std::max(thumbHeight, 3.0f * ImGui::GetTextLineHeightWithSpacing());
@@ -417,6 +457,9 @@ void ProjectHubWindow::drawNewProject() {
         createMessage = errors.empty() ? std::string() : errors.front();
         if (!hub::templates::find(templateList, selectedTemplate) && !templateList.empty()) selectedTemplate = templateList.front().id;
     }
+    // the templates and fields scroll inside this child; the Create footer below
+    // it stays on screen (on a portrait phone the page is taller than the window)
+    ImGui::BeginChild("##hubNewProjectBody", ImVec2(0, -Theme::dpi(200.0f)), ImGuiChildFlags_None);
     ImGui::TextUnformatted("New Project");
     ImGui::Separator();
     for (int section = 0; section < 2; section++) {
@@ -482,6 +525,12 @@ void ProjectHubWindow::drawNewProject() {
     ImGui::SetNextItemWidth(std::min(Theme::dpi(320.0f), ImGui::GetContentRegionAvail().x));
     ImGui::InputText("##hubProjectName", projectName.data(), projectName.size());
     ImGui::TextUnformatted("Location");
+#if defined(__ANDROID__)
+    // no folder dialog on Android yet (SAF pending): the field is the internal
+    // projects folder and fills the width instead of reserving a dead button
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::InputText("##hubLocation", location.data(), location.size());
+#else
     ImGui::SetNextItemWidth(fieldBesideButton(Theme::dpi(420.0f), "Browse..."));
     ImGui::InputText("##hubLocation", location.data(), location.size());
     ImGui::SameLine();
@@ -489,6 +538,7 @@ void ProjectHubWindow::drawNewProject() {
         const std::string picked = FileDialogs::openFileDialog(location.data(), FILE_DIALOG_ALL, true);
         if (!picked.empty()) copyPath(location, FileUtils::pathFromUtf8(picked));
     }
+#endif
     const fs::path parent = FileUtils::pathFromUtf8(location.data());
     const std::string problem = createProblem(projectName.data(), parent);
     const hub::ProjectTemplate* chosen = hub::templates::find(templateList, selectedTemplate);
@@ -520,6 +570,8 @@ void ProjectHubWindow::drawNewProject() {
         }
         textfit::wrappedDisabled("The art's resolution; the window opens at 4x.");
     }
+    ImGui::EndChild();
+    ImGui::Separator();
     if (!problem.empty()) textfit::wrappedColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), problem.c_str());
     else textfit::wrappedDisabled(FileUtils::pathToUtf8(parent / hub::folderName(projectName.data())).c_str());
     ImGui::BeginDisabled(!problem.empty() || !chosen);
@@ -552,10 +604,14 @@ void ProjectHubWindow::drawOpen() {
     ImGui::TextUnformatted("Open");
     ImGui::Separator();
     ImGui::TextWrapped("A JasperEngine project is a folder with a project.yaml.");
+#if defined(__ANDROID__)
+    textfit::wrappedDisabled("On Android there is no folder dialog yet (SAF pending): make a project in New Project, or open a recent one in Projects.");
+#else
     if (ImGui::Button("Open Folder...", ImVec2(Theme::dpi(160.0f), 0))) {
         const std::string picked = FileDialogs::openFileDialog(FileUtils::pathToUtf8(defaultLocation()), FILE_DIALOG_ALL, true);
         if (!picked.empty()) openFolder(FileUtils::pathFromUtf8(picked));
     }
+#endif
     if (!openMessage.empty()) textfit::wrappedColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), openMessage.c_str());
 }
 
@@ -565,16 +621,25 @@ void ProjectHubWindow::drawImport() {
     drawLeftovers();
     const bool running = import.running();
     ImGui::BeginDisabled(running);
+#if defined(__ANDROID__)
+    // no file dialog on Android yet (SAF pending): a Git URL is the way in here
+    textfit::wrappedDisabled("A Git URL (https://, ssh://, user@host:path):");
+#else
     if (ImGui::Button("From Zip...")) {
         const std::string picked = FileDialogs::openFileDialogFiltered(FileUtils::pathToUtf8(defaultLocation()), "Zip archives", "zip");
         if (!picked.empty()) std::snprintf(importSource.data(), importSource.size(), "%s", picked.c_str());
     }
     ImGui::SameLine();
     textfit::wrappedDisabled("or a Git URL (https://, ssh://, user@host:path):");
+#endif
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::InputTextWithHint("##importSource", "https://github.com/team/game.git or a .zip", importSource.data(), importSource.size());
     ImGui::TextUnformatted("Into");
     ImGui::SameLine();
+#if defined(__ANDROID__)
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::InputText("##importLocation", importLocation.data(), importLocation.size());
+#else
     ImGui::SetNextItemWidth(fieldBesideButton(Theme::dpi(420.0f), "Browse..."));
     ImGui::InputText("##importLocation", importLocation.data(), importLocation.size());
     ImGui::SameLine();
@@ -582,6 +647,7 @@ void ProjectHubWindow::drawImport() {
         const std::string picked = FileDialogs::openFileDialog(importLocation.data(), FILE_DIALOG_ALL, true);
         if (!picked.empty()) copyPath(importLocation, FileUtils::pathFromUtf8(picked));
     }
+#endif
     const std::string source = importSource.data();
     std::string why;
     const bool sourceOk = hub::ProjectImporter::isZipSource(source) || hub::isAcceptedGitUrl(source, why);

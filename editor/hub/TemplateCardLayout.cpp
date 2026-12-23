@@ -22,12 +22,16 @@ namespace {
 hub::TemplateCardGrid hub::layoutTemplateCards(const std::vector<TemplateCardText>& cards, float width) {
     TemplateCardGrid grid;
     const ImGuiStyle& style = ImGui::GetStyle();
-    const float cardWidth = Theme::dpi(kTemplateCardWidth);
-    const float pictureHeight = Theme::dpi(kTemplatePictureHeight);
+    const float spacing = style.ItemSpacing.x;
+    // a page narrower than one full card (a phone in portrait): the card shrinks
+    // to the page instead of running off its right edge, the picture keeping 16:9
+    float cardWidth = Theme::dpi(kTemplateCardWidth);
+    if (cardWidth > width) cardWidth = std::max(0.0f, width);
+    const float pictureHeight = cardWidth * (kTemplatePictureHeight / kTemplateCardWidth);
     const ImVec2 padding(Theme::dpi(8.0f), Theme::dpi(6.0f));
     const float lineHeight = ImGui::GetTextLineHeight();
-    const float textWidth = cardWidth - 2.0f * padding.x;
-    const int columns = std::max(1, (int)((width + style.ItemSpacing.x) / (cardWidth + style.ItemSpacing.x)));
+    const float textWidth = std::max(Theme::dpi(40.0f), cardWidth - 2.0f * padding.x);
+    const int columns = std::max(1, (int)((width + spacing) / (cardWidth + spacing)));
 
     grid.cards.resize(cards.size());
     float rowTop = 0.0f;
