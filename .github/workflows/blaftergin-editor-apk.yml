@@ -93,6 +93,19 @@ jobs:
             exit 1
           fi
           printf '%s\n' "${apks[@]}"
+          # the APK must carry the editor activity and both native libraries (a
+          # Gradle source exclude once dropped the activity from the dex silently)
+          python3 - "${apks[0]}" <<'PYEOF'
+          import sys, zipfile
+          apk = zipfile.ZipFile(sys.argv[1])
+          names = apk.namelist()
+          for needed in ("lib/arm64-v8a/libjasperengine-editor.so", "lib/arm64-v8a/libjasperengine.so"):
+              assert needed in names, f"{needed} missing from the APK"
+          dex = b"".join(apk.read(n) for n in names if n.endswith(".dex"))
+          assert b"Lcom/blaftergin/editor/MainActivity;" in dex, "editor MainActivity missing from the dex"
+          assert b"Lcom/jaspergameengine/jasperengine/JasperPlatform;" in dex, "JasperPlatform missing from the dex"
+          print("APK contents verified: editor activity, JasperPlatform and both native libraries present")
+          PYEOF
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

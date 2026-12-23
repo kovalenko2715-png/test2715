@@ -80,14 +80,16 @@ android {
             // side, and this workspace's own MainActivity; the player's MainActivity,
             // JasperHttp and UserSettings belong to the player and stay out
             java.srcDirs = [jasperengineEngineRootAbs + '/platform/android/java', file("../../android/java").toString()]
-            java.exclude '**/MainActivity.java'
+            // only the player's MainActivity by its full relative path: a '**' pattern
+            // would also drop this workspace's own editor MainActivity from the dex
+            java.exclude 'com/jaspergameengine/jasperengine/MainActivity.java'
             java.exclude '**/JasperHttp.java'
             java.exclude '**/UserSettings.java'
             java.exclude '**/SwappyDisplayManager.java'
         }
     }
 
-    namespace = 'com.jaspergameengine.jasperengine'
+    namespace = 'com.blaftergin.editor'
 }
 
 dependencies {

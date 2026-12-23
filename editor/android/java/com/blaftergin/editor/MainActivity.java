@@ -1,4 +1,6 @@
-package com.jaspergameengine.jasperengine;
+package com.blaftergin.editor;
+
+import com.jaspergameengine.jasperengine.JasperPlatform;
 
 import android.content.ClipData;
 import android.content.ClipboardManager;

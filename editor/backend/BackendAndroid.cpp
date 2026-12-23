@@ -1050,7 +1050,7 @@ void* editor::Backend::getNFDWindowHandle() {
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_jaspergameengine_jasperengine_MainActivity_onBackPressedNative(JNIEnv*, jobject) {
+Java_com_blaftergin_editor_MainActivity_onBackPressedNative(JNIEnv*, jobject) {
     gAndroidEditorBackPressed = true;
 }
 
