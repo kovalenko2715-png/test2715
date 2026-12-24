@@ -111,6 +111,8 @@ struct AndroidEditorState {
     bool softKeyboardShown = false;
     bool wantTextInputLast = false;
     bool backEscapeReleasePending = false;
+    bool portraitKnown = false;
+    bool portrait = false;
 
     android::ComponentTextInput imeText;
     android::ImeEditorInfoCache imeEditorInfo;
@@ -925,6 +927,23 @@ int editor::Backend::init(int argc, char** argv) {
     while (!state.shouldClose && !state.app->destroyRequested) {
         androidEditorPollEvents(state, state.editorFrame.isIdle() ? app.idleWaitSeconds(IDLE_WAIT_TIMEOUT) : 0.0);
         if (state.shouldClose || state.app->destroyRequested) break;
+        // a rotation flips the aspect the saved dock sizes were built for: in the
+        // other orientation they squeeze the scene out (an inspector saved at 22%
+        // of a landscape width is half a portrait one). Rebuild the default layout
+        // at the new size between frames; open tabs and panel states ride along.
+        {
+            const ImVec2 size = androidEditorCurrentWindowSize();
+            if (size.x > 0.0f && size.y > 0.0f) {
+                const bool portraitNow = size.y > size.x;
+                if (!state.portraitKnown) {
+                    state.portraitKnown = true;
+                    state.portrait = portraitNow;
+                } else if (portraitNow != state.portrait) {
+                    state.portrait = portraitNow;
+                    app.resetLayout();
+                }
+            }
+        }
         app.beforeFrame();
         if (state.shouldClose || state.app->destroyRequested) break;
         renderFrame(false);
@@ -1016,8 +1035,11 @@ bool editor::Backend::isRunningOnWayland() {
 ImVec2 editor::Backend::sceneRenderScale(ImVec2 framebufferScale, float dpiScale) {
     if (framebufferScale.x <= 0.0f) framebufferScale.x = 1.0f;
     if (framebufferScale.y <= 0.0f) framebufferScale.y = 1.0f;
-    if (dpiScale > framebufferScale.x) framebufferScale.x = dpiScale;
-    if (dpiScale > framebufferScale.y) framebufferScale.y = dpiScale;
+    // No supersampling past the framebuffer scale on a phone: DisplaySize already
+    // is the physical pixel size (a ~400 ppi panel), so raising the scene to the
+    // density scale (2.75x, over 7x the fragments) bought invisible sharpness at
+    // single-digit frame rates in the Scene/Game views. dpiScale stays unused.
+    (void)dpiScale;
     return framebufferScale;
 }
 

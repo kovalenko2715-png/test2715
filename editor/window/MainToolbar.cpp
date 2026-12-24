@@ -533,11 +533,22 @@ void editor::MainToolbar::show() {
 
         // Right: Layout, then the editor scripts' Tools strip
         const float layoutWidth = ImGui::CalcTextSize(LAYOUT_BUTTON_LABEL, nullptr, true).x + style.FramePadding.x * 2.0f;
-        const float rightX = ImGui::GetWindowContentRegionMax().x - layoutWidth - toolsStripWidth(rowHeight);
+        const float stripWidth = toolsStripWidth(rowHeight);
+        const float rightX = ImGui::GetWindowContentRegionMax().x - layoutWidth - stripWidth;
         ImGui::SameLine();
-        ImGui::SetCursorPos(ImVec2(std::max(rightX, ImGui::GetCursorPosX() + style.ItemSpacing.x), startY));
-        drawLayoutMenu(rowHeight);
-        drawToolsStrip(rowHeight);
+        const float afterCentreX = ImGui::GetCursorPosX() + style.ItemSpacing.x;
+        if (rightX >= afterCentreX) {
+            ImGui::SetCursorPos(ImVec2(rightX, startY));
+            drawLayoutMenu(rowHeight);
+            drawToolsStrip(rowHeight);
+        } else {
+            // too narrow for the right group (a portrait phone): nothing is pushed
+            // off the edge unreachable - Layout stays in Window > Layouts above,
+            // and the scripts' strip draws only beside the centre when it fits
+            ImGui::SetCursorPos(ImVec2(afterCentreX, startY));
+            if (afterCentreX + stripWidth <= ImGui::GetWindowContentRegionMax().x)
+                drawToolsStrip(rowHeight);
+        }
 
         ImGui::PopStyleVar();
     }
