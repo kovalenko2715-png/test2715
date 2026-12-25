@@ -170,6 +170,7 @@ bool AppSettings::soundBrowserAutoplay = false;
 bool AppSettings::soundBrowserMatchLoudness = true;
 std::filesystem::path AppSettings::hubLastLocation;
 std::string AppSettings::hubLanguage = "en";
+bool AppSettings::touchCursorVisible = false;
 float AppSettings::uiScale = 1.0f;
 PanelVisibilitySettings AppSettings::panelVisibility;
 GameViewSettings AppSettings::gameViewSettings;
@@ -491,6 +492,7 @@ bool AppSettings::applySettings(const YAML::Node& node) {
                 const std::string language = editorNode["hub_language"].as<std::string>();
                 hubLanguage = language == "ru" ? "ru" : "en";
             }
+            if (editorNode["touch_cursor"]) touchCursorVisible = editorNode["touch_cursor"].as<bool>();
             if (editorNode["autosave"]) {
                 auto autosaveNode = editorNode["autosave"];
                 if (autosaveNode["enabled"]) autosaveEnabled = autosaveNode["enabled"].as<bool>();
@@ -844,6 +846,7 @@ bool AppSettings::saveSettings() {
         if (!soundBrowserMatchLoudness) editorNode["sound_browser_match_loudness"] = false;
         if (!hubLastLocation.empty()) editorNode["hub_last_location"] = FileUtils::pathToGenericUtf8(hubLastLocation);
         if (hubLanguage != "en") editorNode["hub_language"] = hubLanguage;
+        if (touchCursorVisible) editorNode["touch_cursor"] = true;
         YAML::Node autosaveNode;
         autosaveNode["enabled"] = autosaveEnabled;
         autosaveNode["interval_seconds"] = autosaveIntervalSeconds;
@@ -1583,6 +1586,15 @@ std::string AppSettings::getHubLanguage() {
 
 void AppSettings::setHubLanguage(const std::string& language) {
     hubLanguage = language == "ru" ? "ru" : "en";
+    saveSettings();
+}
+
+bool AppSettings::getTouchCursorVisible() {
+    return touchCursorVisible;
+}
+
+void AppSettings::setTouchCursorVisible(bool visible) {
+    touchCursorVisible = visible;
     saveSettings();
 }
 

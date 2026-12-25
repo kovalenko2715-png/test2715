@@ -729,7 +729,7 @@ void SceneViewController::drawOverlays(SceneProject& sceneProject, ImVec2 viewMi
     if (Backend::isTouchHost()){
         const float baseRadius = Theme::dpi(52.0f);
         const float pad = Theme::dpi(18.0f);
-        auto drawStick = [&](ImVec2 center, float& valueX, float& valueY, const char* id){
+        auto drawStick = [&](ImVec2 center, float& valueX, float& valueY, const char* id, const char* label){
             ImGui::SetCursorScreenPos(ImVec2(center.x - baseRadius, center.y - baseRadius));
             ImGui::InvisibleButton(id, ImVec2(baseRadius * 2.0f, baseRadius * 2.0f));
             if (ImGui::IsItemActive()){
@@ -751,11 +751,14 @@ void SceneViewController::drawOverlays(SceneProject& sceneProject, ImVec2 viewMi
             drawList->AddCircle(center, baseRadius, IM_COL32(200, 210, 220, 160), 32, Theme::dpi(1.5f));
             drawList->AddCircleFilled(ImVec2(center.x + valueX * knobTravel, center.y + valueY * knobTravel),
                                       Theme::dpi(24.0f), IM_COL32(90, 170, 220, 200), 32);
+            const ImVec2 labelSize = ImGui::CalcTextSize(label);
+            drawList->AddText(ImVec2(center.x - labelSize.x * 0.5f, center.y + baseRadius + Theme::dpi(4.0f)),
+                              IM_COL32(220, 225, 230, 200), label);
         };
         drawStick(ImVec2(viewMin.x + pad + baseRadius, viewMin.y + viewSize.y - pad - baseRadius),
-                  rt.touchMoveX, rt.touchMoveY, "##touchStickMove");
+                  rt.touchMoveX, rt.touchMoveY, "##touchStickMove", "MOVE");
         drawStick(ImVec2(viewMin.x + viewSize.x - pad - baseRadius, viewMin.y + viewSize.y - pad - baseRadius),
-                  rt.touchOrbitX, rt.touchOrbitY, "##touchStickOrbit");
+                  rt.touchOrbitX, rt.touchOrbitY, "##touchStickOrbit", is3D ? "ORBIT" : "ZOOM");
     }
 }
 

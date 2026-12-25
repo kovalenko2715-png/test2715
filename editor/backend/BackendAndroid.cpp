@@ -11,6 +11,7 @@
 // The session runs once per process: android_main drives Backend::init() to the end
 // and exits the process, so a recreated activity starts from a clean static App.
 
+#include "AppSettings.h"
 #include "Backend.h"
 #include "EditorFrame.h"
 #include "EditorHost.h"
@@ -790,6 +791,11 @@ void androidEditorNewFramePlatform() {
         state.frameTime = current;
     }
 
+    // the touch cursor follows its setting every frame (a captured Play session
+    // keeps the hidden cursor its mouse mode asked for)
+    if (!(state.gameMouseMode == MouseMode::CAPTURED && !state.mouseControlSuspended))
+        io.MouseDrawCursor = AppSettings::getTouchCursorVisible();
+
     androidEditorPollInput(state);
 
     if (state.app->textInputState) {
@@ -1062,7 +1068,10 @@ void editor::Backend::disableMouseCursor() {
 
 void editor::Backend::enableMouseCursor() {
     ImGuiIO& io = ImGui::GetIO();
-    io.MouseDrawCursor = true;
+    // the software cursor is the touch host's setting (hidden by default): the
+    // Scene view asks for the editor cursor every frame, and this is where that
+    // request meets the user's toggle instead of drawing an arrow under the finger
+    io.MouseDrawCursor = AppSettings::getTouchCursorVisible();
 }
 
 void editor::Backend::setMouseControlSuspended(bool suspended) {

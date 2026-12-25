@@ -372,6 +372,9 @@ private:
     // the Project Hub's own chrome language ("en" or "ru"): the hub is the one
     // window with a RU/EN toggle; the rest of the editor stays English for now
     static std::string hubLanguage;
+    // the touch host's software cursor (the arrow following the finger): hidden
+    // by default on Android, where there is no pointer to show it for
+    static bool touchCursorVisible;
     static float uiScale;
     static bool poseDockGrown;
     static PanelVisibilitySettings panelVisibility;
@@ -541,6 +544,8 @@ public:
     static void setHubLastLocation(const std::filesystem::path& location);
     static std::string getHubLanguage();
     static void setHubLanguage(const std::string& language);
+    static bool getTouchCursorVisible();
+    static void setTouchCursorVisible(bool visible);
 
     // The Title Designer's per-user settings (settings.yaml `title_designer`: region sizes,
     // section states, preview budget; docs/specs/S82-title-designer.md R84), kept as one node

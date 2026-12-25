@@ -2734,22 +2734,29 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
             }
         }
 
-        if (!ImGui::IsMouseDown(ImGuiMouseButton_Right) && isMouseInWindow && zoomNotches != 0.0f &&
+        // the right stick zooms in 2D (stick up = in), at a steady notch pace
+        float stickZoomNotches = zoomNotches;
+        if (sticks.active() && sticks.orbitY != 0.0f) {
+            stickZoomNotches += -sticks.orbitY * 10.0f * std::min(io.DeltaTime, 0.1f);
+            sceneProject->needUpdateRender = true;
+        }
+
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Right) && isMouseInWindow && stickZoomNotches != 0.0f &&
                 sceneProject->sceneRender->isLatticeDragActive() && LatticeEditorOps::falloff().enabled){
             // dragging lattice points: the wheel sizes the proportional falloff
             LatticeFalloff& falloff = LatticeEditorOps::falloff();
-            falloff.radius = std::clamp(falloff.radius * std::pow(1.1f, zoomNotches), 0.01f, 10.0f);
+            falloff.radius = std::clamp(falloff.radius * std::pow(1.1f, stickZoomNotches), 0.01f, 10.0f);
         }else if (!ImGui::IsMouseDown(ImGuiMouseButton_Right)){
-            if (isMouseInWindow && zoomNotches != 0.0f){
+            if (isMouseInWindow && stickZoomNotches != 0.0f){
                 // a notch zooms 10 %; a pinch's fraction of a notch as far (never past the view: the factor stays positive)
-                float zoomFactor = std::max(0.05f, 1.0f - (0.1f * zoomNotches));
+                float zoomFactor = std::max(0.05f, 1.0f - (0.1f * stickZoomNotches));
                 // Pixel Zoom: 1/8x .. 32x in whole steps, one step per notch (S41 R21)
                 const bool pixelZoom = pixelZoomActive(sceneProject);
                 if (pixelZoom){
                     SceneRender2D* sceneRender2D = static_cast<SceneRender2D*>(sceneProject->sceneRender);
                     const int ppu = project->getPixelsPerUnit();
                     const float current = pixelart::pixelZoomScale(sceneRender2D->getZoom(), ppu);
-                    const float next = pixelart::stepPixelZoom(current, zoomNotches > 0.0f ? 1 : -1);
+                    const float next = pixelart::stepPixelZoom(current, stickZoomNotches > 0.0f ? 1 : -1);
                     zoomFactor = pixelart::zoomForPixelScale(next, ppu) / sceneRender2D->getZoom();
                 }
 

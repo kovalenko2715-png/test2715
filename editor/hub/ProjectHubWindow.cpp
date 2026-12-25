@@ -68,6 +68,15 @@ namespace {
         UIProbe::item("hub.language.en");
     }
 
+    // the touch host's software cursor (the arrow under the finger), on by the
+    // user's toggle only: hidden by default on Android
+    void drawHubCursorToggle() {
+        const bool on = AppSettings::getTouchCursorVisible();
+        if (ImGui::SmallButton(on ? hubTr("Cursor: on", "Курсор: вкл") : hubTr("Cursor: off", "Курсор: выкл")))
+            AppSettings::setTouchCursorVisible(!on);
+        UIProbe::item("hub.cursor.toggle");
+    }
+
     fs::path homeDirectory() {
 #ifdef _WIN32
         const char* home = std::getenv("USERPROFILE");
@@ -232,9 +241,10 @@ void ProjectHubWindow::show() {
             !import.running()) {
             close();
         }
-        // narrower than a sidebar page leaves room for (a portrait phone): the
-        // navigation becomes a top row and the page takes the whole width
-        if (viewport->WorkSize.x < Theme::dpi(720.0f)) {
+        // narrower than a sidebar page leaves room for (a portrait phone), and
+        // on a touch host always: the navigation becomes a top row and the page
+        // takes the whole width (a phone in landscape is still a phone)
+        if (Backend::isTouchHost() || viewport->WorkSize.x < Theme::dpi(720.0f)) {
             drawNavigationCompact();
         } else {
             drawNavigation();
@@ -276,6 +286,9 @@ void ProjectHubWindow::drawNavigation() {
     drawHubLanguageToggle();
     ImGui::SameLine();
     ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled), "%s", hubTr("Hub language", "Язык центра"));
+    if (Backend::isTouchHost()) {
+        drawHubCursorToggle();
+    }
     ImGui::EndChild();
 }
 
@@ -285,7 +298,7 @@ void ProjectHubWindow::drawNavigationCompact() {
     const bool hasProject = actions.hasProject && actions.hasProject();
     const int count = 4 + (hasProject ? 1 : 0);
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
-    const float languageWidth = Theme::dpi(92.0f);
+    const float languageWidth = Backend::isTouchHost() ? Theme::dpi(230.0f) : Theme::dpi(92.0f);
     const float itemWidth = std::max(Theme::dpi(48.0f),
                                      (ImGui::GetContentRegionAvail().x - languageWidth - count * spacing) / (float)count);
     struct Item {
@@ -307,6 +320,10 @@ void ProjectHubWindow::drawNavigationCompact() {
     }
     ImGui::SameLine();
     drawHubLanguageToggle();
+    if (Backend::isTouchHost()) {
+        ImGui::SameLine();
+        drawHubCursorToggle();
+    }
     ImGui::EndChild();
 }
 
