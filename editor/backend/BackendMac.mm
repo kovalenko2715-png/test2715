@@ -1346,6 +1346,10 @@ bool editor::Backend::supportsViewports() {
     return true;
 }
 
+bool editor::Backend::isTouchHost() {
+    return false;
+}
+
 bool editor::Backend::isRunningOnWayland() {
     return false;
 }

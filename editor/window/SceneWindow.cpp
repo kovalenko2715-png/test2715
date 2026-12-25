@@ -1484,6 +1484,13 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
 
     bool altHeld = ImGui::IsKeyDown(ImGuiMod_Alt);
     bool suppressLeftMouse = suppressLeftMouseUntilRelease[sceneId];
+    // a press in a virtual touch stick's zone belongs to the stick (drawn in the
+    // overlays), not to picking or a gizmo drag under it
+    const bool touchStickConsumes = Backend::isTouchHost() &&
+        viewController->touchStickZone(mousePos.x - windowPos.x, mousePos.y - windowPos.y, windowSize.x, windowSize.y);
+    if (touchStickConsumes && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        suppressLeftMouseUntilRelease[sceneId] = true;
+    if (touchStickConsumes) suppressLeftMouse = true;
     bool handPanEnabled = sceneProject->sceneRender->getCursorSelected() == CursorSelected::HAND;
     GizmoSelected gizmoSelected = sceneProject->sceneRender->getToolsLayer()->getGizmoSelected();
     Gizmo2DSideSelected gizmo2DSide = sceneProject->sceneRender->getActiveToolsLayer()->getGizmo2DSideSelected();
@@ -1518,7 +1525,8 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
         physicsSnapArmed[sceneId] = false;
     }
 
-    bool disableSelection = 
+    bool disableSelection =
+        touchStickConsumes ||
         altHeld ||
         handPanEnabled || 
         sceneProject->sceneRender->isTerrainEditing() ||
@@ -2637,6 +2645,30 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
             }
         }
 
+        // virtual touch sticks (a touch host): right orbits like a middle drag,
+        // left flies like WASD held down (values from drawOverlays, last frame)
+        if (!walkingMode && !axisLocked && Backend::isTouchHost()) {
+            const SceneViewController::TouchSticks sticks = viewController->touchSticks(*sceneProject);
+            if (sticks.active()) {
+                const float stickDt = std::min(io.DeltaTime, 0.1f);
+                const float orbitPoints = 900.0f * stickDt;
+                if (sticks.orbitX != 0.0f || sticks.orbitY != 0.0f) {
+                    camera->rotatePosition(-0.1f * sticks.orbitX * orbitPoints);
+                    camera->elevatePosition(0.1f * sticks.orbitY * orbitPoints);
+                    Vector3 dir = camera->getWorldDirection().normalize();
+                    if (std::abs(dir.y) < 0.99f && camera->getUp() != Vector3(0, 1, 0)) {
+                        camera->setUp(0, 1, 0);
+                    }
+                }
+                if (sticks.moveX != 0.0f || sticks.moveY != 0.0f) {
+                    const float moveRate = distanceFromTarget * 0.9f * stickDt;
+                    camera->slide(sticks.moveX * moveRate);
+                    camera->slideForward(-sticks.moveY * moveRate);
+                }
+                sceneProject->needUpdateRender = true;
+            }
+        }
+
         if (!walkingMode) {
             sceneRender3D->getUILayer()->hideSpeedGauge();
         }
@@ -2668,10 +2700,16 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
             (draggingMouse[sceneId] && altHeld && ImGui::IsMouseDown(ImGuiMouseButton_Left)) ||
             (ImGui::IsMouseDown(ImGuiMouseButton_Left) && ImGui::IsKeyDown(ImGuiKey_Space)) ||
             (isMouseInWindow && ImGui::IsMouseDown(ImGuiMouseButton_Left) && handPanEnabled);
-        // a trackpad's two-finger drag moves the view as a middle drag does
-        const bool trackpadPan = nav.panX != 0.0f || nav.panY != 0.0f;
+        // a trackpad's two-finger drag moves the view as a middle drag does; on a
+        // touch host the left virtual stick pans the same way
+        const SceneViewController::TouchSticks sticks = Backend::isTouchHost() ? viewController->touchSticks(*sceneProject) : SceneViewController::TouchSticks{};
+        const bool stickPan = sticks.active() && (sticks.moveX != 0.0f || sticks.moveY != 0.0f);
+        const bool trackpadPan = nav.panX != 0.0f || nav.panY != 0.0f || stickPan;
         if (dragPan || trackpadPan){
-            const ImVec2 panDelta = dragPan ? mouseDelta : ImVec2(nav.panX, nav.panY);
+            const ImVec2 panDelta = dragPan ? mouseDelta
+                : (stickPan ? ImVec2(sticks.moveX * 900.0f * std::min(io.DeltaTime, 0.1f),
+                                     sticks.moveY * 900.0f * std::min(io.DeltaTime, 0.1f))
+                            : ImVec2(nav.panX, nav.panY));
             // the move cursor while a drag pans the view
             if (dragPan) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
 

@@ -5122,13 +5122,13 @@ void editor::App::engineRender(){
         }
     }
 
-    // A frame resuming after an idle gap measures the gap, not a frame time.
+    // A frame resuming after an idle gap measures the gap, not a frame time, so
+    // the rate updates only on consecutive drawn frames - and keeps the last
+    // measured one between them: zeroing it read as a frozen editor on a touch
+    // screen, where the loop idles between touches.
     if (renderedSceneThisFrame && renderedScenePrevFrame){
         footerFramerate = Engine::getFramerate();
         footerDeltaMs = (float)(Engine::getDeltatime() * 1000.0);
-    }else{
-        footerFramerate = 0.0f;
-        footerDeltaMs = 0.0f;
     }
     renderedScenePrevFrame = renderedSceneThisFrame;
 

@@ -36,6 +36,9 @@ namespace jasperengine::editor{
             static bool isRunningOnWayland();
             // Whether this host can create and position secondary native editor windows.
             static bool supportsViewports();
+            // A touch-first embedded host (Android): the Scene view draws its
+            // virtual camera sticks there; desktop hosts never do.
+            static bool isTouchHost();
 
             // The latest pointer event's pen pressure: 0..1 for a pen or stylus, -1 for a mouse
             // (each reading also goes to Input::setPenPressure, for a game in Play)

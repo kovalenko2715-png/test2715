@@ -44,6 +44,30 @@ namespace {
         std::snprintf(out.data(), out.size(), "%s", FileUtils::pathToUtf8(path).c_str());
     }
 
+    // the hub's own chrome in Russian (AppSettings::hubLanguage, the RU/EN toggle in
+    // the navigation): template names/descriptions are project data and stay as
+    // authored; engine and MCP texts are never translated
+    bool hubRu() {
+        return AppSettings::getHubLanguage() == "ru";
+    }
+
+    const char* hubTr(const char* en, const char* ru) {
+        return hubRu() ? ru : en;
+    }
+
+    void drawHubLanguageToggle() {
+        const bool ru = hubRu();
+        ImGui::BeginDisabled(ru);
+        if (ImGui::SmallButton("RU")) AppSettings::setHubLanguage("ru");
+        ImGui::EndDisabled();
+        UIProbe::item("hub.language.ru");
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!ru);
+        if (ImGui::SmallButton("EN")) AppSettings::setHubLanguage("en");
+        ImGui::EndDisabled();
+        UIProbe::item("hub.language.en");
+    }
+
     fs::path homeDirectory() {
 #ifdef _WIN32
         const char* home = std::getenv("USERPROFILE");
@@ -89,8 +113,8 @@ fs::path ProjectHubWindow::defaultLocation() {
 
 std::string ProjectHubWindow::createProblem(const std::string& name, const fs::path& parent) {
     const std::string folder = hub::folderName(name);
-    if (folder.empty()) return "The project needs a name.";
-    if (parent.empty()) return "Pick a location.";
+    if (folder.empty()) return hubTr("The project needs a name.", "Проекту нужно название.");
+    if (parent.empty()) return hubTr("Pick a location.", "Выберите папку.");
     const std::string problem = hub::targetProblem(parent / folder);
     return problem.empty() ? std::string() : problem + ".";
 }
@@ -231,21 +255,27 @@ void ProjectHubWindow::show() {
 void ProjectHubWindow::drawNavigation() {
     ImGui::BeginChild("##hubNavigation", ImVec2(Theme::dpi(190.0f), 0), ImGuiChildFlags_Borders);
     ImGui::TextUnformatted("JasperEngine");
-    ImGui::TextDisabled("Project Hub");
+    ImGui::TextDisabled(hubTr("Project Hub", "Центр проектов"));
     ImGui::Separator();
     struct Item {
         const char* label;
         Page page;
     };
-    for (const Item& item : {Item{ICON_FA_FOLDER_OPEN "  Projects", Page::Projects}, Item{ICON_FA_PLUS "  New Project", Page::NewProject},
-                             Item{ICON_FA_FOLDER "  Open", Page::Open}, Item{ICON_FA_DOWNLOAD "  Import", Page::Import}}) {
+    for (const Item& item : {Item{hubTr(ICON_FA_FOLDER_OPEN "  Projects", ICON_FA_FOLDER_OPEN "  Проекты"), Page::Projects},
+                             Item{hubTr(ICON_FA_PLUS "  New Project", ICON_FA_PLUS "  Новый проект"), Page::NewProject},
+                             Item{hubTr(ICON_FA_FOLDER "  Open", ICON_FA_FOLDER "  Открыть"), Page::Open},
+                             Item{hubTr(ICON_FA_DOWNLOAD "  Import", ICON_FA_DOWNLOAD "  Импорт"), Page::Import}}) {
         if (ImGui::Selectable(item.label, page == item.page, 0, ImVec2(0, ImGui::GetFrameHeight()))) page = item.page;
         UIProbe::item("hub.page." + std::to_string((int)item.page));
     }
     if (actions.hasProject && actions.hasProject()) {
         ImGui::Separator();
-        if (ImGui::Selectable(ICON_FA_ARROW_LEFT "  Back to Project (Esc)")) close();
+        if (ImGui::Selectable(hubTr(ICON_FA_ARROW_LEFT "  Back to Project (Esc)", ICON_FA_ARROW_LEFT "  Назад к проекту (Esc)"))) close();
     }
+    ImGui::Separator();
+    drawHubLanguageToggle();
+    ImGui::SameLine();
+    ImGui::TextDisabled(hubTr("Hub language", "Язык центра"));
     ImGui::EndChild();
 }
 
@@ -255,23 +285,28 @@ void ProjectHubWindow::drawNavigationCompact() {
     const bool hasProject = actions.hasProject && actions.hasProject();
     const int count = 4 + (hasProject ? 1 : 0);
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    const float languageWidth = Theme::dpi(92.0f);
     const float itemWidth = std::max(Theme::dpi(48.0f),
-                                     (ImGui::GetContentRegionAvail().x - (count - 1) * spacing) / (float)count);
+                                     (ImGui::GetContentRegionAvail().x - languageWidth - count * spacing) / (float)count);
     struct Item {
         const char* label;
         Page page;
     };
     int index = 0;
-    for (const Item& item : {Item{ICON_FA_FOLDER_OPEN " Projects", Page::Projects}, Item{ICON_FA_PLUS " New", Page::NewProject},
-                             Item{ICON_FA_FOLDER " Open", Page::Open}, Item{ICON_FA_DOWNLOAD " Import", Page::Import}}) {
+    for (const Item& item : {Item{hubTr(ICON_FA_FOLDER_OPEN " Projects", ICON_FA_FOLDER_OPEN " Проекты"), Page::Projects},
+                             Item{hubTr(ICON_FA_PLUS " New", ICON_FA_PLUS " Новый"), Page::NewProject},
+                             Item{hubTr(ICON_FA_FOLDER " Open", ICON_FA_FOLDER " Открыть"), Page::Open},
+                             Item{hubTr(ICON_FA_DOWNLOAD " Import", ICON_FA_DOWNLOAD " Импорт"), Page::Import}}) {
         if (index++ > 0) ImGui::SameLine();
         if (ImGui::Selectable(item.label, page == item.page, 0, ImVec2(itemWidth, 0))) page = item.page;
         UIProbe::item("hub.page." + std::to_string((int)item.page));
     }
     if (hasProject) {
         ImGui::SameLine();
-        if (ImGui::Selectable(ICON_FA_ARROW_LEFT " Back", false, 0, ImVec2(itemWidth, 0))) close();
+        if (ImGui::Selectable(hubTr(ICON_FA_ARROW_LEFT " Back", ICON_FA_ARROW_LEFT " Назад"), false, 0, ImVec2(itemWidth, 0))) close();
     }
+    ImGui::SameLine();
+    drawHubLanguageToggle();
     ImGui::EndChild();
 }
 
@@ -280,9 +315,10 @@ void ProjectHubWindow::drawLeftovers() {
         if (!leftoverMessage.empty()) textfit::wrappedColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), leftoverMessage.c_str());
         return;
     }
-    const std::string header = "Leftover Folders (" + std::to_string(leftovers.size()) + ")###hubLeftovers";
+    const std::string header = (hubRu() ? "Остатки папок (" : "Leftover Folders (") + std::to_string(leftovers.size()) + ")###hubLeftovers";
     if (!ImGui::CollapsingHeader(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) return;
-    ImGui::TextWrapped("A stopped import or template copy may have left these, and they may hold your files, so the Hub does not remove them by itself.");
+    ImGui::TextWrapped(hubTr("A stopped import or template copy may have left these, and they may hold your files, so the Hub does not remove them by itself.",
+                             "Остановленный импорт или копирование шаблона могли оставить эти папки, и в них могут быть ваши файлы, поэтому Центр не удаляет их сам."));
     if (!leftoverMessage.empty()) textfit::wrappedColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), leftoverMessage.c_str());
     const bool working = sweepTask.valid();
     for (size_t i = 0; i < leftovers.size(); i++) {
@@ -294,19 +330,19 @@ void ProjectHubWindow::drawLeftovers() {
         textfit::wrappedDisabled(leftover.reason.c_str());
         ImGui::EndGroup();
         ImGui::BeginDisabled(working);
-        if (ImGui::SmallButton("Show in Folder")) {
+        if (ImGui::SmallButton(hubTr("Show in Folder", "Показать в папке"))) {
             std::string error;
             if (!Platform::openWithSystemDefault(FileUtils::pathToUtf8(leftover.folder), &error)) leftoverMessage = error;
         }
         UIProbe::item(probe + ".show");
         ImGui::SameLine();
         if (removalToConfirm == leftover.folder) {
-            ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "Delete this folder and all its files?");
+            ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), hubTr("Delete this folder and all its files?", "Удалить эту папку и все её файлы?"));
             ImGui::SameLine();
-            const bool remove = ImGui::SmallButton("Delete");
+            const bool remove = ImGui::SmallButton(hubTr("Delete", "Удалить"));
             UIProbe::item(probe + ".delete");
             ImGui::SameLine();
-            const bool keep = ImGui::SmallButton("Keep");
+            const bool keep = ImGui::SmallButton(hubTr("Keep", "Оставить"));
             UIProbe::item(probe + ".keep");
             if (remove) {
                 removalRequests.push_back(leftover.folder);
@@ -314,7 +350,7 @@ void ProjectHubWindow::drawLeftovers() {
             }
             if (remove || keep) removalToConfirm.clear();
         } else {
-            if (ImGui::SmallButton("Remove")) removalToConfirm = leftover.folder;
+            if (ImGui::SmallButton(hubTr("Remove", "Убрать"))) removalToConfirm = leftover.folder;
             UIProbe::item(probe + ".remove");
         }
         ImGui::EndDisabled();
@@ -324,7 +360,7 @@ void ProjectHubWindow::drawLeftovers() {
 }
 
 void ProjectHubWindow::drawProjects() {
-    ImGui::TextUnformatted("Projects");
+    ImGui::TextUnformatted(hubTr("Projects", "Проекты"));
     // search and sort share the row's width: on a narrow page both shrink
     // instead of the sort running off the right edge
     const float rowAvailable = ImGui::GetContentRegionAvail().x;
@@ -332,9 +368,9 @@ void ProjectHubWindow::drawProjects() {
     const float sortWidth = std::min(Theme::dpi(130.0f), std::max(Theme::dpi(80.0f), rowAvailable * 0.32f));
     const float searchWidth = std::max(0.0f, rowAvailable - sortWidth - rowSpacing);
     ImGui::SetNextItemWidth(searchWidth);
-    ImGui::InputTextWithHint("##hubSearch", ICON_FA_MAGNIFYING_GLASS " Search", search.data(), search.size());
+    ImGui::InputTextWithHint("##hubSearch", hubTr(ICON_FA_MAGNIFYING_GLASS " Search", ICON_FA_MAGNIFYING_GLASS " Поиск"), search.data(), search.size());
     ImGui::SameLine();
-    static const char* const kSorts[] = {"Last Opened", "Name"};
+    const char* const kSorts[] = {hubTr("Last Opened", "Недавно открытые"), hubTr("Name", "Имя")};
     int sortIndex = (int)sort;
     ImGui::SetNextItemWidth(sortWidth);
     if (ImGui::Combo("##hubSort", &sortIndex, kSorts, 2)) sort = (hub::recent::Sort)sortIndex;
@@ -345,7 +381,9 @@ void ProjectHubWindow::drawProjects() {
     std::vector<hub::RecentProject> records = AppSettings::getRecentProjectRecords();
     const std::vector<hub::RecentProject> rows = hub::recent::listed(records, sort, search.data());
     if (rows.empty()) {
-        textfit::wrappedDisabled(records.empty() ? "No recent projects: make one in New Project, or Open or Import one." : "No project matches.");
+        textfit::wrappedDisabled(records.empty()
+            ? hubTr("No recent projects: make one in New Project, or Open or Import one.", "Нет недавних проектов: создайте в «Новый проект» или откройте/импортируйте.")
+            : hubTr("No project matches.", "Нет совпадений."));
         return;
     }
     const auto now = std::chrono::system_clock::now();
@@ -367,20 +405,20 @@ void ProjectHubWindow::drawProjects() {
         if (ImGui::BeginPopupContextItem("##projectMenu")) {
             if (ImGui::MenuItem(
 #ifdef __APPLE__
-                    "Show in Finder"
+                    hubTr("Show in Finder", "Показать в Finder")
 #else
-                    "Show in Explorer"
+                    hubTr("Show in Explorer", "Показать в папке")
 #endif
                     , nullptr, false, !missing)) {
                 std::string error;
                 if (!Platform::openWithSystemDefault(FileUtils::pathToUtf8(project.path), &error)) projectsMessage = error;
             }
-            if (ImGui::MenuItem("Open Without Last Scene", nullptr, false, !missing) && actions.openProject) actions.openProject(project.path, true);
-            if (ImGui::MenuItem(project.pinned ? "Unpin" : "Pin")) {
+            if (ImGui::MenuItem(hubTr("Open Without Last Scene", "Открыть без последней сцены"), nullptr, false, !missing) && actions.openProject) actions.openProject(project.path, true);
+            if (ImGui::MenuItem(project.pinned ? hubTr("Unpin", "Открепить") : hubTr("Pin", "Закрепить"))) {
                 hub::recent::setPinned(records, project.path, !project.pinned);
                 changed = true;
             }
-            if (ImGui::MenuItem("Remove from List")) {
+            if (ImGui::MenuItem(hubTr("Remove from List", "Убрать из списка"))) {
                 hub::recent::remove(records, project.path);
                 changed = true;
             }
@@ -402,7 +440,7 @@ void ProjectHubWindow::drawProjects() {
         // the text keeps clear of the buttons at the row's end: a long name or path ends with an
         // ellipsis (the whole of it in a tooltip) instead of running under them
         const ImGuiStyle& style = ImGui::GetStyle();
-        const float buttons = missing ? ImGui::CalcTextSize("Locate...").x + ImGui::CalcTextSize("Remove from List").x + 4.0f * style.FramePadding.x +
+        const float buttons = missing ? ImGui::CalcTextSize(hubTr("Locate...", "Найти...")).x + ImGui::CalcTextSize(hubTr("Remove from List", "Убрать из списка")).x + 4.0f * style.FramePadding.x +
                                             2.0f * style.ItemSpacing.x
                                       : pinWidth + style.ItemSpacing.x;
         const float textWidth = std::max(Theme::dpi(40.0f), ImGui::GetContentRegionAvail().x - buttons);
@@ -410,13 +448,13 @@ void ProjectHubWindow::drawProjects() {
         textfit::text((std::string(project.pinned ? ICON_FA_THUMBTACK " " : "") + project.name).c_str(), textWidth);
         ImGui::PushStyleColor(ImGuiCol_Text, style.Colors[ImGuiCol_TextDisabled]);
         textfit::text(FileUtils::pathToUtf8(project.path).c_str(), textWidth);
-        textfit::text(missing ? "Missing: moved or deleted" : hub::recent::openedAgo(project.lastOpened, now).c_str(), textWidth);
+        textfit::text(missing ? hubTr("Missing: moved or deleted", "Пропал: перемещён или удалён") : hub::recent::openedAgo(project.lastOpened, now).c_str(), textWidth);
         ImGui::PopStyleColor();
         ImGui::EndGroup();
         if (missing) {
             ImGui::EndDisabled();
             ImGui::SameLine();
-            if (ImGui::SmallButton("Locate...")) {
+            if (ImGui::SmallButton(hubTr("Locate...", "Найти..."))) {
                 const std::string picked = FileDialogs::openFileDialog(FileUtils::pathToUtf8(project.path.parent_path()), FILE_DIALOG_ALL, true);
                 if (!picked.empty()) {
                     const fs::path dir = FileUtils::pathFromUtf8(picked);
@@ -424,12 +462,12 @@ void ProjectHubWindow::drawProjects() {
                         hub::recent::relocate(records, project.path, dir);
                         changed = true;
                     } else {
-                        projectsMessage = "Not a JasperEngine project: " + picked;
+                        projectsMessage = hubRu() ? "Не проект JasperEngine: " + picked : "Not a JasperEngine project: " + picked;
                     }
                 }
             }
             ImGui::SameLine();
-            if (ImGui::SmallButton("Remove from List")) {
+            if (ImGui::SmallButton(hubTr("Remove from List", "Убрать из списка"))) {
                 hub::recent::remove(records, project.path);
                 changed = true;
             }
@@ -440,7 +478,7 @@ void ProjectHubWindow::drawProjects() {
                 hub::recent::setPinned(records, project.path, !project.pinned);
                 changed = true;
             }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip(project.pinned ? "Unpin" : "Pin to the top");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(project.pinned ? hubTr("Unpin", "Открепить") : hubTr("Pin to the top", "Закрепить сверху"));
         }
         ImGui::PopID();
         if (open && !missing && actions.openProject) actions.openProject(project.path, false);
@@ -460,7 +498,7 @@ void ProjectHubWindow::drawNewProject() {
     // the templates and fields scroll inside this child; the Create footer below
     // it stays on screen (on a portrait phone the page is taller than the window)
     ImGui::BeginChild("##hubNewProjectBody", ImVec2(0, -Theme::dpi(200.0f)), ImGuiChildFlags_None);
-    ImGui::TextUnformatted("New Project");
+    ImGui::TextUnformatted(hubTr("New Project", "Новый проект"));
     ImGui::Separator();
     for (int section = 0; section < 2; section++) {
         const bool builtIn = section == 0;
@@ -472,9 +510,9 @@ void ProjectHubWindow::drawNewProject() {
             texts.push_back({t.name, t.description});
         }
         if (shown.empty() && builtIn) continue;
-        ImGui::SeparatorText(builtIn ? "Built-in" : "My Templates");
+        ImGui::SeparatorText(builtIn ? hubTr("Built-in", "Встроенные") : hubTr("My Templates", "Мои шаблоны"));
         if (shown.empty()) {
-            ImGui::TextWrapped("File > Save Project as Template... adds the open project here.");
+            ImGui::TextWrapped(hubTr("File > Save Project as Template... adds the open project here.", "Файл > Сохранить проект как шаблон... добавляет открытый проект сюда."));
             continue;
         }
         const hub::TemplateCardGrid grid = hub::layoutTemplateCards(texts, ImGui::GetContentRegionAvail().x);
@@ -521,10 +559,10 @@ void ProjectHubWindow::drawNewProject() {
         ImGui::Dummy(grid.size);
     }
     ImGui::Separator();
-    ImGui::TextUnformatted("Project Name");
+    ImGui::TextUnformatted(hubTr("Project Name", "Название проекта"));
     ImGui::SetNextItemWidth(std::min(Theme::dpi(320.0f), ImGui::GetContentRegionAvail().x));
     ImGui::InputText("##hubProjectName", projectName.data(), projectName.size());
-    ImGui::TextUnformatted("Location");
+    ImGui::TextUnformatted(hubTr("Location", "Папка"));
 #if defined(__ANDROID__)
     // no folder dialog on Android yet (SAF pending): the field is the internal
     // projects folder and fills the width instead of reserving a dead button
@@ -534,7 +572,7 @@ void ProjectHubWindow::drawNewProject() {
     ImGui::SetNextItemWidth(fieldBesideButton(Theme::dpi(420.0f), "Browse..."));
     ImGui::InputText("##hubLocation", location.data(), location.size());
     ImGui::SameLine();
-    if (ImGui::Button("Browse...##location")) {
+    if (ImGui::Button(hubTr("Browse...##location", "Обзор...##location"))) {
         const std::string picked = FileDialogs::openFileDialog(location.data(), FILE_DIALOG_ALL, true);
         if (!picked.empty()) copyPath(location, FileUtils::pathFromUtf8(picked));
     }
@@ -546,16 +584,16 @@ void ProjectHubWindow::drawNewProject() {
     const std::vector<pixelart::PixelArtScreen>& bases = pixelart::presetBaseResolutions();
     const bool customBase = pixelArtBase < 0 || pixelArtBase >= (int)bases.size();
     if (chosen && chosen->pixelArt) {
-        ImGui::TextUnformatted("Base Resolution");
+        ImGui::TextUnformatted(hubTr("Base Resolution", "Базовое разрешение"));
         ImGui::SetNextItemWidth(Theme::dpi(160.0f));
-        const std::string current = customBase ? std::string("Custom")
+        const std::string current = customBase ? std::string(hubTr("Custom", "Свой вариант"))
                                                : std::to_string(bases[(size_t)pixelArtBase].width) + "x" + std::to_string(bases[(size_t)pixelArtBase].height);
         if (ImGui::BeginCombo("##hubPixelArtBase", current.c_str())) {
             for (int i = 0; i < (int)bases.size(); i++) {
                 const std::string label = std::to_string(bases[(size_t)i].width) + "x" + std::to_string(bases[(size_t)i].height);
                 if (ImGui::Selectable(label.c_str(), i == pixelArtBase)) pixelArtBase = i;
             }
-            if (ImGui::Selectable("Custom", customBase)) pixelArtBase = (int)bases.size();
+            if (ImGui::Selectable(hubTr("Custom", "Свой вариант"), customBase)) pixelArtBase = (int)bases.size();
             ImGui::EndCombo();
         }
         if (customBase) {
@@ -568,14 +606,14 @@ void ProjectHubWindow::drawNewProject() {
             customBaseWidth = std::clamp(customBaseWidth, 16, 4096);
             customBaseHeight = std::clamp(customBaseHeight, 16, 4096);
         }
-        textfit::wrappedDisabled("The art's resolution; the window opens at 4x.");
+        textfit::wrappedDisabled(hubTr("The art's resolution; the window opens at 4x.", "Разрешение рисунка; окно откроется в масштабе 4x."));
     }
     ImGui::EndChild();
     ImGui::Separator();
     if (!problem.empty()) textfit::wrappedColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), problem.c_str());
     else textfit::wrappedDisabled(FileUtils::pathToUtf8(parent / hub::folderName(projectName.data())).c_str());
     ImGui::BeginDisabled(!problem.empty() || !chosen);
-    if (ImGui::Button("Create", ImVec2(Theme::dpi(120.0f), 0)) && chosen && actions.createProject) {
+    if (ImGui::Button(hubTr("Create", "Создать"), ImVec2(Theme::dpi(120.0f), 0)) && chosen && actions.createProject) {
         std::error_code ec;
         fs::create_directories(parent, ec);
         AppSettings::setHubLastLocation(parent);
@@ -593,7 +631,8 @@ void ProjectHubWindow::drawNewProject() {
 void ProjectHubWindow::openFolder(const fs::path& dir) {
     std::error_code ec;
     if (!fs::exists(dir / "project.yaml", ec)) {
-        openMessage = "Not a JasperEngine project: " + FileUtils::pathToUtf8(dir) + " has no project.yaml.";
+        openMessage = hubRu() ? "Не проект JasperEngine: в " + FileUtils::pathToUtf8(dir) + " нет project.yaml."
+                              : "Not a JasperEngine project: " + FileUtils::pathToUtf8(dir) + " has no project.yaml.";
         return;
     }
     openMessage.clear();
@@ -601,13 +640,14 @@ void ProjectHubWindow::openFolder(const fs::path& dir) {
 }
 
 void ProjectHubWindow::drawOpen() {
-    ImGui::TextUnformatted("Open");
+    ImGui::TextUnformatted(hubTr("Open", "Открыть"));
     ImGui::Separator();
-    ImGui::TextWrapped("A JasperEngine project is a folder with a project.yaml.");
+    ImGui::TextWrapped(hubTr("A JasperEngine project is a folder with a project.yaml.", "Проект JasperEngine — это папка с файлом project.yaml."));
 #if defined(__ANDROID__)
-    textfit::wrappedDisabled("On Android there is no folder dialog yet (SAF pending): make a project in New Project, or open a recent one in Projects.");
+    textfit::wrappedDisabled(hubTr("On Android there is no folder dialog yet (SAF pending): make a project in New Project, or open a recent one in Projects.",
+                                   "На Android диалога папок пока нет (ждёт SAF): создайте проект в «Новый проект» или откройте недавний в «Проекты»."));
 #else
-    if (ImGui::Button("Open Folder...", ImVec2(Theme::dpi(160.0f), 0))) {
+    if (ImGui::Button(hubTr("Open Folder...", "Открыть папку..."), ImVec2(Theme::dpi(160.0f), 0))) {
         const std::string picked = FileDialogs::openFileDialog(FileUtils::pathToUtf8(defaultLocation()), FILE_DIALOG_ALL, true);
         if (!picked.empty()) openFolder(FileUtils::pathFromUtf8(picked));
     }
@@ -616,25 +656,25 @@ void ProjectHubWindow::drawOpen() {
 }
 
 void ProjectHubWindow::drawImport() {
-    ImGui::TextUnformatted("Import");
+    ImGui::TextUnformatted(hubTr("Import", "Импорт"));
     ImGui::Separator();
     drawLeftovers();
     const bool running = import.running();
     ImGui::BeginDisabled(running);
 #if defined(__ANDROID__)
     // no file dialog on Android yet (SAF pending): a Git URL is the way in here
-    textfit::wrappedDisabled("A Git URL (https://, ssh://, user@host:path):");
+    textfit::wrappedDisabled(hubTr("A Git URL (https://, ssh://, user@host:path):", "Git URL (https://, ssh://, user@host:path):"));
 #else
-    if (ImGui::Button("From Zip...")) {
+    if (ImGui::Button(hubTr("From Zip...", "Из Zip..."))) {
         const std::string picked = FileDialogs::openFileDialogFiltered(FileUtils::pathToUtf8(defaultLocation()), "Zip archives", "zip");
         if (!picked.empty()) std::snprintf(importSource.data(), importSource.size(), "%s", picked.c_str());
     }
     ImGui::SameLine();
-    textfit::wrappedDisabled("or a Git URL (https://, ssh://, user@host:path):");
+    textfit::wrappedDisabled(hubTr("or a Git URL (https://, ssh://, user@host:path):", "или Git URL (https://, ssh://, user@host:path):"));
 #endif
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::InputTextWithHint("##importSource", "https://github.com/team/game.git or a .zip", importSource.data(), importSource.size());
-    ImGui::TextUnformatted("Into");
+    ImGui::TextUnformatted(hubTr("Into", "Куда"));
     ImGui::SameLine();
 #if defined(__ANDROID__)
     ImGui::SetNextItemWidth(-FLT_MIN);
@@ -643,7 +683,7 @@ void ProjectHubWindow::drawImport() {
     ImGui::SetNextItemWidth(fieldBesideButton(Theme::dpi(420.0f), "Browse..."));
     ImGui::InputText("##importLocation", importLocation.data(), importLocation.size());
     ImGui::SameLine();
-    if (ImGui::Button("Browse...##importLocation")) {
+    if (ImGui::Button(hubTr("Browse...##importLocation", "Обзор...##importLocation"))) {
         const std::string picked = FileDialogs::openFileDialog(importLocation.data(), FILE_DIALOG_ALL, true);
         if (!picked.empty()) copyPath(importLocation, FileUtils::pathFromUtf8(picked));
     }
@@ -653,7 +693,7 @@ void ProjectHubWindow::drawImport() {
     const bool sourceOk = hub::ProjectImporter::isZipSource(source) || hub::isAcceptedGitUrl(source, why);
     if (!source.empty() && !sourceOk) textfit::wrappedColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), why.c_str());
     ImGui::BeginDisabled(source.empty() || !sourceOk);
-    if (ImGui::Button("Import", ImVec2(Theme::dpi(120.0f), 0))) {
+    if (ImGui::Button(hubTr("Import", "Импортировать"), ImVec2(Theme::dpi(120.0f), 0))) {
         const fs::path parent = FileUtils::pathFromUtf8(importLocation.data());
         std::error_code ec;
         fs::create_directories(parent, ec);
@@ -670,9 +710,9 @@ void ProjectHubWindow::drawImport() {
         ImGui::Separator();
         ImGui::ProgressBar(import.done() ? 1.0f : import.progress(), ImVec2(-FLT_MIN, 0));
         if (running) {
-            if (ImGui::Button("Cancel")) import.cancel();
+            if (ImGui::Button(hubTr("Cancel", "Отмена"))) import.cancel();
         } else if (!import.succeeded()) {
-            textfit::wrappedColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), ("Import failed: " + import.error()).c_str());
+            textfit::wrappedColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), (hubTr("Import failed: ", "Импорт не удался: ") + import.error()).c_str());
         }
         ImGui::BeginChild("##importLog", ImVec2(0, Theme::dpi(160.0f)), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
         for (const std::string& line : import.logTail(12)) ImGui::TextUnformatted(line.c_str());

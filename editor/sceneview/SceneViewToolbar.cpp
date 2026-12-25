@@ -722,6 +722,56 @@ void SceneViewController::drawOverlays(SceneProject& sceneProject, ImVec2 viewMi
     if (rt.pending.active && ImGui::IsWindowHovered()){
         ImGui::SetMouseCursor(ImGuiMouseCursor_Progress);
     }
+
+    // ---- virtual touch sticks (a touch host only): left moves/flies, right orbits.
+    // The buttons capture the pointer over their bases (the input section keeps
+    // object picking out of these zones while they are touched)
+    if (Backend::isTouchHost()){
+        const float baseRadius = Theme::dpi(52.0f);
+        const float pad = Theme::dpi(18.0f);
+        auto drawStick = [&](ImVec2 center, float& valueX, float& valueY, const char* id){
+            ImGui::SetCursorScreenPos(ImVec2(center.x - baseRadius, center.y - baseRadius));
+            ImGui::InvisibleButton(id, ImVec2(baseRadius * 2.0f, baseRadius * 2.0f));
+            if (ImGui::IsItemActive()){
+                ImVec2 delta = ImGui::GetIO().MousePos - center;
+                const float length = std::sqrt(delta.x * delta.x + delta.y * delta.y);
+                if (length > baseRadius && length > 0.0f) delta *= baseRadius / length;
+                valueX = delta.x / baseRadius;
+                valueY = delta.y / baseRadius;
+            }else if (ImGui::IsItemDeactivated()){
+                valueX = 0.0f;
+                valueY = 0.0f;
+            }
+            const float knobTravel = baseRadius * 0.55f;
+            drawList->AddCircleFilled(center, baseRadius, IM_COL32(20, 24, 30, 120), 32);
+            drawList->AddCircle(center, baseRadius, IM_COL32(200, 210, 220, 160), 32, Theme::dpi(1.5f));
+            drawList->AddCircleFilled(ImVec2(center.x + valueX * knobTravel, center.y + valueY * knobTravel),
+                                      Theme::dpi(24.0f), IM_COL32(90, 170, 220, 200), 32);
+        };
+        drawStick(ImVec2(viewMin.x + pad + baseRadius, viewMin.y + viewSize.y - pad - baseRadius),
+                  rt.touchMoveX, rt.touchMoveY, "##touchStickMove");
+        drawStick(ImVec2(viewMin.x + viewSize.x - pad - baseRadius, viewMin.y + viewSize.y - pad - baseRadius),
+                  rt.touchOrbitX, rt.touchOrbitY, "##touchStickOrbit");
+    }
+}
+
+SceneViewController::TouchSticks SceneViewController::touchSticks(SceneProject& sceneProject){
+    Runtime& rt = runtime(sceneProject.id);
+    return TouchSticks{rt.touchMoveX, rt.touchMoveY, rt.touchOrbitX, rt.touchOrbitY};
+}
+
+bool SceneViewController::touchStickZone(float localX, float localY, float width, float height) const {
+    if (!Backend::isTouchHost()) return false;
+    const float baseRadius = Theme::dpi(52.0f);
+    const float grabRadius = baseRadius * 1.35f;
+    const float pad = Theme::dpi(18.0f);
+    const ImVec2 left(pad + baseRadius, height - pad - baseRadius);
+    const ImVec2 right(width - pad - baseRadius, height - pad - baseRadius);
+    auto inside = [&](const ImVec2& center){
+        const float dx = localX - center.x, dy = localY - center.y;
+        return dx * dx + dy * dy <= grabRadius * grabRadius;
+    };
+    return inside(left) || inside(right);
 }
 
 // ---- input

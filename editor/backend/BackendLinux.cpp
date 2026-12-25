@@ -3162,6 +3162,10 @@ bool editor::Backend::supportsViewports() {
     return true;
 }
 
+bool editor::Backend::isTouchHost() {
+    return false;
+}
+
 bool editor::Backend::isRunningOnWayland() {
     // This backend deliberately uses X11. On a Wayland desktop it is a native
     // XWayland client, which retains the window positioning needed by ImGui's

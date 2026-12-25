@@ -221,6 +221,17 @@ namespace jasperengine::editor {
         void drawOverlays(SceneProject& sceneProject, ImVec2 viewMin, ImVec2 viewSize, float engineScaleX, float engineScaleY);
         // the shortcuts and tools that take the pointer (measure); true when the event is used
         bool handleInput(SceneProject& sceneProject, float x, float y, bool hovered, bool focused);
+        // the virtual touch sticks (a touch host only, drawn in drawOverlays): left
+        // moves/flies, right orbits, each axis -1..1 from the last overlay frame
+        struct TouchSticks {
+            float moveX = 0.0f, moveY = 0.0f;
+            float orbitX = 0.0f, orbitY = 0.0f;
+            bool active() const { return moveX != 0.0f || moveY != 0.0f || orbitX != 0.0f || orbitY != 0.0f; }
+        };
+        TouchSticks touchSticks(SceneProject& sceneProject);
+        // whether a window-local point falls in either stick's grab area (the input
+        // section suppresses object picking there)
+        bool touchStickZone(float localX, float localY, float width, float height) const;
         // the Scene Camera rows (the camera popup; the Gizmos popup links here)
         void drawCameraSettings(SceneProject& sceneProject);
         void openCameraSettings(uint32_t sceneId);
@@ -278,6 +289,9 @@ namespace jasperengine::editor {
             float projectedSize = 0.0f;
             int projectedWidth = 0;
             int projectedHeight = 0;
+            // virtual touch sticks (drawOverlays writes, the input section reads)
+            float touchMoveX = 0.0f, touchMoveY = 0.0f;
+            float touchOrbitX = 0.0f, touchOrbitY = 0.0f;
             // measure tool
             bool measuring = false;
             bool measureDragging = false;

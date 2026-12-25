@@ -169,6 +169,7 @@ std::string AppSettings::cjkFontLanguage = "auto";
 bool AppSettings::soundBrowserAutoplay = false;
 bool AppSettings::soundBrowserMatchLoudness = true;
 std::filesystem::path AppSettings::hubLastLocation;
+std::string AppSettings::hubLanguage = "en";
 float AppSettings::uiScale = 1.0f;
 PanelVisibilitySettings AppSettings::panelVisibility;
 GameViewSettings AppSettings::gameViewSettings;
@@ -485,6 +486,10 @@ bool AppSettings::applySettings(const YAML::Node& node) {
             if (editorNode["sound_browser_match_loudness"]) soundBrowserMatchLoudness = editorNode["sound_browser_match_loudness"].as<bool>();
             if (editorNode["hub_last_location"] && editorNode["hub_last_location"].IsScalar()) {
                 hubLastLocation = FileUtils::pathFromUtf8(editorNode["hub_last_location"].as<std::string>());
+            }
+            if (editorNode["hub_language"] && editorNode["hub_language"].IsScalar()) {
+                const std::string language = editorNode["hub_language"].as<std::string>();
+                hubLanguage = language == "ru" ? "ru" : "en";
             }
             if (editorNode["autosave"]) {
                 auto autosaveNode = editorNode["autosave"];
@@ -838,6 +843,7 @@ bool AppSettings::saveSettings() {
         if (soundBrowserAutoplay) editorNode["sound_browser_autoplay"] = true;
         if (!soundBrowserMatchLoudness) editorNode["sound_browser_match_loudness"] = false;
         if (!hubLastLocation.empty()) editorNode["hub_last_location"] = FileUtils::pathToGenericUtf8(hubLastLocation);
+        if (hubLanguage != "en") editorNode["hub_language"] = hubLanguage;
         YAML::Node autosaveNode;
         autosaveNode["enabled"] = autosaveEnabled;
         autosaveNode["interval_seconds"] = autosaveIntervalSeconds;
@@ -1568,6 +1574,15 @@ std::filesystem::path AppSettings::getHubLastLocation() {
 
 void AppSettings::setHubLastLocation(const std::filesystem::path& location) {
     hubLastLocation = location;
+    saveSettings();
+}
+
+std::string AppSettings::getHubLanguage() {
+    return hubLanguage;
+}
+
+void AppSettings::setHubLanguage(const std::string& language) {
+    hubLanguage = language == "ru" ? "ru" : "en";
     saveSettings();
 }
 

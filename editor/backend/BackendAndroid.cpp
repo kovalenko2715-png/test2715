@@ -48,6 +48,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <map>
 #include <cfloat>
 #include <chrono>
 #include <climits>
@@ -102,7 +103,15 @@ struct AndroidEditorState {
     double frameTime = 0.0;
     float penPressureValue = -1.0f;
     float dpiScale = 1.0f;
+    float densityScale = 1.0f;
     bool redrawRequested = false;
+
+    // live touch pointers by id, for two-finger pinch/pan gestures (mouse feeding
+    // pauses while two are down; PointerGestures carries the gesture instead)
+    std::map<int32_t, ImVec2> touchPointers;
+    bool pinching = false;
+    float pinchDistance = 0.0f;
+    float pinchMidX = 0.0f, pinchMidY = 0.0f;
 
     MouseMode gameMouseMode = MouseMode::NORMAL;
     bool mouseControlSuspended = false;
@@ -349,6 +358,23 @@ float androidEditorUiScale() {
     const float dpi = HostServices::screenDpi();
     if (dpi <= 0.0f) return 1.0f;
     return std::clamp(dpi / 160.0f, 1.0f, 4.0f);
+}
+
+// The effective monitor scale: the density scale, lowered when the window is
+// narrower than a desktop editor's design width (a phone in portrait is ~1080
+// physical px; at the full density scale that is ~400 design units, where the
+// desktop dock shares squeeze the scene out and inspector fields clip). The
+// target is a design width per orientation; text stays physical-readable
+// because the panel's pixels per design unit only ever go down to 1.
+float androidEditorEffectiveScale(AndroidEditorState& state) {
+    const float density = state.densityScale > 0.0f ? state.densityScale : 1.0f;
+    if (!state.hasWindow || !state.app->window) return density;
+    const int width = ANativeWindow_getWidth(state.app->window);
+    const int height = ANativeWindow_getHeight(state.app->window);
+    if (width <= 0 || height <= 0) return density;
+    const float targetDesignWidth = height > width ? 760.0f : 1150.0f;
+    const float byWidth = static_cast<float>(width) / targetDesignWidth;
+    return std::clamp(std::min(density, byWidth), 1.0f, density);
 }
 
 void androidEditorClipboardSet(ImGuiContext*, const char* text) {
@@ -632,6 +658,46 @@ void androidEditorPollInput(AndroidEditorState& state) {
             const int eventPointer = actionIndex < static_cast<int>(motionEvent->pointerCount) ? actionIndex : 0;
             state.penPressureValue = androidEditorPointerPressure(motionEvent->pointers[eventPointer]);
 
+            // two touch pointers: pinch zooms and a two-finger drag pans through
+            // PointerGestures (the canvases' trackpad model); the mouse feed below
+            // pauses while they are down so neither gesture drags objects
+            const bool touchPointer = GameActivityPointerAxes_getToolType(&motionEvent->pointers[eventPointer]) != AMOTION_EVENT_TOOL_TYPE_MOUSE;
+            if (touchPointer) {
+                if (pointerAction == AMOTION_EVENT_ACTION_DOWN || pointerAction == AMOTION_EVENT_ACTION_POINTER_DOWN) {
+                    const GameActivityPointerAxes& p = motionEvent->pointers[eventPointer];
+                    state.touchPointers[p.id] = ImVec2(GameActivityPointerAxes_getX(&p), GameActivityPointerAxes_getY(&p));
+                } else if (pointerAction == AMOTION_EVENT_ACTION_MOVE) {
+                    for (int pi = 0; pi < static_cast<int>(motionEvent->pointerCount); ++pi) {
+                        const GameActivityPointerAxes& p = motionEvent->pointers[pi];
+                        state.touchPointers[p.id] = ImVec2(GameActivityPointerAxes_getX(&p), GameActivityPointerAxes_getY(&p));
+                    }
+                } else if (pointerAction == AMOTION_EVENT_ACTION_UP || pointerAction == AMOTION_EVENT_ACTION_POINTER_UP) {
+                    state.touchPointers.erase(motionEvent->pointers[eventPointer].id);
+                } else if (pointerAction == AMOTION_EVENT_ACTION_CANCEL) {
+                    state.touchPointers.clear();
+                }
+                if (state.touchPointers.size() >= 2) {
+                    auto first = state.touchPointers.begin();
+                    const ImVec2 a = first->second;
+                    ++first;
+                    const ImVec2 b = first->second;
+                    const float dx = a.x - b.x, dy = a.y - b.y;
+                    const float distance = std::sqrt(dx * dx + dy * dy);
+                    const float midX = (a.x + b.x) * 0.5f, midY = (a.y + b.y) * 0.5f;
+                    if (state.pinching && state.pinchDistance > 0.0f && distance > 0.0f) {
+                        PointerGestures::addMagnify(distance / state.pinchDistance - 1.0f);
+                        PointerGestures::addPreciseScroll(midX - state.pinchMidX, midY - state.pinchMidY,
+                                                          ScrollPhase::Unphased, false, androidEditorMonotonicSeconds());
+                    }
+                    state.pinching = true;
+                    state.pinchDistance = distance;
+                    state.pinchMidX = midX;
+                    state.pinchMidY = midY;
+                } else {
+                    state.pinching = false;
+                }
+            }
+
             if (pointerAction == AMOTION_EVENT_ACTION_HOVER_MOVE ||
                     pointerAction == AMOTION_EVENT_ACTION_HOVER_ENTER ||
                     pointerAction == AMOTION_EVENT_ACTION_HOVER_EXIT) {
@@ -646,14 +712,15 @@ void androidEditorPollInput(AndroidEditorState& state) {
                 continue;
             }
 
-            // the editor's pointer is the first one: ImGui has one mouse position, and
-            // extra fingers belong to the scene gestures of the mobile layout pass
+            // one pointer feeds ImGui's mouse; two are the pinch/pan gesture above
             const GameActivityPointerAxes& pointer = motionEvent->pointers[eventPointer];
             const bool isMouse = GameActivityPointerAxes_getToolType(&pointer) == AMOTION_EVENT_TOOL_TYPE_MOUSE;
             const float x = GameActivityPointerAxes_getX(&pointer);
             const float y = GameActivityPointerAxes_getY(&pointer);
 
-            if (pointerAction == AMOTION_EVENT_ACTION_DOWN || pointerAction == AMOTION_EVENT_ACTION_POINTER_DOWN) {
+            if (state.pinching) {
+                // the gesture owns the pointers this event
+            } else if (pointerAction == AMOTION_EVENT_ACTION_DOWN || pointerAction == AMOTION_EVENT_ACTION_POINTER_DOWN) {
                 if (eventPointer == 0 || isMouse) {
                     io.AddMousePosEvent(x, y);
                     if (isMouse) {
@@ -701,6 +768,17 @@ void androidEditorPollInput(AndroidEditorState& state) {
 void androidEditorNewFramePlatform() {
     AndroidEditorState& state = *gAndroidEditor;
     ImGuiIO& io = ImGui::GetIO();
+    // the effective UI scale follows the window size (a rotation changes the
+    // design width it targets); App re-applies DPI scale and rescales the
+    // restored layout when the monitor's scale changes, as on a desktop
+    // window moving between monitors
+    {
+        const float effective = androidEditorEffectiveScale(state);
+        if (std::fabs(effective - state.dpiScale) > 0.01f) {
+            state.dpiScale = effective;
+            androidEditorUpdateMonitors();
+        }
+    }
     if (state.hasWindow && state.app->window) {
         ImGui_ImplAndroid_NewFrame();
     } else {
@@ -852,7 +930,8 @@ int editor::Backend::init(int argc, char** argv) {
     setEditorHost(&app);
     app.initializeSettings();
 
-    state.dpiScale = androidEditorUiScale();
+    state.densityScale = androidEditorUiScale();
+    state.dpiScale = state.densityScale;
 
     state.app->motionEventFilter = androidEditorAllMotionFilter;
     state.app->keyEventFilter = androidEditorKeyFilter;
@@ -864,6 +943,7 @@ int editor::Backend::init(int argc, char** argv) {
     if (!state.hasWindow) {
         return 0;
     }
+    state.dpiScale = androidEditorEffectiveScale(state);
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -1026,6 +1106,10 @@ float editor::Backend::penPressure() {
 
 bool editor::Backend::supportsViewports() {
     return false;
+}
+
+bool editor::Backend::isTouchHost() {
+    return true;
 }
 
 bool editor::Backend::isRunningOnWayland() {
