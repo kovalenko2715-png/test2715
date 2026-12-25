@@ -733,11 +733,15 @@ void SceneViewController::drawOverlays(SceneProject& sceneProject, ImVec2 viewMi
             ImGui::SetCursorScreenPos(ImVec2(center.x - baseRadius, center.y - baseRadius));
             ImGui::InvisibleButton(id, ImVec2(baseRadius * 2.0f, baseRadius * 2.0f));
             if (ImGui::IsItemActive()){
-                ImVec2 delta = ImGui::GetIO().MousePos - center;
-                const float length = std::sqrt(delta.x * delta.x + delta.y * delta.y);
-                if (length > baseRadius && length > 0.0f) delta *= baseRadius / length;
-                valueX = delta.x / baseRadius;
-                valueY = delta.y / baseRadius;
+                const ImVec2 mouse = ImGui::GetIO().MousePos;
+                float deltaX = mouse.x - center.x, deltaY = mouse.y - center.y;
+                const float length = std::sqrt(deltaX * deltaX + deltaY * deltaY);
+                if (length > baseRadius && length > 0.0f) {
+                    deltaX *= baseRadius / length;
+                    deltaY *= baseRadius / length;
+                }
+                valueX = deltaX / baseRadius;
+                valueY = deltaY / baseRadius;
             }else if (ImGui::IsItemDeactivated()){
                 valueX = 0.0f;
                 valueY = 0.0f;
