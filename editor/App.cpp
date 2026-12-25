@@ -2645,6 +2645,78 @@ void editor::App::buildDefaultLayout(){
     const float leftWidth = share(0.18f, viewport.x, 12);
     const float bottomHeight = share(0.30f, viewport.y, 10);
 
+    if (Backend::isTouchHost()) {
+        // The mobile skeleton (a phone): the scene fills the centre at full width
+        // in both orientations, Hierarchy and Inspector are tabs beside it (full
+        // width when chosen, never squeezed side columns whose fields clip), and
+        // Project/Console keep the bottom strip. The desktop shares below at a
+        // phone's design width leave the scene a slit (device screenshots).
+        ImGui::DockBuilderSplitNode(dockspace_id, ImGuiDir_Down, 0.0f, &dock_id_middle_bottom, &dock_id_left);
+        ImGui::DockBuilderSetNodeSize(dock_id_middle_bottom, ImVec2(viewport.x, bottomHeight));
+        ImGui::DockBuilderSetNodeSize(dock_id_left, ImVec2(viewport.x, viewport.y - bottomHeight));
+        dock_id_middle_top = dock_id_left;
+
+        ImGui::DockBuilderDockWindow(ProjectWindow::WINDOW_NAME, dock_id_middle_bottom);
+        ImGui::DockBuilderDockWindow(ConsoleWindow::WINDOW_NAME, dock_id_middle_bottom);
+        ImGui::DockBuilderDockWindow(UndoHistoryWindow::WINDOW_NAME, dock_id_middle_bottom);
+        ImGui::DockBuilderDockWindow(PlayModeChangesWindow::WINDOW_NAME, dock_id_middle_bottom);
+        ImGui::DockBuilderDockWindow(BookmarksWindow::WINDOW_NAME, dock_id_middle_bottom);
+        ImGui::DockBuilderDockWindow(SavedDataWindow::WINDOW_NAME, dock_id_middle_bottom);
+        ImGui::DockBuilderDockWindow(SystemsWindow::WINDOW_NAME, dock_id_middle_bottom);
+        ImGui::DockBuilderDockWindow(AnimationWindow::WINDOW_NAME, dock_id_middle_bottom);
+        ImGui::DockBuilderDockWindow(AnimatorWindow::WINDOW_NAME, dock_id_middle_bottom);
+        ImGui::DockBuilderDockWindow(NoiseGraphWindow::WINDOW_NAME, dock_id_middle_bottom);
+        ImGui::DockBuilderDockWindow(PoseAnimationWindow::WINDOW_NAME, dock_id_middle_bottom);
+
+        ImGui::DockBuilderDockWindow("Game", dock_id_middle_top);
+        ImGui::DockBuilderDockWindow(HierarchyWindow::WINDOW_NAME, dock_id_middle_top);
+        ImGui::DockBuilderDockWindow(InspectorWindow::WINDOW_NAME, dock_id_middle_top);
+        ImGui::DockBuilderDockWindow(mcp::McpActivityWindow::WINDOW_NAME, dock_id_middle_top);
+        ImGui::DockBuilderDockWindow(TerrainEditWindow::WINDOW_NAME, dock_id_middle_top);
+        ImGui::DockBuilderDockWindow(VoxelEditWindow::WINDOW_NAME, dock_id_middle_top);
+        ImGui::DockBuilderDockWindow(PhysicsPlacementWindow::WINDOW_NAME, dock_id_middle_top);
+        ImGui::DockBuilderDockWindow(TextureSynthesisWindow::WINDOW_NAME, dock_id_middle_top);
+        ImGui::DockBuilderDockWindow(AudioMixerWindow::WINDOW_NAME, dock_id_middle_top);
+        ImGui::DockBuilderDockWindow(ParticleEffectWindow::WINDOW_NAME, dock_id_middle_top);
+        ImGui::DockBuilderDockWindow(VisualEffectDesignerWindow::WINDOW_NAME, dock_id_middle_top);
+        ImGui::DockBuilderDockWindow(VertexAnimationBakerWindow::WINDOW_NAME, dock_id_middle_top);
+        ImGui::DockBuilderDockWindow(SpriteNormalsWindow::WINDOW_NAME, dock_id_middle_top);
+        ImGui::DockBuilderDockWindow(TitleDesignerWindow::WINDOW_NAME, dock_id_middle_top);
+        ImGui::DockBuilderDockWindow(GraphEditorWindow::WINDOW_NAME, dock_id_middle_top);
+        ImGui::DockBuilderDockWindow(ProceduralMaterialWindow::WINDOW_NAME, dock_id_middle_top);
+        ImGui::DockBuilderDockWindow(SpritePreviewWindow::WINDOW_NAME, dock_id_middle_top);
+        ImGui::DockBuilderDockWindow(SkinningEditorWindow::WINDOW_NAME, dock_id_middle_top);
+        ImGui::DockBuilderDockWindow(PixelArtCleanupWindow::WINDOW_NAME, dock_id_middle_top);
+
+        // Scene tabs (docked by dockProjectTabs after this) keep the first slots;
+        // Hierarchy and Inspector trail them as tabs, the bottom order as on desktop.
+        auto stampMobilePanelOrder = [](const char* windowName, short order) {
+            ImGuiID windowId = ImHashStr(windowName);
+            ImGuiWindowSettings* settings = ImGui::FindWindowSettingsByID(windowId);
+            if (!settings) settings = ImGui::CreateNewWindowSettings(windowName);
+            settings->DockOrder = order;
+            if (ImGuiWindow* window = ImGui::FindWindowByName(windowName)) {
+                window->DockOrder = order;
+            }
+        };
+        stampMobilePanelOrder(HierarchyWindow::WINDOW_NAME, 90);
+        stampMobilePanelOrder(InspectorWindow::WINDOW_NAME, 91);
+        stampMobilePanelOrder(ProjectWindow::WINDOW_NAME, 0);
+        stampMobilePanelOrder(ConsoleWindow::WINDOW_NAME, 1);
+        stampMobilePanelOrder(AnimationWindow::WINDOW_NAME, 2);
+        stampMobilePanelOrder(PoseAnimationWindow::WINDOW_NAME, 3);
+        stampMobilePanelOrder(UndoHistoryWindow::WINDOW_NAME, 4);
+        stampMobilePanelOrder(PlayModeChangesWindow::WINDOW_NAME, 5);
+        stampMobilePanelOrder(SystemsWindow::WINDOW_NAME, 6);
+        stampMobilePanelOrder(AnimatorWindow::WINDOW_NAME, 7);
+        stampMobilePanelOrder(BookmarksWindow::WINDOW_NAME, 8);
+
+        if (ImGuiDockNode* centerNode = ImGui::DockBuilderGetNode(dock_id_middle_top)) {
+            centerNode->SetLocalFlags(centerNode->LocalFlags | ImGuiDockNodeFlags_CentralNode);
+        }
+        return;
+    }
+
     // Inspector on the right, full height; MCP, Terrain and Physics Placement behind it.
     ImGui::DockBuilderSplitNode(dockspace_id, ImGuiDir_Right, 0.0f, &dock_id_right, &dock_id_middle);
     ImGui::DockBuilderSetNodeSize(dock_id_right, ImVec2(rightWidth, viewport.y));

@@ -424,6 +424,9 @@ bool androidEditorInitImGuiPlatform() {
     io.BackendPlatformName = "imgui_impl_android_editor";
     // no OS cursor to shape on a touch host; ImGui must not try to change one
     io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
+    // a finger double-tap is slower than a mouse double-click: widen its window
+    // so double-tap-to-open (folders, assets) registers at human tap speed
+    io.MouseDoubleClickTime = 0.5;
 
     ImGuiPlatformIO& platformIo = ImGui::GetPlatformIO();
     platformIo.Platform_SetClipboardTextFn = androidEditorClipboardSet;

@@ -2706,9 +2706,11 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
         const bool stickPan = sticks.active() && (sticks.moveX != 0.0f || sticks.moveY != 0.0f);
         const bool trackpadPan = nav.panX != 0.0f || nav.panY != 0.0f || stickPan;
         if (dragPan || trackpadPan){
+            // a stick is a joystick, not a grab-drag: stick right/up moves the camera
+            // right/up, the opposite sign of dragging the content that way
             const ImVec2 panDelta = dragPan ? mouseDelta
-                : (stickPan ? ImVec2(sticks.moveX * 900.0f * std::min(io.DeltaTime, 0.1f),
-                                     sticks.moveY * 900.0f * std::min(io.DeltaTime, 0.1f))
+                : (stickPan ? ImVec2(-sticks.moveX * 900.0f * std::min(io.DeltaTime, 0.1f),
+                                     -sticks.moveY * 900.0f * std::min(io.DeltaTime, 0.1f))
                             : ImVec2(nav.panX, nav.panY));
             // the move cursor while a drag pans the view
             if (dragPan) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
