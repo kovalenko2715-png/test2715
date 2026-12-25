@@ -255,7 +255,7 @@ void ProjectHubWindow::show() {
 void ProjectHubWindow::drawNavigation() {
     ImGui::BeginChild("##hubNavigation", ImVec2(Theme::dpi(190.0f), 0), ImGuiChildFlags_Borders);
     ImGui::TextUnformatted("JasperEngine");
-    ImGui::TextDisabled(hubTr("Project Hub", "Центр проектов"));
+    ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled), "%s", hubTr("Project Hub", "Центр проектов"));
     ImGui::Separator();
     struct Item {
         const char* label;
@@ -275,7 +275,7 @@ void ProjectHubWindow::drawNavigation() {
     ImGui::Separator();
     drawHubLanguageToggle();
     ImGui::SameLine();
-    ImGui::TextDisabled(hubTr("Hub language", "Язык центра"));
+    ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled), "%s", hubTr("Hub language", "Язык центра"));
     ImGui::EndChild();
 }
 
@@ -317,7 +317,7 @@ void ProjectHubWindow::drawLeftovers() {
     }
     const std::string header = (hubRu() ? "Остатки папок (" : "Leftover Folders (") + std::to_string(leftovers.size()) + ")###hubLeftovers";
     if (!ImGui::CollapsingHeader(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) return;
-    ImGui::TextWrapped(hubTr("A stopped import or template copy may have left these, and they may hold your files, so the Hub does not remove them by itself.",
+    ImGui::TextWrapped("%s", hubTr("A stopped import or template copy may have left these, and they may hold your files, so the Hub does not remove them by itself.",
                              "Остановленный импорт или копирование шаблона могли оставить эти папки, и в них могут быть ваши файлы, поэтому Центр не удаляет их сам."));
     if (!leftoverMessage.empty()) textfit::wrappedColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), leftoverMessage.c_str());
     const bool working = sweepTask.valid();
@@ -337,7 +337,7 @@ void ProjectHubWindow::drawLeftovers() {
         UIProbe::item(probe + ".show");
         ImGui::SameLine();
         if (removalToConfirm == leftover.folder) {
-            ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), hubTr("Delete this folder and all its files?", "Удалить эту папку и все её файлы?"));
+            ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%s", hubTr("Delete this folder and all its files?", "Удалить эту папку и все её файлы?"));
             ImGui::SameLine();
             const bool remove = ImGui::SmallButton(hubTr("Delete", "Удалить"));
             UIProbe::item(probe + ".delete");
@@ -478,7 +478,7 @@ void ProjectHubWindow::drawProjects() {
                 hub::recent::setPinned(records, project.path, !project.pinned);
                 changed = true;
             }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip(project.pinned ? hubTr("Unpin", "Открепить") : hubTr("Pin to the top", "Закрепить сверху"));
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", project.pinned ? hubTr("Unpin", "Открепить") : hubTr("Pin to the top", "Закрепить сверху"));
         }
         ImGui::PopID();
         if (open && !missing && actions.openProject) actions.openProject(project.path, false);
@@ -512,7 +512,7 @@ void ProjectHubWindow::drawNewProject() {
         if (shown.empty() && builtIn) continue;
         ImGui::SeparatorText(builtIn ? hubTr("Built-in", "Встроенные") : hubTr("My Templates", "Мои шаблоны"));
         if (shown.empty()) {
-            ImGui::TextWrapped(hubTr("File > Save Project as Template... adds the open project here.", "Файл > Сохранить проект как шаблон... добавляет открытый проект сюда."));
+            ImGui::TextWrapped("%s", hubTr("File > Save Project as Template... adds the open project here.", "Файл > Сохранить проект как шаблон... добавляет открытый проект сюда."));
             continue;
         }
         const hub::TemplateCardGrid grid = hub::layoutTemplateCards(texts, ImGui::GetContentRegionAvail().x);
@@ -642,7 +642,7 @@ void ProjectHubWindow::openFolder(const fs::path& dir) {
 void ProjectHubWindow::drawOpen() {
     ImGui::TextUnformatted(hubTr("Open", "Открыть"));
     ImGui::Separator();
-    ImGui::TextWrapped(hubTr("A JasperEngine project is a folder with a project.yaml.", "Проект JasperEngine — это папка с файлом project.yaml."));
+    ImGui::TextWrapped("%s", hubTr("A JasperEngine project is a folder with a project.yaml.", "Проект JasperEngine — это папка с файлом project.yaml."));
 #if defined(__ANDROID__)
     textfit::wrappedDisabled(hubTr("On Android there is no folder dialog yet (SAF pending): make a project in New Project, or open a recent one in Projects.",
                                    "На Android диалога папок пока нет (ждёт SAF): создайте проект в «Новый проект» или откройте недавний в «Проекты»."));
