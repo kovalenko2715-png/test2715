@@ -603,7 +603,8 @@ void androidEditorApplyTextInputState(AndroidEditorState& state) {
 // and cameras) and never while an item (a button, a slider) holds the pointer.
 bool androidEditorDragScrollEligible() {
     if (ImGui::IsAnyItemActive()) return false;
-    ImGuiWindow* window = ImGui::GetHoveredWindow();
+    ImGuiContext* context = ImGui::GetCurrentContext();
+    ImGuiWindow* window = context ? context->HoveredWindow : nullptr;
     if (!window) return false;
     const char* name = window->Name;
     if (std::strstr(name, "Scene") != nullptr || std::strstr(name, "Game") != nullptr) return false;
