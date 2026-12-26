@@ -550,7 +550,7 @@ editor::PlatformMenuItem menuCommand(AppMenuCommand command,
 // toggle): menu wording only. Panel titles, catalog names outside this table and
 // every technical text stay in the original language.
 bool editorRu() {
-    return AppSettings::getEditorLanguage() == "ru";
+    return jasperengine::editor::AppSettings::getEditorLanguage() == "ru";
 }
 
 const char* editorTr(const char* en, const char* ru) {
