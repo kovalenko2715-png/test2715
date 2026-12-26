@@ -2690,16 +2690,17 @@ void editor::App::buildDefaultLayout(){
     auto share = [](float fraction, float available, float minFontSizes){
         return std::min(std::max(fraction * available, minFontSizes * ImGui::GetFontSize()), available * panelMaxShare);
     };
-    const float rightWidth = share(0.22f, viewport.x, 16);
-    const float leftWidth = share(0.18f, viewport.x, 12);
+    const float rightWidth = share(Backend::isTouchHost() ? 0.30f : 0.22f, viewport.x, 16);
+    const float leftWidth = share(Backend::isTouchHost() ? 0.16f : 0.18f, viewport.x, 12);
     const float bottomHeight = share(0.30f, viewport.y, 10);
 
-    if (Backend::isTouchHost()) {
-        // The mobile skeleton (a phone): the scene fills the centre at full width
-        // in both orientations, Hierarchy and Inspector are tabs beside it (full
-        // width when chosen, never squeezed side columns whose fields clip), and
-        // Project/Console keep the bottom strip. The desktop shares below at a
-        // phone's design width leave the scene a slit (device screenshots).
+    if (Backend::isTouchHost() && viewport.y > viewport.x) {
+        // The portrait skeleton (a phone held upright, Godot's portrait editor):
+        // the scene fills the centre at full width, Hierarchy and Inspector are
+        // tabs beside it (full width when chosen, never squeezed side columns
+        // whose fields clip), and Project/Console keep the bottom strip. In
+        // landscape the desktop skeleton below runs instead, with the wider
+        // right share above - panels visible on both sides like Godot's.
         ImGui::DockBuilderSplitNode(dockspace_id, ImGuiDir_Down, 0.0f, &dock_id_middle_bottom, &dock_id_left);
         ImGui::DockBuilderSetNodeSize(dock_id_middle_bottom, ImVec2(viewport.x, bottomHeight));
         ImGui::DockBuilderSetNodeSize(dock_id_left, ImVec2(viewport.x, viewport.y - bottomHeight));

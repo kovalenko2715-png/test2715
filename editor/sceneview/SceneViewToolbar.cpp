@@ -727,8 +727,8 @@ void SceneViewController::drawOverlays(SceneProject& sceneProject, ImVec2 viewMi
     // The buttons capture the pointer over their bases (the input section keeps
     // object picking out of these zones while they are touched)
     if (Backend::isTouchHost()){
-        const float baseRadius = Theme::dpi(52.0f);
-        const float pad = Theme::dpi(18.0f);
+        const float baseRadius = Theme::dpi(48.0f);
+        const float pad = Theme::dpi(36.0f);
         auto drawStick = [&](ImVec2 center, float& valueX, float& valueY, const char* id, const char* label){
             ImGui::SetCursorScreenPos(ImVec2(center.x - baseRadius, center.y - baseRadius));
             ImGui::InvisibleButton(id, ImVec2(baseRadius * 2.0f, baseRadius * 2.0f));
@@ -769,9 +769,9 @@ SceneViewController::TouchSticks SceneViewController::touchSticks(SceneProject& 
 
 bool SceneViewController::touchStickZone(float localX, float localY, float width, float height) const {
     if (!Backend::isTouchHost()) return false;
-    const float baseRadius = Theme::dpi(52.0f);
+    const float baseRadius = Theme::dpi(48.0f);
     const float grabRadius = baseRadius * 1.35f;
-    const float pad = Theme::dpi(18.0f);
+    const float pad = Theme::dpi(36.0f);
     const ImVec2 left(pad + baseRadius, height - pad - baseRadius);
     const ImVec2 right(width - pad - baseRadius, height - pad - baseRadius);
     auto inside = [&](const ImVec2& center){
