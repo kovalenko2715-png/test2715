@@ -544,6 +544,10 @@ public:
     static void setHubLastLocation(const std::filesystem::path& location);
     static std::string getHubLanguage();
     static void setHubLanguage(const std::string& language);
+    // the editor chrome language: today one setting with the hub's (hub_language
+    // in settings.yaml), read by the main menu and the hub alike
+    static std::string getEditorLanguage();
+    static void setEditorLanguage(const std::string& language);
     static bool getTouchCursorVisible();
     static void setTouchCursorVisible(bool visible);
 

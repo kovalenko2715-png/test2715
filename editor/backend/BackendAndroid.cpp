@@ -34,6 +34,7 @@
 #include "titleart/fonts/WebFontDecode.h"
 
 #include "imgui_impl_android.h"
+#include "imgui_internal.h"
 
 #include <game-activity/GameActivity.h>
 #include <game-activity/native_app_glue/android_native_app_glue.h>
@@ -113,6 +114,13 @@ struct AndroidEditorState {
     bool pinching = false;
     float pinchDistance = 0.0f;
     float pinchMidX = 0.0f, pinchMidY = 0.0f;
+    // one-finger drag-to-scroll over scrollable windows (the hub's pages have no
+    // wheel on a phone): past a small threshold the press is released and the
+    // drag feeds wheel deltas instead
+    bool dragScrolling = false;
+    float dragStartX = 0.0f, dragStartY = 0.0f;
+    float dragLastX = 0.0f, dragLastY = 0.0f;
+    float dragScrollDeltaY = 0.0f;
 
     MouseMode gameMouseMode = MouseMode::NORMAL;
     bool mouseControlSuspended = false;
@@ -590,6 +598,19 @@ void androidEditorApplyTextInputState(AndroidEditorState& state) {
     }, &state);
 }
 
+// One-finger drag-to-scroll eligibility (last frame's hovered window): a hub page
+// or any scrollbar-bearing panel, never a Scene/Game view (its drags move objects
+// and cameras) and never while an item (a button, a slider) holds the pointer.
+bool androidEditorDragScrollEligible() {
+    if (ImGui::IsAnyItemActive()) return false;
+    ImGuiWindow* window = ImGui::GetHoveredWindow();
+    if (!window) return false;
+    const char* name = window->Name;
+    if (std::strstr(name, "Scene") != nullptr || std::strstr(name, "Game") != nullptr) return false;
+    if (std::strstr(name, "hub") != nullptr || std::strstr(name, "Project Hub") != nullptr) return true;
+    return window->ScrollbarY;
+}
+
 void androidEditorPollInput(AndroidEditorState& state) {
     ImGuiIO& io = ImGui::GetIO();
 
@@ -700,6 +721,37 @@ void androidEditorPollInput(AndroidEditorState& state) {
                 } else {
                     state.pinching = false;
                 }
+
+                // one-finger drag-to-scroll (scrollable windows, the hub first):
+                // past a small threshold the press is released and the drag feeds
+                // wheel deltas below, so pages scroll under a finger on a phone
+                if (state.touchPointers.size() == 1) {
+                    const ImVec2& pos = state.touchPointers.begin()->second;
+                    if (pointerAction == AMOTION_EVENT_ACTION_DOWN) {
+                        state.dragScrolling = false;
+                        state.dragStartX = pos.x;
+                        state.dragStartY = pos.y;
+                        state.dragLastX = pos.x;
+                        state.dragLastY = pos.y;
+                        state.dragScrollDeltaY = 0.0f;
+                    } else if (pointerAction == AMOTION_EVENT_ACTION_MOVE) {
+                        const float dy = pos.y - state.dragLastY;
+                        state.dragLastX = pos.x;
+                        state.dragLastY = pos.y;
+                        if (!state.dragScrolling) {
+                            const float dxTotal = pos.x - state.dragStartX;
+                            const float dyTotal = pos.y - state.dragStartY;
+                            if (dxTotal * dxTotal + dyTotal * dyTotal > 28.0f * 28.0f && androidEditorDragScrollEligible()) {
+                                state.dragScrolling = true;
+                                state.dragScrollDeltaY = 0.0f;
+                                io.AddMouseButtonEvent(0, false);
+                            }
+                        }
+                        if (state.dragScrolling) state.dragScrollDeltaY += dy;
+                    }
+                }
+                if (pointerAction == AMOTION_EVENT_ACTION_UP || pointerAction == AMOTION_EVENT_ACTION_CANCEL)
+                    state.dragScrolling = false;
             }
 
             if (pointerAction == AMOTION_EVENT_ACTION_HOVER_MOVE ||
@@ -762,6 +814,10 @@ void androidEditorPollInput(AndroidEditorState& state) {
                 io.AddMouseButtonEvent(2, false);
                 io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
             }
+        }
+        if (state.dragScrolling && state.dragScrollDeltaY != 0.0f) {
+            io.AddMouseWheelEvent(0.0f, state.dragScrollDeltaY / 48.0f);
+            state.dragScrollDeltaY = 0.0f;
         }
         android_app_clear_motion_events(inputBuffer);
     }
@@ -1029,7 +1085,11 @@ int editor::Backend::init(int argc, char** argv) {
                     state.portrait = portraitNow;
                 } else if (portraitNow != state.portrait) {
                     state.portrait = portraitNow;
-                    app.resetLayout();
+                    // not while the hub covers the editor or a project is still
+                    // loading: a layout switch mid-load is how a creation flow
+                    // can be thrown out of its scene
+                    if (!app.isProjectHubOpen() && !app.isProjectLoading())
+                        app.resetLayout();
                 }
             }
         }

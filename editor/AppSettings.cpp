@@ -1589,6 +1589,14 @@ void AppSettings::setHubLanguage(const std::string& language) {
     saveSettings();
 }
 
+std::string AppSettings::getEditorLanguage() {
+    return hubLanguage;
+}
+
+void AppSettings::setEditorLanguage(const std::string& language) {
+    setHubLanguage(language);
+}
+
 bool AppSettings::getTouchCursorVisible() {
     return touchCursorVisible;
 }

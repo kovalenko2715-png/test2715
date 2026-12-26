@@ -54,8 +54,18 @@ public class MainActivity extends GameActivity {
 
 		super.onCreate(savedInstanceState);
 
+		// again after attaching (the first call may precede the window's): the
+		// system bars must not stay up as a black strip over the editor
+		hideSystemUI();
+
 		// display rotation and device orientation listeners (HostServices)
 		JasperPlatform.onCreate(this);
+	}
+
+	@Override
+	public void onWindowFocusChanged(boolean hasFocus) {
+		super.onWindowFocusChanged(hasFocus);
+		if (hasFocus) hideSystemUI();
 	}
 
 	@Override

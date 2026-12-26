@@ -546,6 +546,51 @@ editor::PlatformMenuItem menuCommand(AppMenuCommand command,
     return item;
 }
 
+// The editor chrome language (AppSettings::getEditorLanguage, the hub's RU/EN
+// toggle): menu wording only. Panel titles, catalog names outside this table and
+// every technical text stay in the original language.
+bool editorRu() {
+    return AppSettings::getEditorLanguage() == "ru";
+}
+
+const char* editorTr(const char* en, const char* ru) {
+    return editorRu() ? ru : en;
+}
+
+const char* editorRuCommandName(const char* id) {
+    static const std::map<std::string, const char*> names = {
+        {"file.save", "Сохранить"}, {"file.saveAll", "Сохранить всё"},
+        {"file.removeScene", "Убрать сцену из проекта"}, {"file.newProject", "Новый проект..."},
+        {"file.projectHub", "Центр проектов..."}, {"file.openProject", "Открыть проект..."},
+        {"file.clearRecentProjects", "Очистить недавние проекты"}, {"file.saveProjectAs", "Сохранить проект как..."},
+        {"file.saveProjectAsTemplate", "Сохранить проект как шаблон..."}, {"file.buildSettings", "Настройки сборки..."},
+        {"file.exit", "Выход"},
+        {"edit.selectAll", "Выбрать всё"}, {"edit.cut", "Вырезать"}, {"edit.copy", "Копировать"},
+        {"edit.paste", "Вставить"}, {"edit.pasteAsChild", "Вставить как потомка"},
+        {"edit.duplicate", "Дублировать"}, {"edit.rename", "Переименовать"}, {"edit.delete", "Удалить"},
+        {"edit.frameSelected", "Показать выбранное"}, {"edit.searchAll", "Поиск по всему..."},
+        {"edit.play", "Играть"}, {"edit.pause", "Пауза"}, {"edit.step", "Шаг кадра"}, {"edit.stop", "Стоп"},
+        {"edit.projectSettings", "Настройки проекта..."}, {"edit.preferences", "Настройки..."},
+        {"edit.shortcuts", "Горячие клавиши..."},
+        {"assets.showInFileManager", "Показать в папке"}, {"assets.open", "Открыть"},
+        {"assets.rename", "Переименовать"}, {"assets.duplicate", "Дублировать"}, {"assets.delete", "Удалить"},
+        {"assets.import", "Импорт..."}, {"assets.importTitleArt", "Импорт Title Art..."},
+        {"assets.importUnityAnimation", "Импорт Unity-анимации..."}, {"assets.refresh", "Обновить"},
+        {"assets.reimportTextures", "Переимпортировать текстуры"}, {"assets.importSoundEssentials", "Импорт звуковой библиотеки..."},
+        {"assets.vcs.commit", "Коммит"}, {"assets.vcs.revert", "Откатить"}, {"assets.vcs.lock", "Заблокировать"},
+        {"assets.vcs.unlock", "Разблокировать"}, {"assets.vcs.history", "История"}, {"assets.vcs.diff", "Diff сцены"},
+        {"assets.migrateReferences", "Мигрировать ссылки..."},
+        {"scripts.reload", "Перезагрузить скрипты"}, {"scripts.rebuildCpp", "Пересобрать C++..."},
+        {"scripts.cancelBuild", "Отменить сборку"},
+        {"assets.scenesInBuild", "Сцены в сборке..."}, {"assets.prefabs", "Префабы..."},
+        {"assets.emptyTrash", "Очистить корзину"},
+        {"help.about", "О программе"}, {"help.documentation", "Документация"},
+        {"help.keyboardShortcuts", "Горячие клавиши"}, {"help.reportIssue", "Сообщить о проблеме"},
+    };
+    const auto it = names.find(id);
+    return it != names.end() ? it->second : nullptr;
+}
+
 // The menu item of a catalog command: its AppMenuCommand and payload, its shortcut text (the
 // user's binding) and its enabled state, under `label` (the menu's wording) or its name
 editor::PlatformMenuItem catalogItem(const char* id, std::string label = {}, bool checked = false) {
@@ -556,7 +601,11 @@ editor::PlatformMenuItem catalogItem(const char* id, std::string label = {}, boo
     // a command bound only in the catalog (Import Title Art...) runs through it: without this its
     // item was an empty, nameless row in the menu and the Search palette
     const AppMenuCommand command = def->menuCommand ? static_cast<AppMenuCommand>(*def->menuCommand) : AppMenuCommand::RunCatalogCommand;
-    item = menuCommand(command, label.empty() ? def->name : std::move(label), !def->enabled || def->enabled());
+    std::string effectiveLabel = label.empty() ? std::string(def->name) : std::move(label);
+    if (editorRu() && effectiveLabel == def->name) {
+        if (const char* translated = editorRuCommandName(id)) effectiveLabel = translated;
+    }
+    item = menuCommand(command, std::move(effectiveLabel), !def->enabled || def->enabled());
     if (!item.enabled && def->disabledReason) item.tooltip = def->disabledReason();
     item.command.payload = def->menuCommand ? def->menuPayload : def->id;
     item.shortcut = catalog.menuShortcutText(editor::PanelClaims::editor().shownCommand(id));
@@ -721,7 +770,7 @@ void editor::App::addScriptMenus(PlatformMenuModel& menu){
         if (parts.size() < 2) continue;
         auto top = std::find_if(menu.menus.begin(), menu.menus.end(), [&](const PlatformMenuItem& item) { return item.label == parts[0]; });
         if (top == menu.menus.end()) {
-            auto window = std::find_if(menu.menus.begin(), menu.menus.end(), [](const PlatformMenuItem& item) { return item.label == "Window"; });
+            auto window = std::find_if(menu.menus.begin(), menu.menus.end(), [](const PlatformMenuItem& item) { return item.label == editorTr("Window", "Окно"); });
             top = menu.menus.insert(window, menuSubmenu(parts[0], {}));
             separated[parts[0]] = true;
         }
@@ -738,8 +787,8 @@ editor::PlatformMenuModel editor::App::buildMenuModel(){
 
     // One timeline whatever window had focus (S24 R21): only a text field or the Code editor
     // keep their own undo, and then the items say plain Undo/Redo
-    std::string undoLabel = "Undo";
-    std::string redoLabel = "Redo";
+    std::string undoLabel = editorTr("Undo", "Отменить");
+    std::string redoLabel = editorTr("Redo", "Повторить");
     if (undoTarget() == UndoTimeline::Target::Timeline) {
         const uint32_t sceneId = hasSelectedScene ? selectedSceneId : NULL_PROJECT_SCENE;
         undoLabel = UndoTimeline::undoLabel(sceneId);
@@ -789,8 +838,8 @@ editor::PlatformMenuModel editor::App::buildMenuModel(){
     };
 
     PlatformMenuModel menu;
-    menu.menus.push_back(menuSubmenu("File", {
-        menuSubmenu("New Scene", newSceneItems(), !isProjectBusy),
+    menu.menus.push_back(menuSubmenu(editorTr("File", "Файл"), {
+        menuSubmenu(editorTr("New Scene", "Новая сцена"), newSceneItems(), !isProjectBusy),
         catalogItem("file.save"),
         catalogItem("file.saveAll"),
         catalogItem("file.removeScene"),
@@ -798,7 +847,7 @@ editor::PlatformMenuModel editor::App::buildMenuModel(){
         catalogItem("file.newProject"),
         catalogItem("file.openProject"),
         catalogItem("file.projectHub"),
-        menuSubmenu("Recent Projects", std::move(recentItems), !isProjectBusy),
+        menuSubmenu(editorTr("Recent Projects", "Недавние проекты"), std::move(recentItems), !isProjectBusy),
         catalogItem("file.saveProjectAs"),
         catalogItem("file.saveProjectAsTemplate"),
         menuSeparator(),
@@ -807,7 +856,7 @@ editor::PlatformMenuModel editor::App::buildMenuModel(){
         catalogItem("file.exit")
     }));
 
-    menu.menus.push_back(menuSubmenu("Edit", {
+    menu.menus.push_back(menuSubmenu(editorTr("Edit", "Правка"), {
         catalogItem("edit.undo", undoLabel),
         catalogItem("edit.redo", redoLabel),
         menuSeparator(),
@@ -868,8 +917,8 @@ editor::PlatformMenuModel editor::App::buildMenuModel(){
     assetsCreateItems.push_back(menuSubmenu("Scene", newSceneItems(), !isProjectBusy));
     assetsCreateItems.push_back(catalogItem("assets.createNativePlugin", "Native Plugin..."));
 
-    menu.menus.push_back(menuSubmenu("Assets", {
-        menuSubmenu("Create", assetsCreateItems),
+    menu.menus.push_back(menuSubmenu(editorTr("Assets", "Ассеты"), {
+        menuSubmenu(editorTr("Create", "Создать"), assetsCreateItems),
         catalogItem("assets.convertInlineSpriteFrames", "Convert Inline Sprite Frames..."),
         catalogItem("assets.showInFileManager"),
         catalogItem("assets.open"),
@@ -883,7 +932,7 @@ editor::PlatformMenuModel editor::App::buildMenuModel(){
         catalogItem("assets.refresh"),
         catalogItem("assets.reimportTextures"),
         catalogItem("assets.importSoundEssentials"),
-        menuSubmenu("Version Control", {
+        menuSubmenu(editorTr("Version Control", "Контроль версий"), {
             catalogItem("assets.vcs.commit"),
             catalogItem("assets.vcs.revert"),
             catalogItem("assets.vcs.lock"),
@@ -894,11 +943,11 @@ editor::PlatformMenuModel editor::App::buildMenuModel(){
             menuSeparator(),
             catalogItem("assets.vcs.refresh", "Refresh")
         }),
-        menuSubmenu("Asset Database", {
+        menuSubmenu(editorTr("Asset Database", "База ассетов"), {
             catalogItem("window.missingAssets", "Missing Assets..."),
             catalogItem("assets.migrateReferences")
         }),
-        menuSubmenu("Scripts", {
+        menuSubmenu(editorTr("Scripts", "Скрипты"), {
             catalogItem("scripts.reload"),
             catalogItem("scripts.rebuildCpp"),
             catalogItem("scripts.cancelBuild")
@@ -918,14 +967,14 @@ editor::PlatformMenuModel editor::App::buildMenuModel(){
         gameObjectItems.push_back(menuSeparator());
         gameObjectItems.push_back(menuCommand(AppMenuCommand::AddCameraShakerToMainCamera, "Add Camera Shaker to Main Camera", canAddShaker));
     }
-    menu.menus.push_back(menuSubmenu("GameObject", std::move(gameObjectItems)));
+    menu.menus.push_back(menuSubmenu(editorTr("GameObject", "Объект"), std::move(gameObjectItems)));
 
-    menu.menus.push_back(menuSubmenu("Component", {
+    menu.menus.push_back(menuSubmenu(editorTr("Component", "Компонент"), {
         catalogItem("component.add", "Add...")
     }));
 
-    menu.menus.push_back(menuSubmenu("Window", {
-        menuSubmenu("General", {
+    menu.menus.push_back(menuSubmenu(editorTr("Window", "Окно"), {
+        menuSubmenu(editorTr("General", "Общие"), {
             catalogItem("window.scene"),
             catalogItem("window.game"),
             catalogItem("window.inspector", windowMenuLabel(InspectorWindow::WINDOW_NAME)),
@@ -941,40 +990,40 @@ editor::PlatformMenuModel editor::App::buildMenuModel(){
             catalogItem("window.recorder", windowMenuLabel(RecorderWindow::WINDOW_NAME)),
             catalogItem("window.testRunner", windowMenuLabel(TestRunnerWindow::WINDOW_NAME))
         }),
-        menuSubmenu("Animation", {
+        menuSubmenu(editorTr("Animation", "Анимация"), {
             catalogItem("window.animation", windowMenuLabel(AnimationWindow::WINDOW_NAME)),
             catalogItem("window.poseAnimation", windowMenuLabel(PoseAnimationWindow::WINDOW_NAME)),
             catalogItem("window.animator", windowMenuLabel(AnimatorWindow::WINDOW_NAME)),
             catalogItem("window.vertexAnimationBaker", windowMenuLabel(VertexAnimationBakerWindow::WINDOW_NAME))
         }),
-        menuSubmenu("Audio", {
+        menuSubmenu(editorTr("Audio", "Аудио"), {
             catalogItem("window.audioMixer", windowMenuLabel(AudioMixerWindow::WINDOW_NAME)),
             catalogItem("window.audioCaptures", windowMenuLabel(AudioCapturesWindow::WINDOW_NAME)),
             catalogItem("window.soundBrowser", windowMenuLabel(SoundBrowserWindow::WINDOW_NAME))
         }),
-        menuSubmenu("Visual Effects", {
+        menuSubmenu(editorTr("Visual Effects", "Визуальные эффекты"), {
             catalogItem("window.particleEffect", windowMenuLabel(ParticleEffectWindow::WINDOW_NAME)),
             catalogItem("window.visualEffectDesigner", windowMenuLabel(VisualEffectDesignerWindow::WINDOW_NAME))
         }),
-        menuSubmenu("Terrain", {
+        menuSubmenu(editorTr("Terrain", "Ландшафт"), {
             catalogItem("window.terrain", windowMenuLabel(TerrainEditWindow::WINDOW_NAME)),
             catalogItem("window.noiseGraph", windowMenuLabel(NoiseGraphWindow::WINDOW_NAME)),
             catalogItem("window.voxelVolume", windowMenuLabel(VoxelEditWindow::WINDOW_NAME)),
             catalogItem("window.voxelSlice", windowMenuLabel(VoxelSliceView::WINDOW_NAME))
         }),
         catalogItem("window.inputActions", windowMenuLabel(InputActionsWindow::WINDOW_NAME)),
-        menuSubmenu("AI", {
+        menuSubmenu(editorTr("AI", "ИИ"), {
             catalogItem("window.navigation", windowMenuLabel(NavigationWindow::WINDOW_NAME))
         }),
-        menuSubmenu("Rendering", {
+        menuSubmenu(editorTr("Rendering", "Рендер"), {
             catalogItem("window.lighting", windowMenuLabel(LightingWindow::WINDOW_NAME))
         }),
-        menuSubmenu("Assets", {
+        menuSubmenu(editorTr("Assets", "Ассеты"), {
             catalogItem("window.missingAssets", windowMenuLabel(MissingAssetsWindow::WINDOW_NAME)),
             catalogItem("window.assetReferences", windowMenuLabel(AssetReferencesWindow::WINDOW_NAME)),
             catalogItem("window.graphEditor", windowMenuLabel(GraphEditorWindow::WINDOW_NAME))
         }),
-        menuSubmenu("Analysis", {
+        menuSubmenu(editorTr("Analysis", "Анализ"), {
             catalogItem("window.profiler", windowMenuLabel(ProfilerWindow::WINDOW_NAME)),
             catalogItem("window.frameDebugger", windowMenuLabel(FrameDebuggerWindow::WINDOW_NAME)),
             catalogItem("window.systems", windowMenuLabel(SystemsWindow::WINDOW_NAME)),
@@ -1004,18 +1053,18 @@ editor::PlatformMenuModel editor::App::buildMenuModel(){
         menuSubmenu("MCP", {
             catalogItem("window.mcpActivity", windowMenuLabel(mcp::McpActivityWindow::WINDOW_NAME))
         }),
-        menuSubmenu("Version Control", {
+        menuSubmenu(editorTr("Version Control", "Контроль версий"), {
             catalogItem("window.vcs.commit", "Commit", vcsUi->isWindowOpen(vcs::VcsUi::COMMIT_WINDOW)),
             catalogItem("window.vcs.history", "History", vcsUi->isWindowOpen(vcs::VcsUi::HISTORY_WINDOW)),
             catalogItem("window.vcs.sceneDiff", "Scene Diff", vcsUi->isWindowOpen(vcs::VcsUi::SCENE_DIFF_WINDOW)),
             catalogItem("window.vcs.conflicts", "Conflicts", vcsUi->isWindowOpen(vcs::VcsUi::CONFLICTS_WINDOW))
         }),
         menuSeparator(),
-        menuSubmenu("Layouts", layoutMenuItems()),
+        menuSubmenu(editorTr("Layouts", "Раскладки"), layoutMenuItems()),
         catalogItem("window.detachableWindows", "Detachable Windows", AppSettings::getMultiViewportEnabled())
     }));
 
-    menu.menus.push_back(menuSubmenu("Help", {
+    menu.menus.push_back(menuSubmenu(editorTr("Help", "Справка"), {
         catalogItem("help.about"),
         menuSeparator(),
         catalogItem("help.documentation"),
@@ -1837,7 +1886,7 @@ void editor::App::showImGuiMenu(const PlatformMenuModel& menu){
         for (const PlatformMenuItem& topLevel : menu.menus) {
             if (ImGui::BeginMenu(topLevel.label.c_str(), topLevel.enabled)) {
                 // Paste reflects what another editor instance or application copied
-                if (topLevel.label == "Edit" && ImGui::IsWindowAppearing()) {
+                if (topLevel.label == editorTr("Edit", "Правка") && ImGui::IsWindowAppearing()) {
                     EntityClipboard::refresh();
                 }
                 if (ImGui::IsWindowAppearing()) validateScriptMenus(topLevel);
