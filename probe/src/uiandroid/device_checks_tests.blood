@@ -1,0 +1,692 @@
+/// Android device and screencap verification checks (replacing `pkg/ui/android/tests/*.sh`),
+/// backed by `pkg/xml` and `pkg/image` with no external ImageMagick dependency.
+///
+/// Unit tests (XML, real PNG fixtures, env-gate validation, and stub `adb`) always run.
+/// Manual live checks are opt-in via environment variables (pass `BLOOD_NO_VERDICT_CACHE=1`
+/// when re-running against fresh captures or a live emulator):
+///
+/// - Reverse-Tab (disposable emulator; Name=`Studio` right before Password, focus Password):
+///   `BLOOD_NO_VERDICT_CACHE=1 BLOOD_ANDROID_REVERSE_TAB=1 ANDROID_SERIAL=emulator-5554 \`
+///   `  blood test -k 'live reverse-tab' pkg/ui/android/device_checks_tests.blood`
+/// - Blending (1080x2400 screencaps; `LINEAR` optional; +-1 tolerance for Vulkan/Android rounding):
+///   `BLOOD_NO_VERDICT_CACHE=1 BLOOD_ANDROID_BLENDING_ENCODED=enc.png \`
+///   `  BLOOD_ANDROID_BLENDING_LINEAR=lin.png \`
+///   `  blood test -k 'live blending' pkg/ui/android/device_checks_tests.blood`
+/// - Surface modes (API 36+; `BloodView` over `#5090d0` `RGB_565` `SurfaceView`, `(100, 1400)`
+///   unpainted; `surf-<mode>.{png,txt}` with `"format=" + format + " z=" + getCompositionOrder()`
+///   for `linear`, `encoded`, `linear-overlay`, and `encoded-overlay`):
+///   `BLOOD_NO_VERDICT_CACHE=1 BLOOD_ANDROID_SURFACE_DIR=/path/to/caps \`
+///   `  blood test -k 'live surface-modes' pkg/ui/android/device_checks_tests.blood`
+namespace ui.android_tests
+
+priv const DC_MAX_PNG_BYTES: u64 = 64u64 * 1024u64 * 1024u64
+priv const DC_MAX_LOG_BYTES: u64 = 1024u64 * 1024u64
+priv const DC_MAX_DUMP_BYTES: u64 = 16u64 * 1024u64 * 1024u64
+priv const DC_MAX_SMALL_OUT_BYTES: u64 = 64u64 * 1024u64
+priv const DC_MAX_XML_ATTRS: u64 = 4096u64
+priv const DC_MAX_XML_DEPTH: u64 = 1024u64
+priv const DC_REVERSE_TAB_CMD: str =
+    "input keycombination SHIFT_LEFT TAB; input keyevent MOVE_END DPAD_RIGHT; input text Q"
+
+priv const DC_ADB_ENV_KEYS: [str; 21] = [
+    "PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "TMP", "TEMP",
+    "SystemRoot", "SystemDrive", "WINDIR", "PATHEXT", "COMSPEC", "USERPROFILE", "LOCALAPPDATA",
+    "ANDROID_ADB_SERVER_PORT", "ADB_SERVER_SOCKET", "ADB_VENDOR_KEYS", "ANDROID_VENDOR_KEYS",
+    "ANDROID_SDK_HOME", "ANDROID_USER_HOME", "XDG_RUNTIME_DIR",
+]
+
+@derive(Eq, Show)
+priv struct DcError { priv message: str }
+
+@derive(Copy)
+priv struct DcSwatch { priv x: u32, priv y: u32, priv r: u8, priv g: u8, priv b: u8 }
+
+priv const DC_ENCODED_SWATCHES: [DcSwatch; 4] = [
+    DcSwatch { x: 230u32, y: 240u32, r: 128u8, g: 128u8, b: 128u8 }, // 50% black on white
+    DcSwatch { x: 700u32, y: 240u32, r: 117u8, g: 117u8, b: 117u8 }, // 38% white on #202020
+    DcSwatch { x: 220u32, y: 430u32, r: 224u8, g: 224u8, b: 224u8 }, // 1px 12% black rule on white
+    DcSwatch { x: 250u32, y: 680u32, r: 40u8, g: 72u8, b: 104u8 },    // 50% black over #5090d0
+]
+
+priv const DC_LINEAR_SWATCHES: [DcSwatch; 4] = [
+    DcSwatch { x: 230u32, y: 240u32, r: 188u8, g: 188u8, b: 188u8 },
+    DcSwatch { x: 700u32, y: 240u32, r: 167u8, g: 167u8, b: 167u8 },
+    DcSwatch { x: 220u32, y: 430u32, r: 241u8, g: 241u8, b: 241u8 },
+    DcSwatch { x: 250u32, y: 680u32, r: 57u8, g: 104u8, b: 152u8 },
+]
+
+priv struct DcSurfaceCase { priv mode: str, priv format: i32, priv z: i32, priv expected: [u8; 3] }
+
+/// SurfaceHolder reports `RGB_565` (4) by default or `TRANSLUCENT` (-3).
+priv const DC_SURFACE_CASES: [DcSurfaceCase; 4] = [
+    DcSurfaceCase { mode: "linear", format: 4i32, z: -2i32, expected: [0x00u8, 0x00u8, 0x00u8] },
+    DcSurfaceCase { mode: "encoded", format: 4i32, z: -2i32, expected: [0x00u8, 0x00u8, 0x00u8] },
+    DcSurfaceCase {
+        mode: "linear-overlay", format: -3i32, z: -1i32, expected: [0x52u8, 0x92u8, 0xceu8],
+    },
+    DcSurfaceCase {
+        mode: "encoded-overlay", format: -3i32, z: -1i32, expected: [0x52u8, 0x92u8, 0xceu8],
+    },
+]
+
+/// Reads an optional live-gate env var: unset returns `None`; empty, NUL, or non-UTF-8 fails
+/// loudly so misconfigured manual runs never silently skip.
+priv fn dc_read_gate_env(name: str) -> Option<str> needs { std.sys.Env } fails { DcError } {
+    let got = std.sys.Env.var_strict(name) catch {
+        std.Malformed { .. } => fail DcError { message: "$name is not valid UTF-8" },
+    }
+    let .Some(val) = got else { return .None }
+    if val.is_empty() { fail DcError { message: "$name must not be empty" } }
+    if std.text.find_byte_in(val, 0u64, val.len(), 0u8) < val.len() {
+        fail DcError { message: "$name must not contain NUL bytes" }
+    }
+    .Some(val)
+}
+
+/// Validates `ANDROID_SERIAL`: required, non-empty, printable non-whitespace ASCII, no leading `-`.
+priv fn dc_validate_serial(raw: Option<std.bytes.Bytes>) -> str fails { DcError } {
+    let .Some(bytes) = raw else {
+        fail DcError { message: "ANDROID_SERIAL: select the test emulator" }
+    }
+    if bytes.is_empty() { fail DcError { message: "ANDROID_SERIAL: select the test emulator" } }
+    let serial = bytes.to_str() catch {
+        std.Malformed { .. } => fail DcError { message: "ANDROID_SERIAL is not valid UTF-8" },
+    }
+    if serial.byte(0u64) == '-' {
+        fail DcError { message: "ANDROID_SERIAL must not start with '-'" }
+    }
+    for i in 0u64..serial.len() {
+        let b = serial.byte(i)
+        if b < 0x21u8 || b > 0x7eu8 {
+            fail DcError {
+                message: "ANDROID_SERIAL must contain only printable ASCII without spaces",
+            }
+        }
+    }
+    serial
+}
+
+priv fn dc_node_is_focused_studio_q(token: xml.Token, buf: [u8]) -> bool {
+    let .Some(focused) = token.attr_qualified(buf, "focused") else { return false }
+    let .Some(text) = token.attr_qualified(buf, "text") else { return false }
+    focused.value(buf) == "true" && text.value(buf) == "StudioQ"
+}
+
+/// Scans a `uiautomator dump` once with `xml.Scanner`, stopping at the closing `</hierarchy>` tag
+/// (ignoring trailing status text such as `UI hierchary dumped to: /dev/tty`), and verifies a
+/// `<node>` inside `<hierarchy>` has exact qualified `focused="true"` and `text="StudioQ"`.
+priv fn dc_check_reverse_tab_xml(raw: [u8]) fails { DcError } {
+    let s = xml.Scanner.with_options(xml.Options {
+        max_token_bytes: DC_MAX_DUMP_BYTES,
+        max_attributes: DC_MAX_XML_ATTRS,
+        max_buffer_bytes: DC_MAX_DUMP_BYTES,
+        reject_duplicate_attrs: true,
+    })
+    s.try_push(raw) catch { e => fail DcError { message: "Malformed uiautomator XML: $e" } }
+    s.finish()
+    // xml.Scanner does not match start/end tags; track open qualified-name spans into s.buffer()
+    // (stable because try_push is called once before finish and next never compacts).
+    let open: Vec<(u64, u64)> = Vec.new()
+    let found = false
+    loop {
+        let step = s.next() catch { e => fail DcError { message: "Malformed uiautomator XML: $e" } }
+        let .Token { token } = step else {
+            fail DcError { message: "Expected </hierarchy> in uiautomator dump" }
+        }
+        let buf = s.buffer()
+        let qname = token.qualified(buf)
+        match token.kind {
+            .StartTag => {
+                if open.is_empty() {
+                    if !std.bytes.eq(qname, b"hierarchy") {
+                        fail DcError { message: "Malformed uiautomator XML: expected <hierarchy>" }
+                    }
+                } else if std.bytes.eq(qname, b"node") && dc_node_is_focused_studio_q(token, buf) {
+                    found = true
+                }
+                if open.len() >= DC_MAX_XML_DEPTH {
+                    fail DcError {
+                        message: "Malformed uiautomator XML: nesting exceeds $DC_MAX_XML_DEPTH",
+                    }
+                }
+                open.push((token.name_start, token.name_end))
+            },
+            .EmptyTag => {
+                if open.is_empty() {
+                    if std.bytes.eq(qname, b"hierarchy") {
+                        fail DcError { message: "Expected StudioQ in the focused name field" }
+                    }
+                    fail DcError { message: "Malformed uiautomator XML: expected <hierarchy>" }
+                }
+                if std.bytes.eq(qname, b"node") && dc_node_is_focused_studio_q(token, buf) {
+                    found = true
+                }
+            },
+            .EndTag => {
+                let top = open.pop() catch {
+                    std.NotFound { .. } => {
+                        fail DcError { message: "Malformed uiautomator XML: unexpected end tag" }
+                    },
+                }
+                if !std.bytes.eq(buf[top.0..top.1], qname) {
+                    fail DcError { message: "Malformed uiautomator XML: mismatched closing tag" }
+                }
+                if open.is_empty() {
+                    if found { return }
+                    fail DcError { message: "Expected StudioQ in the focused name field" }
+                }
+            },
+            .Cdata => if open.is_empty() {
+                fail DcError { message: "Malformed uiautomator XML: CDATA outside <hierarchy>" }
+            },
+            _ => (),
+        }
+    }
+}
+
+priv fn dc_adb_env() -> Vec<str> needs { std.sys.Env } {
+    let casing = std.sys.EnvCase.host()
+    let out: Vec<str> = Vec.new()
+    for pair in std.sys.Env.vars() {
+        for allowed in DC_ADB_ENV_KEYS {
+            let eq = match casing {
+                .Exact => pair.0 == allowed,
+                .AsciiFold => std.text.eq_ignore_ascii_case(pair.0, allowed),
+            }
+            if eq { out.push("${pair.0}=${pair.1}"); break }
+        }
+    }
+    out.push("LC_ALL=C")
+    out.push("NO_COLOR=1")
+    out
+}
+
+priv fn dc_run_adb(adb: str, args: [str], env: [str], max_bytes: u64, label: str) -> Vec<u8>
+    needs { std.sys.Process }
+    fails { DcError }
+{
+    let cmd = std.sys.command(adb)
+    for a in args { std.sys.arg(mut cmd, a) }
+    let owned_env: Vec<str> = Vec.with_capacity(env.len())
+    for e in env { owned_env.push(e.clone()) }
+    cmd.env = .Some(owned_env)
+    let out = std.sys.run_bytes(cmd, max_bytes) catch {
+        std.sys.IoError { kind, .. } => fail DcError { message: "$label failed to start: $kind" },
+    }
+    if out.spawn is .Some(err) { fail DcError { message: "$label failed to start: ${err.kind}" } }
+    if out.truncated { fail DcError { message: "$label output exceeded $max_bytes bytes" } }
+    if out.timed_out { fail DcError { message: "$label timed out" } }
+    match out.status {
+        .Code { code: 0u8 } => out.stdout,
+        .Code { code } => {
+            let raw_err = std.text.from_utf8(out.stderr) ?? "non-UTF-8 stderr"
+            let detail = std.text.escape_term_hazards(raw_err.trim())
+            let suffix = if detail.is_empty() { "" } else { ": $detail" }
+            fail DcError { message: "$label exited with status $code$suffix" }
+        },
+        .Signal { number } => fail DcError { message: "$label terminated by signal $number" },
+        .Unknown => fail DcError { message: "$label exited with unknown status" },
+    }
+}
+
+priv fn dc_run_reverse_tab() needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { DcError } {
+    let serial = dc_validate_serial(std.sys.Env.var_bytes("ANDROID_SERIAL"))?
+    let flavor = std.path.host_flavor()
+    let .Some(adb) = std.sys.which_for(flavor, "adb", .BinaryOnly) else {
+        fail DcError { message: "adb not found on PATH" }
+    }
+    if !std.path.is_abs_in(flavor, adb) {
+        let shown = std.text.escape_term_hazards(adb)
+        fail DcError { message: "adb resolved to a non-absolute path: $shown" }
+    }
+    let env = dc_adb_env()
+    let shell_args = ["-s", serial.clone(), "shell", DC_REVERSE_TAB_CMD]
+    let _ = dc_run_adb(adb, shell_args, env.view_of(), DC_MAX_SMALL_OUT_BYTES, "adb shell")?
+    let dump_args = ["-s", serial, "exec-out", "uiautomator", "dump", "/dev/tty"]
+    let raw = dc_run_adb(
+        adb, dump_args, env.view_of(), DC_MAX_DUMP_BYTES, "adb exec-out uiautomator dump",
+    )?
+    let text = std.text.from_utf8(raw) catch {
+        std.Malformed { .. } => fail DcError { message: "uiautomator dump is not valid UTF-8" },
+    }
+    dc_check_reverse_tab_xml(text)?
+}
+
+/// Reads a regular PNG file without following symlinks, checks its format via `image.probe`, and
+/// decodes tightly packed RGBA8 pixels into `pixels` (reusing its capacity across calls).
+priv fn dc_decode_png(path: str, mut pixels: Vec<u8>) -> image.Header
+    needs { std.sys.Fs }
+    fails { DcError }
+{
+    let shown = std.text.escape_term_hazards(path)
+    if path.is_empty() || std.text.find_byte_in(path, 0u64, path.len(), 0u8) < path.len() {
+        fail DcError { message: "PNG path must be non-empty and free of NUL bytes" }
+    }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, DC_MAX_PNG_BYTES) catch {
+        std.sys.IoError { kind, .. } => fail DcError { message: "cannot read $shown: $kind" },
+    }
+    let caps = image.Caps.default()
+    let raw = bytes.view_of()
+    let .Some(probed) = image.probe(raw, caps) else {
+        fail DcError { message: "$shown: not a valid PNG" }
+    }
+    if probed.format != .Png {
+        fail DcError { message: "$shown: expected PNG, got ${probed.format}" }
+    }
+    pixels.clear()
+    image.decode_into(raw, caps, mut pixels) catch {
+        e => fail DcError { message: "$shown: PNG decode failed: $e" },
+    }
+}
+
+priv fn dc_sample_rgb(hdr: image.Header, pixels: [u8], x: u32, y: u32, shown: str) -> (u8, u8, u8)
+    fails { DcError }
+{
+    if x >= hdr.w || y >= hdr.h {
+        fail DcError { message: "$shown ($x,$y): outside PNG bounds ${hdr.w}x${hdr.h}" }
+    }
+    let off = (y.to_u64() * hdr.w.to_u64() + x.to_u64()) * 4u64
+    (pixels[off], pixels[off + 1u64], pixels[off + 2u64])
+}
+
+priv fn dc_channel_near(got: u8, want: u8) -> bool {
+    if got >= want { got - want <= 1u8 } else { want - got <= 1u8 }
+}
+
+priv fn dc_check_blending_file(path: str, swatches: [DcSwatch], mut pixels: Vec<u8>)
+    needs { std.sys.Fs }
+    fails { DcError }
+{
+    let shown = std.text.escape_term_hazards(path)
+    let hdr = dc_decode_png(path, mut pixels)?
+    let view = pixels.view_of()
+    for sw in swatches {
+        let (r, g, b) = dc_sample_rgb(hdr, view, sw.x, sw.y, shown)?
+        if !dc_channel_near(r, sw.r) || !dc_channel_near(g, sw.g) || !dc_channel_near(b, sw.b) {
+            let want = "${sw.r} ${sw.g} ${sw.b}"
+            fail DcError { message: "$shown (${sw.x},${sw.y}): expected $want, got $r $g $b" }
+        }
+    }
+}
+
+priv fn dc_check_blending(encoded: str, linear: Option<str>)
+    needs { std.sys.Fs }
+    fails { DcError }
+{
+    let pixels: Vec<u8> = Vec.new()
+    dc_check_blending_file(encoded, DC_ENCODED_SWATCHES, mut pixels)?
+    if linear is .Some(lin) {
+        dc_check_blending_file(lin, DC_LINEAR_SWATCHES, mut pixels)?
+    }
+}
+
+priv fn dc_check_surface_modes(dir_arg: str) -> Vec<str> needs { std.sys.Fs } fails { DcError } {
+    let shown_dir = std.text.escape_term_hazards(dir_arg)
+    let dir = std.sys.Fs.resolve(dir_arg) catch {
+        std.sys.IoError { kind, .. } => {
+            fail DcError { message: "cannot resolve $shown_dir: $kind" }
+        },
+    }
+    let st = std.sys.Fs.lstat(dir) catch {
+        std.sys.IoError { kind, .. } => fail DcError { message: "cannot stat $shown_dir: $kind" },
+    }
+    if !(st.kind is .Dir) { fail DcError { message: "not a directory: $shown_dir" } }
+    let pixels: Vec<u8> = Vec.new()
+    let matched: Vec<str> = Vec.new()
+    for c in DC_SURFACE_CASES {
+        let txt_name = "surf-${c.mode}.txt"
+        let txt_path = std.path.join(dir, txt_name)
+        let txt_bytes = std.sys.Fs.read_regular_bounded_nofollow(txt_path, DC_MAX_LOG_BYTES) catch {
+            std.sys.IoError { kind, .. } => {
+                let shown = std.text.escape_term_hazards(txt_path)
+                fail DcError { message: "cannot read $shown: $kind" }
+            },
+        }
+        let log_text = txt_bytes.to_str() catch {
+            std.Malformed { .. } => fail DcError { message: "$txt_name is not valid UTF-8" },
+        }
+        let needle = "format=${c.format} z=${c.z}"
+        let hit = false
+        for raw_line in log_text.split("\n") {
+            if raw_line.contains(needle) {
+                let n = raw_line.len()
+                let end = if raw_line.ends_with("\r") { n - 1u64 } else { n }
+                let trimmed = raw_line[0u64..end].clone()
+                matched.push(std.text.escape_term_hazards(trimmed))
+                hit = true
+            }
+        }
+        if !hit { fail DcError { message: "${c.mode}: missing '$needle' in $txt_name" } }
+        let png_path = std.path.join(dir, "surf-${c.mode}.png")
+        let hdr = dc_decode_png(png_path, mut pixels)?
+        let shown_png = std.text.escape_term_hazards(png_path)
+        let (r, g, b) = dc_sample_rgb(hdr, pixels.view_of(), 100u32, 1400u32, shown_png)?
+        let got: [u8; 3] = [r, g, b]
+        if !std.bytes.eq(got, c.expected) {
+            let want_hex = std.enc.hex_str_in(c.expected, .Upper)
+            let got_hex = std.enc.hex_str_in(got, .Upper)
+            fail DcError { message: "${c.mode}: expected $want_hex, got $got_hex" }
+        }
+    }
+    matched
+}
+
+priv fn dc_gate_reverse_tab() needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { DcError } {
+    let .Some(flag) = dc_read_gate_env("BLOOD_ANDROID_REVERSE_TAB")? else { return }
+    if flag != "1" { fail DcError { message: "BLOOD_ANDROID_REVERSE_TAB must be '1' when set" } }
+    dc_run_reverse_tab()?
+}
+
+priv fn dc_gate_blending() needs { std.sys.Env, std.sys.Fs } fails { DcError } {
+    let enc = dc_read_gate_env("BLOOD_ANDROID_BLENDING_ENCODED")?
+    let lin = dc_read_gate_env("BLOOD_ANDROID_BLENDING_LINEAR")?
+    match (enc, lin) {
+        (.None, .None) => (),
+        (.None, .Some(_)) => fail DcError {
+            message: "BLOOD_ANDROID_BLENDING_LINEAR requires BLOOD_ANDROID_BLENDING_ENCODED",
+        },
+        (.Some(e), l) => dc_check_blending(e, l)?,
+    }
+}
+
+priv fn dc_gate_surface_modes() -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { DcError } {
+    let .Some(dir) = dc_read_gate_env("BLOOD_ANDROID_SURFACE_DIR")? else { return [] }
+    dc_check_surface_modes(dir)?
+}
+
+priv fn dc_make_png(w: u32, h: u32, fill: u8, swatches: [DcSwatch], alpha: u8) -> Vec<u8>
+    fails { image.Error }
+{
+    let pixels: Vec<u8> = Vec.filled(w.to_u64() * h.to_u64() * 4u64, fill)
+    for sw in swatches {
+        let off = (sw.y.to_u64() * w.to_u64() + sw.x.to_u64()) * 4u64
+        pixels[off] = sw.r
+        pixels[off + 1u64] = sw.g
+        pixels[off + 2u64] = sw.b
+        pixels[off + 3u64] = alpha
+    }
+    image.png_encode(image.Image { w, h, pixels })?
+}
+
+test "android device checks: reverse-tab XML scanner, serial, and env gates" {
+    assert (try dc_validate_serial(.None)) is .Err(_)
+    for bad in ["", "-s", "emu 1", "emu\x1b"] {
+        assert (try dc_validate_serial(.Some(std.text.into_bytes(bad.clone())))) is .Err(_)
+    }
+    let bad_utf = std.bytes.Bytes.new()
+    bad_utf.push_byte(0xffu8)
+    assert (try dc_validate_serial(.Some(bad_utf))) is .Err(_)
+    assert dc_validate_serial(.Some(std.text.into_bytes("emulator-5554")))? == "emulator-5554"
+    assert dc_validate_serial(.Some(std.text.into_bytes("[::1]:5555")))? == "[::1]:5555"
+
+    assert (try dc_check_reverse_tab_xml(b"<hierarchy><node focused=\"true\" text=\"StudioQ\"/>"))
+        == .Err(DcError { message: "Expected </hierarchy> in uiautomator dump" })
+    let rejected: [str; 17] = [
+        "<hierarchy/>",
+        "<hierarchy></hierarchy><node focused=\"true\" text=\"StudioQ\"/>",
+        "<hierarchy><node2 focused=\"true\" text=\"StudioQ\"/></hierarchy>",
+        "<hierarchy><ns:node focused=\"true\" text=\"StudioQ\"/></hierarchy>",
+        "<hierarchy><node unfocused=\"true\" text=\"StudioQ\"/></hierarchy>",
+        "<hierarchy><node ns:focused=\"true\" text=\"StudioQ\"/></hierarchy>",
+        "<hierarchy><node focused=\"true\" mytext=\"StudioQ\"/></hierarchy>",
+        "<hierarchy><node focused=\"true\"/><node text=\"StudioQ\"/></hierarchy>",
+        "<hierarchy><!-- <node focused=\"true\" text=\"StudioQ\"/> --></hierarchy>",
+        "<hierarchy><![CDATA[<node focused=\"true\" text=\"StudioQ\"/>]]></hierarchy>",
+        "<hierarchy><node focused=\"true\" text=\"StudioQ\"/><node ",
+        "<hierarchy><node focused=\"true\" text=\"StudioQ\"></hierarchy>",
+        "<hierarchy><node focused=\"true\" text=\"StudioQ\"></other></hierarchy>",
+        "<hierarchy></node><node focused=\"true\" text=\"StudioQ\"/></hierarchy>",
+        "</hierarchy><hierarchy><node focused=\"true\" text=\"StudioQ\"/></hierarchy>",
+        "<other><hierarchy><node focused=\"true\" text=\"StudioQ\"/></hierarchy></other>",
+        "<![CDATA[x]]><hierarchy><node focused=\"true\" text=\"StudioQ\"/></hierarchy>",
+    ]
+    for sample in rejected {
+        assert (try dc_check_reverse_tab_xml(sample)) is .Err(_)
+    }
+    let repeated = std.text.with_capacity(120_100u64)
+    repeated.push("<hierarchy>")
+    for _ in 0u64..20_000u64 { repeated.push("<node ") }
+    repeated.push("</hierarchy>")
+    assert (try dc_check_reverse_tab_xml(repeated)) is .Err(_)
+
+    let deep = std.text.with_capacity(7_000u64)
+    deep.push("<hierarchy>")
+    for _ in 0u64..DC_MAX_XML_DEPTH { deep.push("<node>") }
+    assert (try dc_check_reverse_tab_xml(deep)) is .Err(e_dp)
+        && e_dp.message.contains("nesting exceeds")
+
+    let valid = "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>"
+    valid.push("<hierarchy rotation=\"0\"><node\n  text=\"Studio&#81;\"\n  focused=\"true\">")
+    valid.push("<node/></node></hierarchy>UI hierchary dumped to: /dev/tty\n")
+    assert (try dc_check_reverse_tab_xml(valid)) is .Ok(())
+
+    // Env gates fail loudly on empty, invalid, non-UTF-8, or incomplete values.
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test } {
+        assert (try dc_gate_reverse_tab()) is .Ok(())
+        assert (try dc_gate_blending()) is .Ok(())
+        assert (try dc_gate_surface_modes()) is .Ok(_)
+
+        for v in ["", "yes"] {
+            std.sys.Env.Test.set("BLOOD_ANDROID_REVERSE_TAB", v)
+            assert (try dc_gate_reverse_tab()) is .Err(_)
+        }
+        std.sys.Env.Test.set("BLOOD_ANDROID_REVERSE_TAB", "1")
+        assert (try dc_gate_reverse_tab()) is .Err(e) && e.message.contains("select the test")
+        std.sys.Env.Test.set("ANDROID_SERIAL", "")
+        assert (try dc_gate_reverse_tab()) is .Err(e2) && e2.message.contains("select the test")
+        std.sys.Env.Test.unset("BLOOD_ANDROID_REVERSE_TAB")
+
+        std.sys.Env.Test.set("BLOOD_ANDROID_BLENDING_LINEAR", "lin.png")
+        assert (try dc_gate_blending()) is .Err(e3)
+            && e3.message.contains("BLOOD_ANDROID_BLENDING_ENCODED")
+        std.sys.Env.Test.set("BLOOD_ANDROID_BLENDING_LINEAR", "")
+        assert (try dc_gate_blending()) is .Err(_)
+        std.sys.Env.Test.unset("BLOOD_ANDROID_BLENDING_LINEAR")
+        std.sys.Env.Test.set("BLOOD_ANDROID_BLENDING_ENCODED", "")
+        assert (try dc_gate_blending()) is .Err(_)
+        std.sys.Env.Test.set_bytes("BLOOD_ANDROID_BLENDING_ENCODED", [0xffu8])?
+        assert (try dc_gate_blending()) is .Err(_)
+
+        std.sys.Env.Test.set("BLOOD_ANDROID_SURFACE_DIR", "")
+        assert (try dc_gate_surface_modes()) is .Err(_)
+    }
+}
+
+test "android device checks: reverse-tab runs stub adb with scrubbed env" {
+    if std.os.windows() { return }
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let td = std.r#test.TempDir.with_prefix("ui-android-adb-t")?
+        defer td.close_quiet()
+        let root = td.path()
+        let log = std.path.join(root, "adb.log")
+        let adb = std.path.join(root, "adb")
+        let qlog = std.os.shell_quote(log)
+        let src = "#!/bin/sh\nset -eu\n"
+        src.push("printf 'SOCK=%s SER=%s SEC=%s LC=%s ARGS=%s\\n' ")
+        src.push("\"$${ADB_SERVER_SOCKET:-}\" \"$${ANDROID_SERIAL:-}\" ")
+        src.push("\"$${SECRET_TOKEN:-}\" \"$${LC_ALL:-}\" \"$$*\" >> ${qlog}\n")
+        src.push("if [ \"$$3\" = 'exec-out' ]; then\n")
+        src.push("  printf '<hierarchy><node focused=\"true\" text=\"StudioQ\"/></hierarchy>\\n'\n")
+        src.push("fi\n")
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(adb), .CreateNew, 0o700u32)?
+        let wrote = try std.sys.Fs.write_all(fd, src)
+        std.sys.Fs.close(move fd)?
+        assert wrote is .Ok(())
+
+        let sys_path = std.sys.Env.var("PATH") ?? "/usr/bin:/bin"
+        provide { std.sys.Env.Test } {
+            std.sys.Env.Test.set("PATH", "${root}:${sys_path}")
+            std.sys.Env.Test.set("BLOOD_ANDROID_REVERSE_TAB", "1")
+            std.sys.Env.Test.set("ANDROID_SERIAL", "emulator-5554")
+            std.sys.Env.Test.set("ADB_SERVER_SOCKET", "tcp:127.0.0.1:5037")
+            std.sys.Env.Test.set("SECRET_TOKEN", "nope")
+            assert (try dc_gate_reverse_tab()) is .Ok(())
+            let logged = std.sys.Fs.read_text(log)?
+            let want = "SOCK=tcp:127.0.0.1:5037 SER= SEC= LC=C ARGS=-s emulator-5554 shell"
+            assert logged.contains(want)
+            assert logged.contains("ARGS=-s emulator-5554 exec-out uiautomator dump /dev/tty")
+        }
+    }
+}
+
+test "android device checks: blending and surface-modes decode real PNGs via pkg/image" {
+    assert dc_channel_near(0u8, 0u8) && dc_channel_near(0u8, 1u8) && !dc_channel_near(0u8, 2u8)
+    assert dc_channel_near(255u8, 254u8) && !dc_channel_near(255u8, 253u8)
+
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let td = std.r#test.TempDir.with_prefix("ui-android-png-t")?
+        defer td.close_quiet()
+        let root = td.path()
+
+        // Independent fixture literals (not copied from DC_*_SWATCHES); +-1 on encoded (230,240).
+        let enc_sw: [DcSwatch; 4] = [
+            DcSwatch { x: 230u32, y: 240u32, r: 129u8, g: 127u8, b: 128u8 },
+            DcSwatch { x: 700u32, y: 240u32, r: 117u8, g: 117u8, b: 117u8 },
+            DcSwatch { x: 220u32, y: 430u32, r: 224u8, g: 224u8, b: 224u8 },
+            DcSwatch { x: 250u32, y: 680u32, r: 40u8, g: 72u8, b: 104u8 },
+        ]
+        let lin_sw: [DcSwatch; 4] = [
+            DcSwatch { x: 230u32, y: 240u32, r: 188u8, g: 188u8, b: 188u8 },
+            DcSwatch { x: 700u32, y: 240u32, r: 167u8, g: 167u8, b: 167u8 },
+            DcSwatch { x: 220u32, y: 430u32, r: 241u8, g: 241u8, b: 241u8 },
+            DcSwatch { x: 250u32, y: 680u32, r: 57u8, g: 104u8, b: 152u8 },
+        ]
+        let bad_lin_sw: [DcSwatch; 4] = [
+            lin_sw[0u64], lin_sw[1u64], lin_sw[2u64],
+            DcSwatch { x: 250u32, y: 680u32, r: 59u8, g: 104u8, b: 152u8 },
+        ]
+        let enc_png = dc_make_png(701u32, 681u32, 255u8, enc_sw, 255u8)?
+        // Non-opaque alpha exercises RGBA8 PNG encoding/decoding.
+        let lin_png = dc_make_png(701u32, 681u32, 0u8, lin_sw, 200u8)?
+        let bad_lin_png = dc_make_png(701u32, 681u32, 0u8, bad_lin_sw, 200u8)?
+        let small_png = dc_make_png(100u32, 100u32, 255u8, [], 255u8)?
+        let bad_sw = [DcSwatch { x: 230u32, y: 240u32, r: 130u8, g: 128u8, b: 128u8 }]
+        let bad_png = dc_make_png(701u32, 681u32, 255u8, bad_sw, 255u8)?
+
+        let enc = std.path.join(root, "enc.png")
+        let lin = std.path.join(root, "lin.png")
+        let bad_lin = std.path.join(root, "bad-lin.png")
+        let small = std.path.join(root, "small.png")
+        let frag = std.path.join(root, "frag.png")
+        let ppm = std.path.join(root, "not.png")
+        let bad = std.path.join(root, if std.os.windows() { "bad.png" } else { "bad\x1b.png" })
+        std.sys.Fs.write_atomic(enc, enc_png.view_of())?
+        std.sys.Fs.write_atomic(lin, lin_png.view_of())?
+        std.sys.Fs.write_atomic(bad_lin, bad_lin_png.view_of())?
+        std.sys.Fs.write_atomic(small, small_png.view_of())?
+        // 24-byte PNG prefix fragment and valid PPM must both be rejected.
+        std.sys.Fs.write_atomic(frag, enc_png.view_of()[0u64..24u64])?
+        std.sys.Fs.write_atomic(ppm, b"P6\n1 1\n255\n\x00\x00\x00")?
+        std.sys.Fs.write_atomic(bad, bad_png.view_of())?
+
+        assert (try dc_check_blending(enc, .Some(lin.clone()))) is .Ok(())
+        assert (try dc_check_blending(enc, .Some(bad_lin))) is .Err(e_bl)
+            && e_bl.message.contains("expected 57 104 152, got 59 104 152")
+        assert (try dc_check_blending(small, .None)) is .Err(e_sm)
+            && e_sm.message.contains("outside PNG bounds 100x100")
+        assert (try dc_check_blending(frag, .None)) is .Err(e_fr)
+            && e_fr.message.contains("not a valid PNG")
+        assert (try dc_check_blending(ppm, .None)) is .Err(e_pp)
+            && e_pp.message.contains("expected PNG")
+        assert (try dc_check_blending(bad, .None)) is .Err(e_bd)
+            && e_bd.message.contains("expected 128 128 128, got 130 128 128")
+            && !e_bd.message.contains("\x1b")
+
+        // Surface modes: all 4 cases pass, ESC in matching log line is escaped.
+        let sdir = std.path.join(root, "surf")
+        std.sys.Fs.make_dir_all(sdir)?
+        let black_sw = [DcSwatch { x: 100u32, y: 1400u32, r: 0u8, g: 0u8, b: 0u8 }]
+        let blue_sw = [DcSwatch { x: 100u32, y: 1400u32, r: 0x52u8, g: 0x92u8, b: 0xceu8 }]
+        let black_png = dc_make_png(101u32, 1401u32, 255u8, black_sw, 255u8)?
+        let blue_png = dc_make_png(101u32, 1401u32, 255u8, blue_sw, 255u8)?
+        let surf_specs: [(str, str, bool); 4] = [
+            ("linear", "format=4 z=-2", true),
+            ("encoded", "format=4 z=-2", true),
+            ("linear-overlay", "format=-3 z=-1", false),
+            ("encoded-overlay", "format=-3 z=-1", false),
+        ]
+        for sp in surf_specs {
+            let txt = "noise\n${sp.1} \x1b[31mok\n"
+            std.sys.Fs.write_atomic(std.path.join(sdir, "surf-${sp.0}.txt"), txt)?
+            let data = if sp.2 { black_png.view_of() } else { blue_png.view_of() }
+            std.sys.Fs.write_atomic(std.path.join(sdir, "surf-${sp.0}.png"), data)?
+        }
+        let lines = dc_check_surface_modes(sdir)?
+        assert lines.len() == 4u64
+        for l in lines { assert !l.contains("\x1b") }
+
+        // Pixel mismatch formats uppercase hex.
+        let wrong_sw = [DcSwatch { x: 100u32, y: 1400u32, r: 1u8, g: 2u8, b: 3u8 }]
+        let wrong_png = dc_make_png(101u32, 1401u32, 255u8, wrong_sw, 255u8)?
+        let lin_surf_png = std.path.join(sdir, "surf-linear.png")
+        std.sys.Fs.write_atomic(lin_surf_png, wrong_png.view_of())?
+        assert (try dc_check_surface_modes(sdir)) is .Err(e_px)
+            && e_px.message.contains("linear: expected 000000, got 010203")
+        std.sys.Fs.write_atomic(lin_surf_png, black_png.view_of())?
+
+        // Missing format/z line fails closed.
+        let lin_txt = std.path.join(sdir, "surf-linear.txt")
+        std.sys.Fs.write_atomic(lin_txt, "format=99 z=0\n")?
+        assert (try dc_check_surface_modes(sdir)) is .Err(e_lg)
+            && e_lg.message.contains("missing 'format=4 z=-2'")
+
+        // Symlinked PNG and log are rejected without following.
+        if !std.os.windows() {
+            let link_png = std.path.join(root, "link.png")
+            std.sys.Fs.symlink(lin, link_png)?
+            assert (try dc_check_blending(link_png, .None)) is .Err(e_lp)
+                && e_lp.message.contains("cannot read")
+
+            let real_txt = std.path.join(root, "real.txt")
+            std.sys.Fs.write_atomic(real_txt, "format=4 z=-2\n")?
+            std.sys.Fs.remove(lin_txt)?
+            std.sys.Fs.symlink(real_txt, lin_txt)?
+            assert (try dc_check_surface_modes(sdir)) is .Err(e_lt)
+                && e_lt.message.contains("cannot read")
+        }
+    }
+}
+
+test "android device checks: live reverse-tab (opt-in via BLOOD_ANDROID_REVERSE_TAB=1)" {
+    let ok = provide {
+        std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio,
+    } {
+        match try dc_gate_reverse_tab() {
+            .Ok(()) => true,
+            .Err(e) => {
+                std.sys.Stdio.eprintln(std.text.escape_term_hazards(e.message))
+                false
+            },
+        }
+    }
+    assert ok
+}
+
+test "android device checks: live blending (opt-in via BLOOD_ANDROID_BLENDING_ENCODED)" {
+    let ok = provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio } {
+        match try dc_gate_blending() {
+            .Ok(()) => true,
+            .Err(e) => {
+                std.sys.Stdio.eprintln(std.text.escape_term_hazards(e.message))
+                false
+            },
+        }
+    }
+    assert ok
+}
+
+test "android device checks: live surface-modes (opt-in via BLOOD_ANDROID_SURFACE_DIR)" {
+    let ok = provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio } {
+        match try dc_gate_surface_modes() {
+            .Ok(lines) => {
+                for l in lines { std.sys.Stdio.write_out("$l\n")? }
+                true
+            },
+            .Err(e) => {
+                std.sys.Stdio.eprintln(std.text.escape_term_hazards(e.message))
+                false
+            },
+        }
+    }
+    assert ok
+}
