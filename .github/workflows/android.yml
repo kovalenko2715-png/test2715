@@ -52,7 +52,9 @@ jobs:
           mkdir -p build
           blood build bloodforge.main --emit cdylib --target android-arm64 -o build/libapp.so
           file build/libapp.so
-          llvm-nm -D --defined-only build/libapp.so | grep -E 'ANativeActivity_onCreate|blood_android_(open|close|event|snapshot)'
+          NDK_LLVM_NM="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          test -x "$NDK_LLVM_NM"
+          "$NDK_LLVM_NM" -D --defined-only build/libapp.so | grep -E 'ANativeActivity_onCreate|blood_android_(open|close|event|snapshot)'
 
       - name: Package aligned APK
         run: bash scripts/build-android-apk.sh
