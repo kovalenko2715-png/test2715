@@ -1,0 +1,34 @@
+// /home/runner/.cache/blood/v1/pkgs/c34e02f4634a8549b322a9b78ea69443089e67f3179f0afd1a7b05e53458feb2/field/input.blood — pub struct ui.TextField
+pub accepts(self, displayed_rev: u64, change: FieldChange) -> bool
+pub apply_change(mut self, change: FieldChange) -> FieldAction
+pub drag(mut self, at: u64)
+pub key(mut self, ev: ui.engine.HostEvent) -> FieldAction  // HostEvent's primary bit is Command on macOS and Control on Linux/Windows.
+pub press(mut self, at: u64, x: f32, extend: bool, ns: u64)  // `at` is a byte offset returned by `hit`.
+pub release(mut self)
+
+// /home/runner/.cache/blood/v1/pkgs/c34e02f4634a8549b322a9b78ea69443089e67f3179f0afd1a7b05e53458feb2/field/layout.blood — pub struct ui.TextField
+pub append_stops(self, mut out: Vec<ui.authority.GlyphStop>) -> u32  // Copy only a measured committed line.
+pub byte_x(self, byte: u64) -> Option<f32>  // Returns the x offset (in points from the left edge of the unpadded text viewport) for committed byte offset `byte`, or `.None` when the line needs shaping, has no measured stops, or has active IME marked text.
+pub caret_x(self) -> f32
+pub hit(self, x: f32) -> u64  // x is in points from the left edge of the unpadded text viewport.
+pub ime_cursor(self, viewport: ui.Rect) -> ui.ImeCursor  // AppKit locates marked text relative to the original UTF-16 replacement range.
+pub layout(mut self, host: u64, font: FieldFont, width: f32) needs { ui.WindowHost }  // Shapes only on changes, then reveals the moving end, leaving some context for the next keystroke.
+pub paint(self, mut fb: ui.engine.FrameBuffers, mut bytes: Vec<u8>, viewport: ui.Rect, placeholder: str, ink: FieldInk, focus: FieldFocus)  // Paint into an unpadded viewport.
+
+// /home/runner/.cache/blood/v1/pkgs/c34e02f4634a8549b322a9b78ea69443089e67f3179f0afd1a7b05e53458feb2/field/field.blood — pub struct ui.TextField
+pub blur(mut self)
+pub commit(mut self, text: str, ns: u64) -> FieldAction  // Insert typed text or a whole IME commit, never just its first scalar.
+pub commit_ime(mut self, text: str, ns: u64) -> FieldAction  // Commit an IME replacement as its own undo step, even when it is a single grapheme or transient composition lived in window ephemera rather than `marked_line`.
+pub cut(mut self) -> FieldAction  // Call only after the host successfully copies `selected()` to the clipboard.
+pub paste(mut self, text: str) -> FieldAction  // A paste is a single undo step, even if it contains only one character.
+pub preedit(mut self, text: str, start: u64, end: u64)
+pub select(mut self, anchor: u64, caret: u64)  // Arbitrary caller offsets, including those inside a surrogate's UTF-8 encoding or an emoji sequence, snap down before any slice is taken.
+pub select_all(mut self)
+pub selected(self) -> str
+pub set(mut self, text: str)  // Reset is a new document.
+pub unmark(mut self)
+
+// /home/runner/.cache/blood/v1/pkgs/c34e02f4634a8549b322a9b78ea69443089e67f3179f0afd1a7b05e53458feb2/field/host.blood — pub struct ui.TextField
+pub describe(self, mut sh: ui.Window, id: u64, label: str, r: ui.Rect, focused: bool)  // Stage a native editable-text node alongside the normal shell frame.
+pub handle(mut self, host: u64, ev: ui.engine.HostEvent) -> FieldAction needs { ui.WindowHost }  // Call for the focused field before form shortcuts.
+pub pointer_event(mut self, viewport: ui.Rect, ev: ui.engine.HostEvent) -> bool  // Press, shift-press, motion with capture and release share the line map.

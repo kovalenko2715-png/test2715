@@ -1,0 +1,52 @@
+pub fn ui.View.field<Msg>(mut v: View<Msg>, key: str, label: str, value: str, spec: ui.FieldSpec, send: |move str| -> Msg)
+Declares a single-line text field backed by a plain `str` with engine-held `TextField` state
+(caret, selection, undo/redo history, and revision) keyed by `ui.Id`. Emits the updated value
+only when the text changes; pure selection and caret updates stay internal to the engine.
+Accepts bare `fn` pointers as well as inline and capturing closures.
+
+pub struct ui.FieldSpec
+Flat `Copy` layout and styling descriptor passed to [[View.field]] and [[View.text_field]].
+
+Defaults match single-line field defaults (`Fill` x `Fixed(34.0)`, `StyleId.none()`,
+font inherited from `style` or `Font.body()` when `style` is unset).
+Members:
+  w: Sizing
+  h: Sizing
+  font: std.Option<Font>  // Explicit font override; `.None` uses `style`'s font (or `ui.Font.body()` when unset).
+  style: StyleId
+  top_inset: f32  // Scrollable top inset (pt) above a multiline platform field's resting text rect.
+  scroll_y: f32  // Vertical scroll offset (pt, >= 0) applied when the scene paints a multiline platform field.
+  swipe_dismiss: bool  // Dismiss the focused multiline platform editor on a downward swipe at scroll top.
+  follow_caret: bool  // Keep the caret visible (2 px margin) on user edits and stop on user vertical drag.
+  smooth_ime_step: bool  // Smooth unanimated docked IME height steps (0.5 < |step| <= 80 dp) while focused.
+
+pub struct ui.TextField
+Members:
+  read_only: bool
+  ended_preedit: bool
+  value: str
+  rev: u64
+  selection: ui.doc.Selection
+  marked_line: str  // Display-only replacement for the selected range, with its own IME clause.
+  marked: ui.doc.Selection
+  clause: ui.doc.Selection
+  undo_stack: FieldStack
+  redo_stack: FieldStack
+  group: FieldEdit
+  last_edit_ns: u64
+  pointer: FieldPointer
+  line: FieldLine
+
+pub fn ui.View.button<Msg>(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg)
+A button that sends `msg` when a press is released over it, or on Enter or Space while it has focus.
+
+pub fn ui.View.text<Msg>(mut v: ui.View<Msg>, key: str, text: str, style: ui.StyleId)
+Text styled by `style` (reading `font` from the interned `ui.Style`), as wide as the container
+lets it be: narrower than one line, it wraps. Pass `ui.StyleId.none()` for plain body text.
+
+pub fn ui.View.scroll<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+Declares a scoped scrollable vertical column.
+error: not found: definition `ui.TextChange` — branch main has no such definition
+pub fn ui.View.field<Msg>(mut v: View<Msg>, key: str, label: str, value: str, spec: ui.FieldSpec, send: |move str| -> Msg)
+pub struct ui.FieldSpec
+pub fn ui.View.scroll<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box, body: |mut ui.View<Msg>| -> ())
