@@ -1,0 +1,45 @@
+Blood guide
+package.blood:
+Package { name: "app" }
+src/app.blood:
+namespace app
+@derive(Copy)
+pub struct Point { x: i64, y: i64 }
+@derive(Copy)
+pub enum Shape { Dot, Line { a: Point, b: Point } }
+pub fn area(s: Shape) -> i64 {
+    match s {
+        Shape.Line { a, b } => (b.x - a.x) * (b.y - a.y),
+        Shape.Dot => 0,
+    }
+}
+pub fn checked(n: i64) -> i64 fails { std.Malformed } {
+    if n < 0 { fail std.Malformed { at: 0 } }
+    n
+}
+test "shapes" {
+    let p = Point { x: 1, y: 2 }
+    let s = Shape.Line { a: p, b: Point { x: 5, y: 6 } }
+    let total = area(s)
+    total = total + checked(2)?
+    assert total == 18
+    assert area(Shape.Dot) == 0
+}
+
+Workflow (--read-only-store skips sync; test to iterate):
+  blood load . bind once
+  blood test [-k SUB] [TGT] --show-output,--list,--trace; dbg(x)
+  blood check [PATH|SYM...]; blood lint at end
+  blood show SYM... --sig,--callers,--expanded
+  blood map [--sig] [PATH|GLOB]
+5 core laws:
+  1. Ownership: params borrow; mut/move x: T (f(mut x)/f(move x)); `let` is mutable by default (no `let mut`).
+  2. Length: .len() not .len.
+  3. Failures: fn f() -> T needs { S } fails { E }; ?/??; try { f()? } catch { E{..}=>.. }; tests omit fails.
+  4. Effects: provide { std.sys.Host } { .. } at root (std.os.Libc separate).
+  5. Syntax: @derive(Copy), continue(..), pub/priv, . not ::, if x is .Some(v), "$x ${e}", tail returns.
+Idioms: std.mem.take/replace(mut x,move v); errdefer (on fail); @ptr FFI slices; std.bytes.validate_utf8 (to_str owns, no .clone()); r#"..."#; @overflow(wrap) wrap only.
+CLI: pub fn main() fails { std.sys.IoError, std.Malformed } { provide { std.sys.Host } { let a = std.os.args(); let s = if a.len() > 0 { std.sys.Fs.read_text(a[0])? } else { std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()? }; std.sys.Stdio.write_out(s)? } }
+Run: blood new PATH | blood pkg search [Q] | blood guide std|upgrading|list
+Stdlib: std(Vec,Map,Set,Option,Result,bytes,text,json,num,math,slice,sort,iter,hash,ord,enc,mime,url,compress,path,fs_ops,os,sys,time,rand,sync,tasks,test,meta),bind,cli,ws
+Verbs (18): new,pkg,cache,toolchain,update,lsp,load,check,lint,test,bench,show,build,run,profile,map,guide,rewrite

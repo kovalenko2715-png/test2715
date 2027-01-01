@@ -1,0 +1,93 @@
++ sudo apt-get install -y lld
+Reading package lists...
+Building dependency tree...
+Reading state information...
+Solving dependencies...
+The following NEW packages will be installed:
+  lld
+0 upgraded, 1 newly installed, 0 to remove and 16 not upgraded.
+Need to get 3524 B of archives.
+After this operation, 19.5 kB of additional disk space will be used.
+Get:1 file:/etc/apt/apt-mirrors.txt Mirrorlist [152 B]
+Get:2 http://us-west-2.ec2.archive.ubuntu.com/ubuntu resolute/universe amd64v3 lld amd64 1:21.1.6-71 [3524 B]
+Fetched 3524 B in 0s (56.4 kB/s)
+Selecting previously unselected package lld:amd64.
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 214573 files and directories currently installed.)
+Preparing to unpack .../lld_1%3a21.1.6-71_amd64v3.deb ...
+Unpacking lld:amd64 (1:21.1.6-71) ...
+Setting up lld:amd64 (1:21.1.6-71) ...
+Processing triggers for man-db (2.13.1-1build1) ...
+Not building database; man-db/auto-update is not 'true'.
+
+Running kernel seems to be up-to-date.
+
+Restarting services...
+
+Service restarts being deferred:
+ systemctl restart hosted-compute-agent.service
+
+No containers need to be restarted.
+
+No user sessions are running outdated binaries.
+
+No VM guests are running outdated hypervisor (qemu) binaries on this host.
++ curl -fsSL https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh -o /tmp/install.sh
++ sh /tmp/install.sh
+Downloading blood 0.0.30 (linux-x86_64) from anomalyco/blood...
+Installed blood 0.0.30 to /home/runner/.blood/toolchains/v0.0.30
+Set default toolchain to 0.0.30 (/home/runner/.blood/bin/blood)
+Upgrade guide: /home/runner/.blood/toolchains/v0.0.30/share/migrations/UPGRADE.md
+API diff: /home/runner/.blood/toolchains/v0.0.30/share/migrations/api-diff.txt
+Upgrading a project? Run 'BLOOD_TOOLCHAIN=local blood rewrite --to 0.0.30' (see 'BLOOD_TOOLCHAIN=local blood guide upgrading').
+Agent skill: /home/runner/.blood/toolchains/v0.0.30/share/skill/SKILL.md
+
+Add Blood to your PATH:
+  export PATH="/home/runner/.blood/bin:$PATH"
++ export PATH=/home/runner/.blood/bin:/snap/bin:/home/runner/.local/bin:/opt/pipx_bin:/home/runner/.cargo/bin:/home/runner/.config/composer/vendor/bin:/usr/local/.ghcup/bin:/home/runner/.dotnet/tools:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin
++ PATH=/home/runner/.blood/bin:/snap/bin:/home/runner/.local/bin:/opt/pipx_bin:/home/runner/.cargo/bin:/home/runner/.config/composer/vendor/bin:/usr/local/.ghcup/bin:/home/runner/.dotnet/tools:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin
++ blood --version
+blood 0.0.30 (#b47e811c, store vintage #0a10e4f8)
++ clang --version
+Ubuntu clang version 21.1.8 (6ubuntu1)
+Target: x86_64-pc-linux-gnu
+Thread model: posix
+InstalledDir: /usr/lib/llvm-21/bin
++ echo NDK=/usr/local/lib/android/sdk/ndk/27.3.13750724
+NDK=/usr/local/lib/android/sdk/ndk/27.3.13750724
++ find /home/runner/.blood -ipath '*android*'
++ head -200
++ find /home/runner/.blood -iname '*.md'
++ head -300
++ blood guide
++ blood show --docs ui.android
+error: package.lock: `blas` exceeds its package.blood edge: the ref pin (expected refs/tags/v0.0.30 for toolchain 0.0.30; run blood pkg update)
++ true
++ blood show --docs std.net
+error: not found: definition `std.net` — branch main has no such definition; did you mean: std.Set, std.Gen, std.Vec, std.rt.net_wait_slice_ns, bind.remaining_budget (and 3 more)?
++ true
++ blood show --docs std.http
+error: not found: definition `std.http` — branch main has no such definition; did you mean: std.Iter, std.Map, std.Set, std.json.Show_for_PutStrOptions, std.json.try_push_str_bytes_spare (and 3 more)?
++ true
++ mkdir -p /tmp/w
++ cd /tmp/w
++ blood new hello
+created Blood package 'hello' in hello
+
+Next steps:
+  cd ./hello
+  blood check
+  blood test
+  blood run
++ cd hello
++ find . -type f
++ head -30
+./package.blood
+./main.blood
+./.gitattributes
+./.gitignore
+./AGENTS.md
++ blood build --target android-arm64
+ok: built hello.main -> hello
++ find . -type f -size +10k
++ head
+./hello
