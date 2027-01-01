@@ -197,7 +197,9 @@ fn begin_load(mut s: State) needs { Net } {
     }
     let url = models_url(s.provider, s.base)
     let headers = auth_headers(s.provider, s.key)
-    if Net.start(url.as_bytes(), headers.as_bytes()) == 1 {
+    let url_bytes = std.bytes.of_str(url)
+    let header_bytes = std.bytes.of_str(headers)
+    if Net.start(url_bytes.view_of(), header_bytes.view_of()) == 1 {
         s.loading = true
         s.status = "Загружаю..."
     } else {
