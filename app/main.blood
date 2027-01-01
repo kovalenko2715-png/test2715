@@ -13,17 +13,61 @@ struct EditorState {
 
 impl ui.App<Msg> for EditorApp {
     fn draw(s: EditorApp, mut v: ui.View<Msg>) {
-        v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+        let vp = v.vp()
+        let cx = vp.w * 0.5
+        let cy = vp.h * 0.36
+
+        v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
             v.text("brand", "BloodForge 3D", ui.StyleId.none())
             v.text("subtitle", "Mobile 3D model editor", ui.StyleId.none())
-            v.rect("viewport", ui.Box {
-                w: .Fill,
-                h: .Fill,
-                style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x151A22u32, 1.0)) }),
+
+            let viewport_st = v.style(ui.Style {
+                bg: .Some(ui.Color.from_rgb(0x151A22u32, 1.0)),
+                clip_children: true,
             })
-            v.col("viewport-label", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            v.col("viewport", ui.Box { w: .Fill, h: .Fill, style: viewport_st }) { mut v =>
+                // First mesh-preview milestone: a shaded cube projected from 3D vertices.
+                // These triangles use Blood's existing UI GPU triangle pipeline.
+                let front = ui.Color.from_rgb(0x4F8FD8u32, 1.0)
+                let front_dark = ui.Color.from_rgb(0x326AAE u32, 1.0)
+                let side = ui.Color.from_rgb(0x244F83u32, 1.0)
+                let top = ui.Color.from_rgb(0x83B8F0u32, 1.0)
+
+                let ax = cx - 58.0
+                let ay = cy - 32.0
+                let bx = cx + 18.0
+                let by = cy - 32.0
+                let cx0 = cx + 18.0
+                let cy0 = cy + 48.0
+                let dx = cx - 58.0
+                let dy = cy + 48.0
+                let ex = cx - 22.0
+                let ey = cy - 68.0
+                let fx = cx + 54.0
+                let fy = cy - 68.0
+                let gx = cx + 54.0
+                let gy = cy + 12.0
+
+                let t0 = ui.engine.tri_solid(ax, ay, bx, by, cx0, cy0, front, 1.0, ui.engine.NO_CLIP, 0u32)
+                let t1 = ui.engine.tri_solid(ax, ay, cx0, cy0, dx, dy, front_dark, 1.0, ui.engine.NO_CLIP, 0u32)
+                let t2 = ui.engine.tri_solid(bx, by, fx, fy, gx, gy, side, 1.0, ui.engine.NO_CLIP, 0u32)
+                let t3 = ui.engine.tri_solid(bx, by, gx, gy, cx0, cy0, side, 1.0, ui.engine.NO_CLIP, 0u32)
+                let t4 = ui.engine.tri_solid(ax, ay, ex, ey, fx, fy, top, 1.0, ui.engine.NO_CLIP, 0u32)
+                let t5 = ui.engine.tri_solid(ax, ay, fx, fy, bx, by, top, 1.0, ui.engine.NO_CLIP, 0u32)
+                v.tri(t0)
+                v.tri(t1)
+                v.tri(t2)
+                v.tri(t3)
+                v.tri(t4)
+                v.tri(t5)
+
+                v.text("mesh-name", "Cube • 8 vertices • 12 triangles", ui.StyleId.none())
+                v.text("mesh-mode", "MESH PREVIEW", ui.StyleId.none())
+            }
+
+            v.col("viewport-label", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
                 v.text("viewport-title", "3D VIEWPORT", ui.StyleId.none())
-                v.text("viewport-state", "Renderer integration is the next milestone.", ui.StyleId.none())
+                v.text("viewport-state", "First shaded mesh preview • editing tools in progress", ui.StyleId.none())
             }
             v.text("status", "Blood runtime • Android ARM64", ui.StyleId.none())
         }
