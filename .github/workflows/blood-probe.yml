@@ -1,0 +1,42 @@
+name: Blood probe
+on:
+  push:
+    branches: [blood-app]
+    paths: [".github/workflows/blood-probe.yml"]
+permissions:
+  contents: write
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe Blood and Android target
+        run: |
+          mkdir -p probe
+          exec > >(tee probe/log.txt) 2>&1
+          set -x
+          sudo apt-get install -y lld || true
+          curl -fsSL https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh -o /tmp/install.sh
+          sh /tmp/install.sh
+          export PATH="$HOME/.blood/bin:$PATH"
+          blood --version
+          clang --version
+          echo "NDK=$ANDROID_NDK_HOME"
+          find "$HOME/.blood" -ipath '*android*' | head -200 > probe/android-files.txt
+          find "$HOME/.blood" -iname '*.md' | head -300 > probe/docs-list.txt
+          blood guide > probe/guide.txt || true
+          blood show --docs ui.android > probe/ui-android.txt || true
+          blood show --docs std.net > probe/net.txt || true
+          blood show --docs std.http > probe/http.txt || true
+          mkdir -p /tmp/w && cd /tmp/w && blood new hello && cd hello
+          find . -type f | head -30
+          blood build --target android-arm64 || echo "ANDROID BUILD FAILED"
+          find . -type f -size +10k | head
+      - name: Save results to branch
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add probe
+          git commit -m "Blood probe results" && git push origin HEAD:blood-app
