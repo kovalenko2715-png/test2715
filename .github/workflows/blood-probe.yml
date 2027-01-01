@@ -23,20 +23,19 @@ jobs:
           blood --version
           clang --version
           echo "NDK=$ANDROID_NDK_HOME"
-          find "$HOME/.blood" -ipath '*android*' | head -200 > probe/android-files.txt
-          find "$HOME/.blood" -iname '*.md' | head -300 > probe/docs-list.txt
-          blood guide > probe/guide.txt || true
-          blood show --docs ui.android > probe/ui-android.txt || true
-          blood show --docs std.net > probe/net.txt || true
-          blood show --docs std.http > probe/http.txt || true
-          mkdir -p /tmp/w && cd /tmp/w && blood new hello && cd hello
-          find . -type f | head -30
-          blood build --target android-arm64 || echo "ANDROID BUILD FAILED"
-          find . -type f -size +10k | head
+          T=$(echo $HOME/.blood/toolchains/v*)
+          cp -r $T/share/guide $T/share/skill probe/
+          blood pkg search ui > probe/pkg-ui.txt 2>&1 || true
+          mkdir -p /tmp/w && cd /tmp/w && blood new app && cd app
+          printf 'Package {\n    name: "app"\n    deps: [ Dep { name: "ui", source: .Blood }, Dep { name: "http", source: .Blood } ]\n}\n' > package.blood
+          blood pkg update || true
+          for d in ui ui.android http; do blood show --docs $d > $GITHUB_WORKSPACE/probe/docs-$d.txt 2>&1 || true; done
+          find "$HOME/.blood" -ipath '*android*' | head -200 > $GITHUB_WORKSPACE/probe/android-files.txt
       - name: Save results to branch
         if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cd $GITHUB_WORKSPACE
           git add probe
           git commit -m "Blood probe results" && git push origin HEAD:blood-app
