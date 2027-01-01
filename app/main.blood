@@ -88,7 +88,7 @@ pub fn blood_android_event(
     now_ns: u64,
     reduce_motion: bool,
     text: [u8],
-) -> u32 needs { Clipboard } {
+) -> u32 needs { Clipboard, ui.WindowHost } {
     let _ = text
     let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
     let result = std.hot.try_with_box_mut<App, u32>(handle) { mut app =>
@@ -99,12 +99,12 @@ pub fn blood_android_event(
             let buf = [0u8; 512]
             let n = Clipboard.read(mut buf)
             if n > 0u64 {
-                try { app.state.key = std.bytes.validate_utf8(buf[0u64..n])?.to_str() } catch { _ => {} }
+                try { app.state.key = buf[0u64..n].to_str()? } catch { _ => {} }
                 app.surface.inner.window.invalidate()
             }
         }
         if kind == ui.engine.EV_TICK {
-            provide { ui.WindowHost } {
+            if true {
                 ui.android.Surface.frame_with(mut app.surface, app.state, handle, draw)
             }
         }
