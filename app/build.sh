@@ -29,7 +29,7 @@ for h in ui_host_abi.h ui_host_abi_gen.h ui_clips.h ui_icons.h ui_ime.h; do
 done
 cp "$(find "$cache" -path '*mac/ui_types.h' | head -1)" "$work/app/mac/"
 
-cp "$src/package.blood" "$src/main.blood" "$src/paste.c" "$src/http.c" "$src/image.c" "$work/app/"
+cp "$src/package.blood" "$src/main.blood" "$src/view3d.blood" "$src/paste.c" "$src/http.c" "$src/image.c" "$work/app/"
 # hand the activity to paste.c: the Blood host keeps it private
 na="$work/app/android/host/native_activity.c"
 sed -i 's/^\( *\)host->activity = activity;/\1host->activity = activity;\n\1{ extern ANativeActivity *forge_activity; forge_activity = activity; }/' "$na"

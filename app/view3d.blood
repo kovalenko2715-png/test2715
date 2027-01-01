@@ -1,0 +1,152 @@
+namespace forge
+
+// A small software 3D renderer: boxes -> rotate -> perspective -> sort back to front -> triangles.
+
+const VIEW_W: f32 = 340.0
+const VIEW_H: f32 = 430.0
+
+@derive(Copy)
+struct V3 { x: f32, y: f32, z: f32 }
+
+@derive(Copy)
+struct Face {
+    ax: f32, ay: f32, bx: f32, by: f32, cx: f32, cy: f32, dx: f32, dy: f32
+    depth: f32
+    r: f32, g: f32, b: f32
+}
+
+@derive(Copy)
+struct Part {
+    at: V3          // centre
+    half: V3        // half size
+    pivot: f32      // height the limb swings around
+    swing: f32      // how far it swings while walking, with its sign
+    r: f32, g: f32, b: f32
+}
+
+fn part(x: f32, y: f32, z: f32, hx: f32, hy: f32, hz: f32, pivot: f32, swing: f32, r: f32, g: f32, b: f32) -> Part {
+    Part { at: V3 { x, y, z }, half: V3 { x: hx, y: hy, z: hz }, pivot, swing, r, g, b }
+}
+
+fn knight() -> Vec<Part> {
+    let p: Vec<Part> = []
+    // legs and boots
+    p.push(part(-0.22, -0.95, 0.0, 0.15, 0.45, 0.16, -0.5, 0.5, 0.45, 0.47, 0.52))
+    p.push(part(0.22, -0.95, 0.0, 0.15, 0.45, 0.16, -0.5, -0.5, 0.45, 0.47, 0.52))
+    p.push(part(-0.22, -1.48, 0.06, 0.17, 0.08, 0.24, -0.5, 0.5, 0.35, 0.22, 0.14))
+    p.push(part(0.22, -1.48, 0.06, 0.17, 0.08, 0.24, -0.5, -0.5, 0.35, 0.22, 0.14))
+    // belt, chest, tabard cross
+    p.push(part(0.0, -0.43, 0.0, 0.40, 0.08, 0.23, 0.0, 0.0, 0.55, 0.08, 0.08))
+    p.push(part(0.0, 0.02, 0.0, 0.43, 0.37, 0.24, 0.0, 0.0, 0.62, 0.65, 0.70))
+    p.push(part(0.0, 0.04, 0.255, 0.07, 0.28, 0.012, 0.0, 0.0, 0.92, 0.70, 0.18))
+    p.push(part(0.0, 0.12, 0.262, 0.20, 0.06, 0.012, 0.0, 0.0, 0.92, 0.70, 0.18))
+    // cloak
+    p.push(part(0.0, -0.40, -0.31, 0.42, 0.78, 0.03, 0.0, 0.0, 0.70, 0.07, 0.09))
+    // arms
+    p.push(part(-0.59, -0.02, 0.0, 0.13, 0.40, 0.14, 0.34, -0.45, 0.55, 0.58, 0.63))
+    p.push(part(0.59, -0.02, 0.0, 0.13, 0.40, 0.14, 0.34, 0.45, 0.55, 0.58, 0.63))
+    // head, hair, beard
+    p.push(part(0.0, 0.66, 0.0, 0.22, 0.24, 0.21, 0.0, 0.0, 0.87, 0.66, 0.52))
+    p.push(part(0.0, 0.92, -0.02, 0.25, 0.07, 0.24, 0.0, 0.0, 0.36, 0.22, 0.12))
+    p.push(part(0.0, 0.50, 0.20, 0.17, 0.09, 0.04, 0.0, 0.0, 0.36, 0.22, 0.12))
+    // sword (right hand) and shield (left hand)
+    p.push(part(0.66, -0.75, 0.26, 0.035, 0.46, 0.012, 0.34, 0.45, 0.85, 0.87, 0.92))
+    p.push(part(0.66, -0.27, 0.26, 0.15, 0.035, 0.05, 0.34, 0.45, 0.92, 0.70, 0.18))
+    p.push(part(-0.68, -0.28, 0.20, 0.27, 0.40, 0.04, 0.34, -0.45, 0.50, 0.52, 0.58))
+    p
+}
+
+fn corner(p: Part, i: u64, angle: f32) -> V3 {
+    let x = if i == 1u64 || i == 2u64 || i == 5u64 || i == 6u64 { p.at.x + p.half.x } else { p.at.x - p.half.x }
+    let y = if i == 2u64 || i == 3u64 || i == 6u64 || i == 7u64 { p.at.y + p.half.y } else { p.at.y - p.half.y }
+    let z = if i >= 4u64 { p.at.z + p.half.z } else { p.at.z - p.half.z }
+    // swing around a sideways axis at the pivot height
+    let ry = y - p.pivot
+    let c = angle.cos()
+    let s = angle.sin()
+    V3 { x, y: p.pivot + ry * c - z * s, z: ry * s + z * c }
+}
+
+// turn around the vertical axis, then tilt toward the viewer
+fn turn(v: V3, yaw: f32, pitch: f32) -> V3 {
+    let cy = yaw.cos()
+    let sy = yaw.sin()
+    let x = v.x * cy + v.z * sy
+    let z = v.z * cy - v.x * sy
+    let cp = pitch.cos()
+    let sp = pitch.sin()
+    V3 { x, y: v.y * cp - z * sp, z: v.y * sp + z * cp }
+}
+
+fn face_corner(face: u64, k: u64) -> u64 {
+    // back, front, left, right, bottom, top; counter-clockwise seen from outside
+    let table: [u64; 24] = [
+        0u64, 3u64, 2u64, 1u64,
+        4u64, 5u64, 6u64, 7u64,
+        0u64, 4u64, 7u64, 3u64,
+        1u64, 2u64, 6u64, 5u64,
+        0u64, 1u64, 5u64, 4u64,
+        3u64, 7u64, 6u64, 2u64,
+    ]
+    table[face * 4u64 + k]
+}
+
+fn scene(yaw: f32, pitch: f32, zoom: f32, phase: f32) -> Vec<ui.engine.TriInst> {
+    let faces: Vec<Face> = []
+    let step = phase.sin()
+    for p in knight() {
+        let angle = p.swing * step
+        for f in 0u64..6u64 {
+            let a = turn(corner(p, face_corner(f, 0u64), angle), yaw, pitch)
+            let b = turn(corner(p, face_corner(f, 1u64), angle), yaw, pitch)
+            let c = turn(corner(p, face_corner(f, 2u64), angle), yaw, pitch)
+            let d = turn(corner(p, face_corner(f, 3u64), angle), yaw, pitch)
+            let ux = b.x - a.x
+            let uy = b.y - a.y
+            let uz = b.z - a.z
+            let vx = c.x - a.x
+            let vy = c.y - a.y
+            let vz = c.z - a.z
+            let nx = uy * vz - uz * vy
+            let ny = uz * vx - ux * vz
+            let nz = ux * vy - uy * vx
+            // the camera stands at z = 6: skip faces turned away from it
+            if nx * (0.0 - a.x) + ny * (0.0 - a.y) + nz * (6.0 - a.z) <= 0.0 { continue }
+            let len = (nx * nx + ny * ny + nz * nz).sqrt()
+            let light = (nx * 0.35 + ny * 0.55 + nz * 0.75) / len
+            let lit = 0.45 + 0.55 * (if light > 0.0 { light } else { 0.0 })
+            let unit = 120.0 * zoom
+            let pa = 6.0 / (6.0 - a.z) * unit
+            let pb = 6.0 / (6.0 - b.z) * unit
+            let pc = 6.0 / (6.0 - c.z) * unit
+            let pd = 6.0 / (6.0 - d.z) * unit
+            let mx = VIEW_W * 0.5
+            let my = VIEW_H * 0.46
+            faces.push(Face {
+                ax: mx + a.x * pa, ay: my - (a.y + 0.25) * pa,
+                bx: mx + b.x * pb, by: my - (b.y + 0.25) * pb,
+                cx: mx + c.x * pc, cy: my - (c.y + 0.25) * pc,
+                dx: mx + d.x * pd, dy: my - (d.y + 0.25) * pd,
+                depth: (a.z + b.z + c.z + d.z) * 0.25
+                r: p.r * lit, g: p.g * lit, b: p.b * lit
+            })
+        }
+    }
+    // far faces first, so near ones paint over them
+    for i in 1u64..faces.len() {
+        let item = faces[i]
+        let j = i
+        while j > 0u64 && faces[j - 1u64].depth > item.depth {
+            faces[j] = faces[j - 1u64]
+            j -= 1u64
+        }
+        faces[j] = item
+    }
+    let out: Vec<ui.engine.TriInst> = []
+    for q in faces {
+        let ink = ui.Color { r: q.r, g: q.g, b: q.b, a: 1.0 }
+        out.push(ui.engine.tri_inst(q.ax, q.ay, q.bx, q.by, q.cx, q.cy, ink, ink, ink, 1.0, ui.engine.NO_CLIP, 0u32))
+        out.push(ui.engine.tri_inst(q.ax, q.ay, q.cx, q.cy, q.dx, q.dy, ink, ink, ink, 1.0, ui.engine.NO_CLIP, 0u32))
+    }
+    out
+}
