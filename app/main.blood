@@ -4,7 +4,7 @@ const PAGE: u64 = 30u64
 
 enum Msg {
     Pick(u64), Key(str), Base(str), PasteKey, PasteBase, Clear,
-    Load, Prev, Next, Select(u64), Newest, Older, Newer, Analyze,
+    Load, Prev, Next, Select(u64), PickFile, Analyze, Tab(u64), Search(str), PasteSearch, ClearSearch,
 }
 
 extern service Clipboard {
@@ -17,8 +17,9 @@ extern service Net {
     fn body(mut out: [u8]) -> u64 = "forge_http_read"
 }
 
-extern service Gallery {
-    fn load(index: u32, mut name: [u8]) -> i32 = "forge_image_load"
+extern service Files {
+    fn start() -> i32 = "forge_pick_start"
+    fn poll(mut name: [u8]) -> i32 = "forge_pick_poll"
 }
 
 struct State {
@@ -35,7 +36,10 @@ struct State {
     chosen: str = ""
     want_picture: bool = false
     picture: str = ""
-    picture_index: u32 = 0u32
+    picking: bool = false
+    tab: u64 = 0u64
+    search: str = ""
+    want_paste_search: bool = false
     note: str = ""
     want_analyze: bool = false
     analyzing: bool = false
@@ -196,71 +200,100 @@ fn json_string(b: [u8], key: str) -> str {
 fn key_msg(move text: str) -> Msg { Msg.Key(text) }
 fn base_msg(move text: str) -> Msg { Msg.Base(text) }
 
+fn search_msg(move text: str) -> Msg { Msg.Search(text) }
+
 fn draw(s: State, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(20.0) })
     let input = v.style(ui.Style { bg: .Some(t.border), radius: 10.0 })
-    let title = v.style(ui.Style { font: ui.Font.sized(28.0, ui.FACE_SEMIBOLD) })
+    let title = v.style(ui.Style { font: ui.Font.sized(26.0, ui.FACE_SEMIBOLD) })
+    let head = v.style(ui.Style { font: ui.Font.sized(19.0, ui.FACE_SEMIBOLD) })
     let muted = v.style(ui.Style { color: .Some(t.muted) })
-    let btn = ui.kit.ButtonStyle { kind: .Primary, size: .Lg, radius: 10.0, fill: true }
-    let other = ui.kit.ButtonStyle { kind: .Secondary, size: .Lg, radius: 10.0, fill: true }
-    let total = s.models.len()
-    let start = s.page * PAGE
-    v.scroll("root", ui.Box { h: .Fill, gap: 10.0, style: root }) { mut v =>
+    let main = ui.kit.ButtonStyle { kind: .Primary, size: .Lg, radius: 12.0, fill: true }
+    let plain = ui.kit.ButtonStyle { kind: .Secondary, size: .Lg, radius: 12.0, fill: true }
+    v.col("screen", ui.Box { h: .Fill, gap: 10.0, style: root }) { mut v =>
         v.rect("statusbar", ui.Box { h: .Fixed(24.0) })
         v.text("title", "BloodForge 3D", title)
-        v.text("chosen", "Провайдер: ${provider_name(s.provider)}", muted)
-        for row in 0u64..6u64 {
-            v.row("row${row}", ui.Box { gap: 8.0 }) { mut v =>
-                for col in 0u64..2u64 {
-                    let i = row * 2u64 + col
-                    if i < 11u64 {
-                        let look = if i == s.provider { btn } else { other }
-                        ui.kit.button(mut v, "p${i}", provider_name(i), look, .Dark, .Pick(i))
+        v.row("tabs", ui.Box { gap: 8.0 }) { mut v =>
+            ui.kit.button(mut v, "t0", "Картинка", if s.tab == 0u64 { main } else { plain }, .Dark, .Tab(0u64))
+            ui.kit.button(mut v, "t1", "Модель ИИ", if s.tab == 1u64 { main } else { plain }, .Dark, .Tab(1u64))
+            ui.kit.button(mut v, "t2", "Ключ", if s.tab == 2u64 { main } else { plain }, .Dark, .Tab(2u64))
+        }
+        v.scroll("page${s.tab}", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+            if s.tab == 0u64 {
+                v.text("m", if s.chosen == "" { "Модель не выбрана" } else { "Модель: ${s.chosen}" }, muted)
+                ui.kit.button(mut v, "file", "Выбрать файл", main, .Dark, .PickFile)
+                if s.picture != "" {
+                    v.text("picture", "Файл: ${s.picture}", ui.StyleId.none())
+                    ui.kit.button(mut v, "analyze", "Разобрать картинку", main, .Dark, .Analyze)
+                }
+                v.text("note", s.note, muted)
+                let line = 0u64
+                for part in s.answer.split("\n") {
+                    if part.trim() != "" {
+                        v.text("a${line}", part.clone(), ui.StyleId.none())
+                        line += 1u64
                     }
                 }
+            } else if s.tab == 1u64 {
+                draw_models(s, mut v, input, muted, main, plain)
+            } else {
+                v.text("h", "Провайдер: ${provider_name(s.provider)}", head)
+                for row in 0u64..6u64 {
+                    v.row("row${row}", ui.Box { gap: 8.0 }) { mut v =>
+                        for col in 0u64..2u64 {
+                            let i = row * 2u64 + col
+                            if i < 11u64 {
+                                ui.kit.button(mut v, "p${i}", provider_name(i), if i == s.provider { main } else { plain }, .Dark, .Pick(i))
+                            }
+                        }
+                    }
+                }
+                if s.provider == 10u64 {
+                    v.field("base", "https://host/v1", s.base, ui.FieldSpec { h: .Fixed(52.0), style: input }, base_msg)
+                    ui.kit.button(mut v, "pastebase", "Вставить адрес", plain, .Dark, .PasteBase)
+                }
+                let saved = if s.key == "" { "Ключ не вставлен" } else { "Ключ вставлен (символов: ${s.key.len()})" }
+                v.text("saved", saved, muted)
+                ui.kit.button(mut v, "paste", "Вставить ключ из буфера", main, .Dark, .PasteKey)
+                ui.kit.button(mut v, "clear", "Удалить ключ", plain, .Dark, .Clear)
             }
+            v.rect("navbar", ui.Box { h: .Fixed(56.0) })
         }
-        if s.provider == 10u64 {
-            v.field("base", "Адрес, например https://host/v1", s.base, ui.FieldSpec { h: .Fixed(52.0), style: input }, base_msg)
-            ui.kit.button(mut v, "pastebase", "Вставить адрес", other, .Dark, .PasteBase)
-        }
-        v.field("key", "API ключ", s.key, ui.FieldSpec { h: .Fixed(52.0), style: input }, key_msg)
-        ui.kit.button(mut v, "paste", "Вставить ключ из буфера", other, .Dark, .PasteKey)
-        ui.kit.button(mut v, "clear", "Очистить", other, .Dark, .Clear)
-        ui.kit.button(mut v, "load", "Показать модели", btn, .Dark, .Load)
-        v.text("status", s.status, muted)
-        if s.chosen != "" {
-            v.text("selected", "Выбрана: ${s.chosen}", ui.StyleId.none())
-        }
-        ui.kit.button(mut v, "newest", "Взять последнюю картинку", btn, .Dark, .Newest)
-        if s.picture != "" {
-            v.text("picture", "Картинка: ${s.picture}", ui.StyleId.none())
-            v.row("pick", ui.Box { gap: 8.0 }) { mut v =>
-                ui.kit.button(mut v, "older", "Постарше", other, .Dark, .Older)
-                ui.kit.button(mut v, "newer", "Поновее", other, .Dark, .Newer)
+    }
+}
+
+fn draw_models(
+    s: State,
+    mut v: ui.View<Msg>,
+    input: ui.StyleId,
+    muted: ui.StyleId,
+    main: ui.kit.ButtonStyle,
+    plain: ui.kit.ButtonStyle,
+) {
+    ui.kit.button(mut v, "load", "Загрузить список", main, .Dark, .Load)
+    v.text("status", s.status, muted)
+    v.field("search", "Поиск, например gemini", s.search, ui.FieldSpec { h: .Fixed(52.0), style: input }, search_msg)
+    v.row("find", ui.Box { gap: 8.0 }) { mut v =>
+        ui.kit.button(mut v, "ps", "Вставить", plain, .Dark, .PasteSearch)
+        ui.kit.button(mut v, "cs", "Сбросить", plain, .Dark, .ClearSearch)
+    }
+    let start = s.page * PAGE
+    let found = 0u64
+    for i in 0u64..s.models.len() {
+        if s.search == "" || s.models[i].contains(s.search) {
+            if found >= start && found < start + PAGE {
+                let look = if s.models[i] == s.chosen { main } else { plain }
+                ui.kit.button(mut v, "m${i}", s.models[i], look, .Dark, .Select(i))
             }
-            ui.kit.button(mut v, "analyze", "Разобрать картинку", btn, .Dark, .Analyze)
+            found += 1u64
         }
-        v.text("note", s.note, muted)
-        let line = 0u64
-        for part in s.answer.split("\n") {
-            if part.trim() != "" {
-                v.text("a${line}", part.clone(), ui.StyleId.none())
-                line += 1u64
-            }
-        }
-        for i in start..total {
-            if i < start + PAGE {
-                ui.kit.button(mut v, "m${i}", s.models[i], other, .Dark, .Select(i))
-            }
-        }
-        if start + PAGE < total {
-            ui.kit.button(mut v, "next", "Дальше", btn, .Dark, .Next)
-        }
-        if s.page > 0u64 {
-            ui.kit.button(mut v, "prev", "Назад", btn, .Dark, .Prev)
-        }
+    }
+    if start + PAGE < found {
+        ui.kit.button(mut v, "next", "Дальше", plain, .Dark, .Next)
+    }
+    if s.page > 0u64 {
+        ui.kit.button(mut v, "prev", "Назад", plain, .Dark, .Prev)
     }
 }
 
@@ -290,19 +323,21 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Load => s.want_load = true
         .Prev => if s.page > 0u64 { s.page -= 1u64 }
         .Next => s.page += 1u64
-        .Select(i) => if i < s.models.len() { s.chosen = s.models[i].clone() }
-        .Newest => {
-            s.picture_index = 0u32
-            s.want_picture = true
+        .Select(i) => if i < s.models.len() && !s.analyzing {
+            s.chosen = s.models[i].clone()
+            s.tab = 0u64
         }
-        .Older => {
-            s.picture_index += 1u32
-            s.want_picture = true
+        .Tab(i) => s.tab = i
+        .Search(text) => {
+            s.search = move text
+            s.page = 0u64
         }
-        .Newer => if s.picture_index > 0u32 {
-            s.picture_index -= 1u32
-            s.want_picture = true
+        .PasteSearch => s.want_paste_search = true
+        .ClearSearch => {
+            s.search = ""
+            s.page = 0u64
         }
+        .PickFile => s.want_picture = true
         .Analyze => s.want_analyze = true
     }
     move cmds
@@ -359,25 +394,31 @@ fn finish_load(mut s: State) -> bool needs { Net } {
     true
 }
 
-fn pick_picture(mut s: State) needs { Gallery } {
-    if s.analyzing { return }
-    let buf = [0u8; 200]
-    let result = Gallery.load(s.picture_index, mut buf)
+fn pick_picture(mut s: State) needs { Files } {
+    if s.analyzing || s.picking { return }
+    if Files.start() == 1 {
+        s.picking = true
+        s.note = ""
+    } else {
+        s.note = "Не удалось открыть проводник"
+    }
+}
+
+fn finish_pick(mut s: State) -> bool needs { Files } {
+    let buf = [0u8; 256]
+    let result = Files.poll(mut buf)
+    if result == 0 { return false }
+    s.picking = false
     if result == 1 {
         let end = 0u64
-        while end < 200u64 && buf[end] != 0u8 { end += 1u64 }
-        s.picture = try { buf[0u64..end].to_str()? } catch { _ => "без имени" }
-        s.note = ""
+        while end < 256u64 && buf[end] != 0u8 { end += 1u64 }
+        s.picture = try { buf[0u64..end].to_str()? } catch { _ => "картинка" }
         s.answer = ""
-    } else if result == 2 {
-        s.note = "Разреши доступ к фото и нажми ещё раз"
+        s.note = ""
     } else if result == 3 {
-        if s.picture_index > 0u32 { s.picture_index -= 1u32 }
-        s.note = "Больше картинок нет"
-    } else {
-        s.picture = ""
         s.note = "Не удалось открыть картинку"
     }
+    true
 }
 
 fn begin_analyze(mut s: State) needs { Net } {
@@ -447,12 +488,21 @@ pub fn blood_android_event(
     now_ns: u64,
     reduce_motion: bool,
     text: [u8],
-) -> u32 needs { Clipboard, Gallery, Net, ui.WindowHost } {
+) -> u32 needs { Clipboard, Files, Net, ui.WindowHost } {
     let _ = text
     let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
     let result = std.hot.try_with_box_mut<App, u32>(handle) { mut app =>
         app.surface.inner.window.prefer(if reduce_motion { .Reduced } else { .Full })
         ui.android.route_with(mut app.surface.inner.window, mut app.state, ev, draw, on)
+        if app.state.want_paste_search {
+            app.state.want_paste_search = false
+            let found = clipboard_text()
+            if found != "" {
+                app.state.search = move found
+                app.state.page = 0u64
+            }
+            app.surface.inner.window.invalidate()
+        }
         if app.state.want_paste_key || app.state.want_paste_base {
             let pasted = clipboard_text()
             if pasted != "" {
@@ -472,6 +522,9 @@ pub fn blood_android_event(
             pick_picture(mut app.state)
             app.surface.inner.window.invalidate()
         }
+        if app.state.picking && finish_pick(mut app.state) {
+            app.surface.inner.window.invalidate()
+        }
         if app.state.want_analyze {
             app.state.want_analyze = false
             begin_analyze(mut app.state)
@@ -488,7 +541,7 @@ pub fn blood_android_event(
         }
         let flags = ui.android.Surface.requests(app.surface, 0u32, false)
         // keep ticking while an answer is on its way
-        if app.state.loading || app.state.analyzing { flags | 1u32 } else { flags }
+        if app.state.loading || app.state.analyzing || app.state.picking { flags | 1u32 } else { flags }
     }
     match result {
         .Some(flags) => flags

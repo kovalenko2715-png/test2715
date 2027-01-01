@@ -43,6 +43,10 @@ jar=$(ls -d "$ANDROID_HOME"/platforms/android-3*/android.jar | sort -V | tail -1
 "$bt/aapt2" link --manifest "$src/AndroidManifest.xml" -I "$jar" -o unaligned.apk
 mkdir -p lib/arm64-v8a && cp libforge.so lib/arm64-v8a/
 zip -0 unaligned.apk lib/arm64-v8a/libforge.so
+mkdir -p classes dex
+javac -source 8 -target 8 -encoding utf-8 -classpath "$jar" -d classes "$src/ForgeActivity.java"
+"$bt/d8" --release --min-api 28 --lib "$jar" --output dex $(find classes -name '*.class')
+(cd dex && zip ../unaligned.apk classes.dex)
 "$bt/zipalign" -P 16 -f 4 unaligned.apk aligned.apk
 # throwaway debug key: uninstall the old version before installing a new one
 keytool -genkeypair -keystore debug.keystore -alias k -keyalg RSA -validity 10000 -storepass android -keypass android -dname CN=debug
