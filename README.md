@@ -36,9 +36,11 @@ git submodule update --init --recursive
 - [x] Reset the old repository contents on all existing branch heads.
 - [x] Pin Blood 0.0.28 as a submodule.
 - [x] Verify that Blood documents an Android ARM64 target (API 28+) and an Android UI host.
-- [ ] Build a minimal Android ARM64 Blood app and produce a first installable APK.
+- [x] Add a Blood Android application package, NativeActivity/Vulkan host sync, and APK packaging workflow.
+- [ ] Pass the first cloud build and produce a verified installable APK.
 - [ ] Validate launch, touch, text input and rendering on Android 10.
-- [ ] Implement the actual 3D viewport and GLB import/export.
+- [ ] Add a public event-routing adapter for the upstream Android surface (the current upstream API exposes frame/present but not a public route method).
+- [ ] Implement the actual 3D viewport and GLB import/export. The upstream Android Vulkan renderer currently draws UI primitives, not 3D meshes.
 - [ ] Add model editing, materials, rigging and animation tools.
 - [ ] Connect a remote AI model-generation worker.
 
