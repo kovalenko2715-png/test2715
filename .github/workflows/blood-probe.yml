@@ -45,11 +45,14 @@ jobs:
           blood pkg lock || true
           blood pkg fetch || true
           find "$HOME/.blood" -maxdepth 6 -type d > $GITHUB_WORKSPACE/probe/tree.txt
-          for d in ui.android http.Client; do blood show --docs $d > $GITHUB_WORKSPACE/probe/docs-$d.txt 2>&1 || true; done
-          find "$HOME/.blood" /tmp/w -iname '*android*' > $GITHUB_WORKSPACE/probe/android-files.txt
-          F=$(find "$HOME/.blood" -path "*ui/android/package.blood" | head -1); U=${F%/package.blood}
-          echo "android pkg at $U"
-          if [ -d "$U" ]; then mkdir -p $GITHUB_WORKSPACE/probe/ui-android-src; cp -r $U/. $GITHUB_WORKSPACE/probe/ui-android-src/; du -sh $GITHUB_WORKSPACE/probe/ui-android-src; fi
+          W=$GITHUB_WORKSPACE/probe
+          blood map ui.android > $W/map-ui-android.txt 2>&1 || true
+          blood pkg info ui.android > $W/pkginfo.txt 2>&1 || true
+          blood show --docs http.Client > $W/docs-http.txt 2>&1 || true
+          grep -rlE 'ANativeActivity|android_main|NativeActivity' "$HOME/.blood" /tmp/w 2>/dev/null | head -60 > $W/android-files.txt || true
+          mkdir -p $W/src
+          grep -E '\.(c|h|blood|xml|md|java|sh)$' $W/android-files.txt | head -20 | while read f; do cp "$f" "$W/src/$(echo "$f" | sed "s#^$HOME/##; s#/#__#g" | tail -c 180)"; done
+          du -sh $W/src
       - name: Save results to branch
         if: always()
         run: |
