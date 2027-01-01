@@ -1,0 +1,35 @@
+name: Build APK
+on:
+  push:
+    branches: [blood-app]
+    paths: ["app/**", ".github/workflows/apk.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        run: |
+          curl -fsSL https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh -o /tmp/install.sh
+          sh /tmp/install.sh
+      - name: Build
+        run: |
+          mkdir -p probe
+          set -o pipefail
+          sh app/build.sh 2>&1 | tee probe/apk-log.txt
+      - name: Publish APK
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "build-${{ github.run_number }}" bloodforge.apk --title "BloodForge build ${{ github.run_number }}" --notes "Test build" --prerelease --target "$GITHUB_SHA"
+      - name: Save log
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add probe/apk-log.txt
+          git commit -m "APK build log" && git push origin HEAD:blood-app
