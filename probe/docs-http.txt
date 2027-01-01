@@ -1,1 +1,42 @@
-error: package.lock: external dependency 'ui' in package 'app' (package.blood) needs blood pkg lock
+pub shareable service http.Client
+Minimal HTTP client seam: three streaming operations plus the buffered batch `execute_all`.
+
+Every provider stamps its [[BodyMintCap]] onto each `BodyHandle` returned by `open`.
+`read_body` MUST verify ownership with `BodyHandle.parts(cap, handle)` and `close_body`
+with `BodyHandle.unpack(cap, move handle)` using the provider's [[BodyMintCap]] (and check
+that `(slot, gen)` refers to a live slot) before touching state, failing cleanly on mismatch
+so a handle opened under one provider can never read from or close another provider's slot.
+
+`Client` is `shareable` so `fork` and `PoolTasks` workers can forward it from enclosing
+scopes; providers MUST synchronize concurrent `open`, `read_body`, `close_body`, and
+`execute_all` calls across worker tasks.
+Members:
+  fn open(req: ClientRequest) -> OpenedResponse fails { ClientError }  // Sends `req` and returns the response head plus its linear body handle.
+  fn read_body(mut handle: BodyHandle, max_bytes: u64) -> ClientBodyChunk fails { ClientError }  // Reads up to `max_bytes` from `handle`'s response body without consuming `handle`.
+  fn close_body(move handle: BodyHandle) fails { ClientError }  // Consumes `handle` and releases its underlying provider slot or connection.
+  fn execute_all(reqs: [ClientRequest], max_in_flight: u64) -> std.Vec<std.Result<ClientResponse, ClientError>>  // Executes every request in `reqs` with at most `max_in_flight` running at once (`0` uses
+    [[CLIENT_DEFAULT_BATCH_MAX_IN_FLIGHT]]) and returns one buffered result per request, in
+    input order.
+    
+    Required on every layer, so a wrapper forwards batches instead of silently serializing
+    them or letting them bypass its middleware. [[Client.Reactor]] and [[Client.Live]] resolve
+    unique non-IP hostnames in parallel before submitting, count each request's `connect_ms`
+    and `total_ms` from the start of the batch, cap per-host concurrency and total buffered
+    body bytes, and multiplex on the reactor without one task per request.
+    
+    Bodies are buffered before any middleware sees a response, so [[Client.Redirects]],
+    [[Client.Retry]], and [[Client.Cookies]] act only on the headers of responses that fit
+    `max_response_bytes` and the batch's byte cap; use `Client.open` to act on an oversized
+    response by its headers alone.
+    
+    [[CLIENT_DEFAULT_BATCH_MAX_TOTAL_BYTES]] bounds the bodies one transport call keeps or has in
+    flight, and the bodies [[Client.Redirects]] or [[Client.Retry]] returns across all its rounds.
+    Each follow-up round caps every request's `max_response_bytes` to the room left, but the call
+    sending it may still buffer up to its own 256 MiB before the excess is discarded. Each such
+    layer in a stack can therefore hold at most one extra 256 MiB for a while.
+    
+    [[Client.Retry]] treats `RequestError.BodyRead` and `TimeoutPhase.Idle` as final.
+    `RequestError.Transport` and `TimeoutPhase.Total` can come from before or after the response
+    headers in a buffered call, so they follow the same rule as [[execute_with_retry]]: resent only
+    for idempotent methods, unless `retry_non_idempotent` is set. Use `Client.open` when a failure
+    after the response headers must never cause a resend.
