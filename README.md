@@ -33,7 +33,7 @@ git submodule update --init --recursive
 
 ## Current status
 
-- [x] Reset the old repository contents on `main`.
+- [x] Reset the old repository contents on all existing branch heads.
 - [x] Pin Blood 0.0.28 as a submodule.
 - [x] Verify that Blood documents an Android ARM64 target (API 28+) and an Android UI host.
 - [ ] Build a minimal Android ARM64 Blood app and produce a first installable APK.
