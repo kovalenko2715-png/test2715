@@ -1,0 +1,35 @@
+/// Tried on the mannequin, with a maul: a short handle and a head as thick as a bucket, which a line through its middle knows nothing of.
+namespace loose
+
+test "a heavy head swings without going into the floor, and no joint goes too far for it" {
+    provide { std.sys.Host } {
+        let m = model.read(std.sys.Fs.read(moves.MANNEQUINS[0])?)?
+        let book = moves.library(std.sys.Fs.read(moves.HUMAN_MOVES)?, m)?
+        for name in ["Idle_Loop", "Sword_Attack", "Sword_Heavy_Combo", "Roll"] { m.moves.push(book.all[book.find(name) ?? fail Wrong { why: name.clone() }].act.clone()) }
+        let f = moves.Frame.of(m, moves.Names.rig())?
+        let rest = [b.rest for b in m.bones]
+        let before = [if f.worst(rest, v, true) is .Some((b, _)) { b.degrees } else { 0.0f32 } for v in m.moves]
+        let maul = m.clone()
+        let (points, order): (Vec<u8>, Vec<u8>) = ([], [])
+        let many = 0u32
+        for (wide, y) in [(0.025f32, -0.45f32), (0.025, 0.25), (0.17, 0.25), (0.17, 0.60)] {
+            for (x, z) in [(-wide, -wide), (wide, -wide), (wide, wide), (-wide, wide)] {
+                for v in [x, y, z] { points.push_u32_le(v.to_bits()) }
+                for _ in 12..model.POINT { points.push(0) }
+                order.push_u32_le(many)
+                many += 1
+            }
+        }
+        maul.parts = [model.Part { name: "maul", points, order, count: 15, material: 0, bends: false, on: .None, lies: math.Mat4.IDENTITY, low: math.Vec3.splat(-0.6), high: math.Vec3.splat(0.6) }]
+        let still = m.moves[0].clone()
+        for (_, low, _) in given(mut m, maul, "hand", [])? { assert low > -0.01 }
+        for v in 0..m.moves.len() {
+            let now = if f.worst(rest, m.moves[v], true) is .Some((b, _)) { b.degrees } else { 0.0f32 }
+            assert now < before[v].max(1.0) + 2.0
+        }
+        // where nothing dips nothing is touched: the arm keeps the very keys it had
+        let arm = there(m, "upperarm_r")?
+        let (a, b) = (still.tracks.find_index({ t => t.bone == arm }) ?? 0, m.moves[0].tracks.find_index({ t => t.bone == arm }) ?? 0)
+        assert still.tracks[a].turns == m.moves[0].tracks[b].turns
+    }
+}

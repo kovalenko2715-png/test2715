@@ -1,0 +1,126 @@
+/// Keeps the soles where the recording had them. A move only turns bones and shifts the hips, so on a body whose shins, ankles or boots
+/// are shaped differently from the mannequin's the same turns end higher or lower. Both are worked out from the same turns, and the hips take the difference.
+namespace moves
+
+/// hips to hip joint, to knee, to ankle, to ball, as they lie at rest, and the spots that touch the ground, seen from knee (1), ankle (2) or ball (3).
+priv struct Leg { way: [math.Vec3; 4], spots: Vec<(u64, math.Vec3)> }
+
+/// Where a sole may touch the ground: heel, ball, both edges, tip of the toes.
+priv const SOLE: [(f32, f32, f32); 7] = [(0.0, -1.0, -1.0), (0.0, -1.0, -0.3), (0.0, -1.0, 0.3), (0.0, -1.0, 1.0), (1.0, -1.0, 0.0), (-1.0, -1.0, 0.0), (0.0, -0.4, 1.0)]
+/// And a knee that kneels: the front of the shin's upper end.
+priv const KNEE: (f32, f32, f32) = (0.0, 0.4, 1.0)
+
+/// mannequin-m.glb, which humanoid.moves was recorded on: its joints and, by the same search as `legs_worn`, its soles.
+priv const RIG_HIPS: f32 = 0.9167
+priv fn legs_drawn() -> Vec<Leg> {
+    let foot = [(0.093f32, -0.092f32, -0.062f32), (0.096, -0.097, -0.048), (0.054, -0.102, 0.129), (0.155, -0.099, 0.139), (0.09, -0.050, 0.159)]
+    let ball = [(0.1f32, -0.014f32, 0.003f32), (0.073, -0.008, 0.092), (0.155, -0.009, 0.011), (0.048, -0.014, 0.027)]
+    let out: Vec<Leg> = []
+    for side in [1.0f32, -1.0] {
+        let spots: Vec<(u64, math.Vec3)> = [(1, math.Vec3.new(side * 0.006, -0.022, 0.067))]
+        for (x, y, z) in foot { spots.push((2, math.Vec3.new(side * (x - 0.089), y, z))) }
+        for (x, y, z) in ball { spots.push((3, math.Vec3.new(side * (x - 0.089), y, z))) }
+        out.push(Leg { way: [math.Vec3.new(side * 0.089, 0.0154, 0.0515), math.Vec3.new(0.0, -0.4003, -0.0028), math.Vec3.new(0.0, -0.4281, -0.0344), math.Vec3.new(0.0, -0.0885, 0.149)], spots })
+    }
+    out
+}
+/// This body's own, from its bones and its skin. Empty if no skin hangs on a foot.
+priv fn legs_worn(m: model.Model, f: Frame) -> Vec<Leg> {
+    let out: Vec<Leg> = []
+    for i in 0u64..2 {
+        let joints = [f.hips, f.thigh[i], f.shin[i], f.foot[i], f.toes[i]]
+        // which link each bone goes with: claws go with the toes they hang on
+        let link: Vec<u64> = Vec.filled(m.bones.len(), 0)
+        for b in 0..m.bones.len() { link[b] = if b == f.shin[i] { 1 } else if b == f.foot[i] { 2 } else if b == f.toes[i] { 3 } else if f.up[b] < b { link[f.up[b]] } else { 0 } }
+        let far = [[-1.0e9f32; 7]; 4]
+        let best = [[math.Vec3.ZERO; 7]; 4]
+        for p in m.parts {
+            if !p.bends { continue }
+            for n in 0..p.points.len() / model.POINT {
+                let k = n * model.POINT
+                let e = 0u64
+                for h in 1u64..4 { if p.points[k + 36 + h] > p.points[k + 36 + e] { e = h } }
+                let l = link[p.points[k + 32 + e].to_u64()]
+                if l == 0 { continue }
+                let v = math.Vec3.new(std.f32.from_bits(std.bytes.load_u32_le(p.points, k)), std.f32.from_bits(std.bytes.load_u32_le(p.points, k + 4)), std.f32.from_bits(std.bytes.load_u32_le(p.points, k + 8)))
+                for j in 0u64..7 {
+                    let (x, y, z) = if l == 1 { KNEE } else { SOLE[j] }
+                    let d = v.x * x + v.y * y + v.z * z
+                    if d > far[l][j] { far[l][j] = d; best[l][j] = v }
+                }
+            }
+        }
+        let spots: Vec<(u64, math.Vec3)> = []
+        if far[1][0] > -1.0e8 { spots.push((1, best[1][0].sub(f.at[f.shin[i]]))) }
+        for l in 2u64..4 { for j in 0u64..7 { if far[l][j] > -1.0e8 { spots.push((l, best[l][j].sub(f.at[joints[l + 1]]))) } } }
+        if spots.len() < 2 { return [] }
+        let way = [math.Vec3.ZERO; 4]
+        for l in 0u64..4 { way[l] = f.at[joints[l + 1]].sub(f.at[joints[l]]) }
+        out.push(Leg { way, spots })
+    }
+    out
+}
+/// How far the lowest sole or knee is above the hips. turned: how hips, thigh, shin, foot and toes of each leg are turned from rest.
+priv fn lowest(legs: Vec<Leg>, turned: [[math.Quat; 5]; 2]) -> f32 {
+    let least = 1.0e9f32
+    for i in 0u64..2 {
+        let at = math.Vec3.ZERO
+        for l in 0u64..4 {
+            at = at.add(turned[i][l].mul_vec3(legs[i].way[l]))
+            for s in legs[i].spots { if s.0 == l { least = least.min(at.y + turned[i][l + 1].mul_vec3(s.1).y) } }
+        }
+    }
+    least
+}
+
+/// How hips, thigh, shin, foot and toes of each leg are turned from rest at a time of a move.
+priv fn legs_turned(f: Frame, tracks: Vec<model.Track>, t: f32) -> [[math.Quat; 5]; 2] {
+    let own = [[math.Quat.IDENTITY; 5]; 2]
+    let joints = [[f.hips, f.thigh[0], f.shin[0], f.foot[0], f.toes[0]], [f.hips, f.thigh[1], f.shin[1], f.foot[1], f.toes[1]]]
+    for i in 0u64..2 { for l in 0u64..5 { own[i][l] = f.turn[f.up[joints[i][l]]].conjugate().mul(f.turn[joints[i][l]]) } }
+    for k in tracks {
+        if k.turns.is_empty() { continue }
+        for i in 0u64..2 { for l in 0u64..5 {
+            if k.bone != joints[i][l] { continue }
+            let (a, z, u) = k.when(t)
+            own[i][l] = k.turns[a].slerp(k.turns[z], u)
+        } }
+    }
+    for i in 0u64..2 {
+        let q = f.turn[f.up[f.hips]]
+        for l in 0u64..5 {
+            q = q.mul(own[i][l])
+            own[i][l] = q.mul(f.turn[joints[i][l]].conjugate())
+        }
+    }
+    own
+}
+
+/// The hips' track of a fitted move, with the height put right in every picture. size: how long these legs are against the mannequin's.
+priv fn trodden(f: Frame, drawn: Vec<Leg>, worn: Vec<Leg>, size: f32, tracks: Vec<model.Track>, hips: model.Track, pictures: u64) -> model.Track {
+    let above = f.turn[f.up[f.hips]]
+    let base = f.at[f.hips].y
+    let rest = above.mul_vec3(f.rest[f.hips]).y
+    let times: Vec<f32> = []
+    let places: Vec<math.Vec3> = []
+    let more: Vec<f32> = []
+    let most = 0.0f32
+    for n in 0..pictures {
+        let t = n.to_f32() / 30.0
+        let turned = legs_turned(f, tracks, t)
+        let (a, z, u) = hips.when(t)
+        let place = hips.places[a].lerp(hips.places[z], u)
+        let low = lowest(drawn, turned)
+        // near the ground only: not high in the air, not on a wall, and not lying down
+        let high = RIG_HIPS + (above.mul_vec3(place).y - rest) / size
+        let near = (1.0 - soft(0.25, 0.6, (high + low).abs())) * soft(0.2, 0.35, high)
+        let d = (size * (RIG_HIPS + low) - base - lowest(worn, turned)) * near
+        times.push(t)
+        places.push(place)
+        more.push(d)
+        most = most.max(d.abs())
+    }
+    if most < 0.002 { return hips.clone() }
+    for n in 0..pictures { places[n] = places[n].add(above.conjugate().mul_vec3(math.Vec3.Y.scale(more[n]))) }
+    model.Track { bone: hips.bone, turns: [], places, times }
+}

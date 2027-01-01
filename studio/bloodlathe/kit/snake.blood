@@ -1,0 +1,447 @@
+/// A snake: one head, and a body without any joint to be seen, from a length out of its middle and its tail. The bones are called as a beast's are, a neck for the front that strikes and a tail for all that lies,
+/// so whatever makes a beast fight finds the same names here. How it goes isn't made up: testing/limbs/snake.blood slides it over the ground, and one wave of that is written down.
+namespace kit
+
+/// long: from snout to tail, metres. slim: how many times as long as thick.
+pub struct Coil { pub long: f32 = 4.0, pub slim: f32 = 26.0 }
+
+/// The part of it that is lifted and strikes, and how many bones it and the rest have.
+priv const RAISED: f32 = 0.34
+priv const NECKS: u64 = 12
+priv const TAILS: u64 = 28
+/// Rows of points along it and round it.
+priv const ROWS: u64 = 150
+priv const SIDES_: u64 = 16
+
+fn Coil.thick(c: Coil) -> f32 { c.long / c.slim * 0.5 }
+/// Half as thick as it is so many metres behind the snout.
+fn girth_at(all: limbs.Snake, along: f32) -> f32 {
+    let x = (along / all.each).max(0.0).min((all.wide.len() - 1).to_f32() - 0.001)
+    shapes.mix(all.wide[x.to_u64()], all.wide[x.to_u64() + 1], x - x.floor())
+}
+/// Width and height there: as thick as the snake is, as flat as it was drawn.
+priv fn shape_of(s: Strip) -> math.Vec2 { let h = s.half(0.5); h.scale(2.0 / (h.x + h.y)) }
+
+/// The hide of all of it, laid out from the head back: the drawn length again and again, each running over into the next, and then the tail.
+struct Slough { back: f32, tail: f32, step: f32, many: u64, over: f32 }
+fn Slough.of(back: f32, thick: f32, end: f32, middle: Strip, tail: Strip) -> Slough {
+    let last = (tail.slim() * 2.0 * end).max(back * 0.2).min(back * 0.4)
+    let one = middle.slim() * 2.0 * thick
+    let many = std.num.max(((back - last) / (one * 0.86)).round().to_u64(), 1)
+    let step = (back - last) / many.to_f32()
+    Slough { back, tail: last, step, many, over: step * 0.08 }
+}
+/// Length i of the drawing at `s`, as far in it as that is; after the last length comes the tail.
+fn Slough.on(h: Slough, i: u64, s: f32) -> (bool, f32) {
+    if i >= h.many { return (true, ((s - (h.back - h.tail) + h.over) / (h.tail + h.over)).max(0.0).min(1.0)) }
+    (false, 1.0 - ((s - i.to_f32() * h.step + h.over) / (h.step + 2.0 * h.over)).max(0.0).min(1.0))
+}
+/// What of which drawing lies at `s` metres behind the head: up to two spots, each with how much it counts. `.0` is the tail's.
+fn Slough.spots(h: Slough, s: f32) -> [(bool, f32, f32); 2] {
+    let k = std.num.min((s / h.step).max(0.0).to_u64(), h.many)
+    let (a, b) = (h.on(k, s), h.on(std.num.min(k + 1, h.many), s))
+    let near = (s - (k + 1).to_f32() * h.step) / h.over
+    if k < h.many && near > -1.0 { let t = shapes.ramp(-1.0, 1.0, near); return [(a.0, a.1, 1.0 - t), (b.0, b.1, t)] }
+    if k > 0 { let past = (s - k.to_f32() * h.step) / h.over; if past < 1.0 { let c = h.on(k - 1, s); let t = shapes.ramp(-1.0, 1.0, past); return [(c.0, c.1, 1.0 - t), (a.0, a.1, t)] } }
+    [(a.0, a.1, 1.0), (a.0, a.1, 0.0)]
+}
+priv fn Slough.hue(h: Slough, s: f32, angle: f32, middle: Strip, tail: Strip) -> math.Vec3 {
+    let sum = math.Vec3.ZERO
+    // a tail is drawn pointing the other way than a neck: left and right change places
+    for (is_tail, t, much) in h.spots(s) { if much > 0.0 { sum = sum.add((if is_tail { tail.hue(t, -angle) } else { middle.hue(t, angle) }).scale(much)) } }
+    sum
+}
+priv fn Slough.sheets(h: Slough, middle: Strip, tail: Strip) -> Vec<Vec<u8>> needs { std.tasks.Tasks } fails { image.Error } {
+    let (long, round_) = (4096u64, 512u64)
+    let hue: Vec<math.Vec3> = Vec.filled(long * round_, math.Vec3.ZERO)
+    let tilt: Vec<math.Vec3> = Vec.filled(long * round_, math.Vec3.Z)
+    std.tasks.par_for_chunks_mut(mut hue.view_of_mut(), long, { (y: u64, mut out: [math.Vec3]) -> () =>
+        for x in 0..out.len() { out[x] = h.hue(x.to_f32() / (long - 1).to_f32() * h.back, (y.to_f32() + 0.5) / round_.to_f32() * 2.0 * std.f32.PI, middle, tail) }
+    })
+    if middle.slants is .Some(p) && tail.slants is .Some(q) {
+        std.tasks.par_for_chunks_mut(mut tilt.view_of_mut(), long, { (y: u64, mut out: [math.Vec3]) -> () =>
+            let angle = (y.to_f32() + 0.5) / round_.to_f32() * 2.0 * std.f32.PI
+            let mean = [math.Vec3.ZERO, math.Vec3.ZERO]
+            let many = [0.0f32, 0.0]
+            let cut = ((h.back - h.tail) / h.back * long.to_f32()).to_u64()
+            for x in 0..out.len() {
+                let sum = math.Vec3.ZERO
+                for (is_tail, t, much) in h.spots(x.to_f32() / (long - 1).to_f32() * h.back) {
+                    if much <= 0.0 { continue }
+                    let n = if is_tail { let a = tail.lean(q, t, -angle); math.Vec3.new(a.x, -a.y, a.z) } else { let a = middle.lean(p, t, angle); math.Vec3.new(-a.x, a.y, a.z) }
+                    sum = sum.add(n.scale(much))
+                }
+                out[x] = sum
+                let i = if x < cut { 0u64 } else { 1 }
+                mean[i] = mean[i].add(sum)
+                many[i] += 1.0
+            }
+            for x in 0..out.len() { let i = if x < cut { 0u64 } else { 1 }; let off = mean[i].scale(1.0 / many[i].max(1.0)); out[x] = math.Vec3.new(out[x].x - off.x, out[x].y - off.y, out[x].z.max(0.3)).normalize_or_zero() }
+        })
+    }
+    pictured(hue, tilt, long, round_)?
+}
+
+/// Its bones, straight out along z with the joint of the head at the origin's front, and everything about its size.
+struct Laid { plan: Plan, rig: Rig, first_tail: u64, head: f32, back: f32, all: limbs.Snake, thick: f32 }
+/// snout: how far the head reaches past its neck.
+fn Coil.laid(c: Coil, snout: f32, hinge: math.Vec3) -> Laid {
+    let thick = c.thick()
+    let back = c.long - snout
+    let (each, rest) = (c.long * RAISED / NECKS.to_f32(), (back - c.long * RAISED) / TAILS.to_f32())
+    let still = math.Quat.IDENTITY
+    let root = math.Vec3.new(0.0, thick, 0.0)
+    let r = Rig { bones: [], turn: [], at: [], stem: [], head: [], jaw: [], leg: [] }
+    let body = r.bone("Body", .None, math.Vec3.ZERO, still)
+    let up = body
+    r.stem.push(r.bones.len())
+    for i in 0..=NECKS { up = r.bone(if i == NECKS { "Head1" } else { "Neck1_$i" }, .Some(up), root.add(math.Vec3.Z.scale(each * i.to_f32())), still) }
+    r.head.push(up)
+    let end = root.add(math.Vec3.Z.scale(each * NECKS.to_f32()))
+    r.jaw.push(r.bone("Jaw1", .Some(up), end.add(hinge), still))
+    let away = moves.faced(math.Vec3.Z.neg(), math.Vec3.Y)
+    let first_tail = r.bones.len()
+    up = body
+    for i in 0..TAILS { up = r.bone("Tail$i", .Some(up), root.sub(math.Vec3.Z.scale(rest * i.to_f32())), away) }
+    let stem = Stem { root, way: math.Vec3.Z, turn: still, links: NECKS, long: each, thick, neck: true }
+    let hind = Stem { root, way: math.Vec3.Z.neg(), turn: away, links: TAILS, long: rest, thick, neck: false }
+    let plan = Plan { tall: thick * 2.0, stems: [stem, hind], legs: [], belly: 0.0, mid: 0.0, hump: root, rump: root, front: 0.0 }
+    Laid { plan: move plan, rig: move r, first_tail, head: snout, back, all: limbs.serpent(c.long, thick), thick }
+}
+/// Its skin as one tube from under the head to the tip.
+fn Laid.tube(l: Laid, h: Slough, middle: Strip, tail: Strip) -> Skin {
+    let skin = Skin.new()
+    let (neck, hind) = (l.plan.stems[0], l.plan.stems[1])
+    // each bone holds most where its own piece has its middle
+    let holds: Vec<(u64, f32)> = [(l.rig.head[0], -0.25 * neck.long)]
+    for k in 0..NECKS { holds.push((l.rig.stem[0] + NECKS - 1 - k, (k.to_f32() + 0.5) * neck.long)) }
+    for k in 0..TAILS { holds.push((l.first_tail + k, Plan.stem_long(neck) + (k.to_f32() + 0.5) * hind.long)) }
+    let (a, b) = (shape_of(middle), shape_of(tail))
+    let under = UNDER * l.thick
+    for i in 0..=ROWS {
+        // it begins a little under the skin of the head, and its first row is that end
+        let s = if i == 0 { -under } else { l.back * ((i - 1).to_f32() / (ROWS - 1).to_f32()) }
+        let g = girth_at(l.all, l.head + s) * (if i == 0 { 0.9f32 } else { 1.0 })
+        if i == ROWS { g = 0.001 }
+        let slope = (girth_at(l.all, l.head + s - 0.01 * l.back) - girth_at(l.all, l.head + s + 0.01 * l.back)) / (0.02 * l.back)
+        let form = a.lerp(b, shapes.ramp(l.back - h.tail - h.over, l.back - h.tail + h.over, s)).scale(g)
+        let shares: Vec<(u64, f32)> = []
+        if s <= holds[0].1 { shares.push((holds[0].0, 1.0)) } else if s >= holds[holds.len() - 1].1 { shares.push((holds[holds.len() - 1].0, 1.0)) } else {
+            let k = 0u64
+            while holds[k + 1].1 < s { k += 1 }
+            let t = (s - holds[k].1) / (holds[k + 1].1 - holds[k].1)
+            shares.push((holds[k].0, 1.0 - t))
+            shares.push((holds[k + 1].0, t))
+        }
+        for j in 0..=SIDES_ {
+            let v = j.to_f32() / SIDES_.to_f32()
+            let (sn, cs) = std.f32.sin_cos(v * 2.0 * std.f32.PI)
+            // it lies on its belly: a little flat below
+            let low = if cs > 0.0 { 1.0 - 0.10 * cs * cs } else { 1.0f32 }
+            let p = neck.root.add(math.Vec3.new(sn * form.x, -cs * form.y * low, Plan.stem_long(neck) - s))
+            let n = math.Vec3.new(sn * form.y, -cs * form.x, -slope * g).normalize_or_zero()
+            skin.point(p, n, math.Vec2.new(0.0003 + 0.9994 * (s / l.back).max(0.0), v), shares)
+            if i < ROWS && j < SIDES_ {
+                let q = (i * (SIDES_ + 1) + j).to_u32()
+                let on = q + SIDES_.to_u32() + 1
+                skin.face(q, on, q + 1)
+                skin.face(on, on + 1, q + 1)
+            }
+        }
+    }
+    move skin
+}
+
+/// Half its width and height where the head sits.
+priv fn Coil.tip(c: Coil, middle: Strip) -> math.Vec2 { shape_of(middle).scale(limbs.serpent(c.long, c.thick()).wide[2]) }
+priv fn coil_of(words: [str]) -> (Coil, str) fails { std.Malformed, std.Overflow, model.Bad } {
+    let (c, brief) = (Coil {}, "")
+    for w in words {
+        let k = w.find("=") ?? fail model.Bad { why: "not a word like long=4: $w" }
+        let (name, what) = ("${w[0..k]}", "${w[k + 1..]}")
+        if name == "long" { c.long = std.num.parse_f32(what)? } else if name == "slim" { c.slim = std.num.parse_f32(what)? } else if name == "brief" { brief = what } else { fail model.Bad { why: "a snake knows long, slim and brief, not $name" } }
+    }
+    if !(c.long > 0.05 && c.long < 200.0) || !(c.slim >= 10.0 && c.slim <= 80.0) { fail model.Bad { why: "a snake is 10 to 80 times as long as thick" } }
+    (c, brief)
+}
+
+/// The size doesn't matter yet: the head is fitted to a snake of 1 m, 26 times as long as thick, and grows with the rest.
+fn coil_dress(dir: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, image.Error, model.Bad } {
+    let middle = strip(dir, "middle")?
+    head_dressed(dir, middle, Coil { long: 1.0 }.tip(middle))?
+}
+
+fn coil(dir: str, out: str, words: [str]) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, image.Error, model.Bad } {
+    let (c, brief) = coil_of(words)?
+    let (middle, tail) = (strip(dir, "middle")?, strip(dir, "tail")?)
+    let (head, hue) = taken(model.read(std.sys.Fs.read("$dir/head/body.glb")?)?, "body")?
+    let shaped = head.clone()
+    let (size, mid) = seated_head(mut head, mut hue, middle, c.tip(middle))
+    let mouth = mouth_on(dir, shaped, size, mid)?
+    let l = c.laid(mouth.to, mouth.hinge)
+    let h = Slough.of(l.back, l.thick, girth_at(l.all, c.long * 0.7), middle, tail)
+    let m = model.Model { bones: [b.clone() for b in l.rig.bones], parts: [], materials: [], pictures: h.sheets(middle, tail)?, moves: [] }
+    let hide = stuff("Hide", 1.0, 0)
+    hide.normal = .Some(1)
+    hide.surface = .Some(2)
+    hide.shuts = true
+    m.materials.push(move hide)
+    m.parts.push(Skin.part(l.tube(h, middle, tail), "Hide", 0))
+    // the head was made ready on a snake of 1 m
+    let light = model.read(std.sys.Fs.read("$dir/head.glb")?)?
+    let grown = c.tip(middle).x / Coil { long: 1.0 }.tip(middle).x
+    for p in mut light.parts { for i in 0..p.points.len() / model.POINT {
+        let q = at_of(p, i, 0).scale(grown)
+        let a = [q.x.to_bits(), q.y.to_bits(), q.z.to_bits()]
+        for k in 0u64..12 { p.points[i * model.POINT + k] = (a[k / 4] >> ((k % 4).to_u32() * 8) & 255).to_u8() }
+    } }
+    headed(mut m, l.plan, l.rig, light, mouth, middle, .None)?
+    let is = slither.body(m) catch { e => fail model.Bad { why: e.why } }
+    let chin = Chin.of(m)
+    let goes = 0.0f32
+    for (name, pace) in [("Walk", 0.55f32), ("Charge", 1.0)] {
+        let (move_, fast) = crawled(slither.goer(slither.body(m) catch { e => fail model.Bad { why: e.why } }), name, pace, mouth.wide, chin, ROOM * l.thick)
+        m.moves.push(move move_)
+        std.sys.Stdio.write_out("$name: slithers ${mm(fast)} mm a second\n")?
+        goes = goes.max(fast)
+    }
+    for a in [Act { name: "Idle", seconds: 6.0, loops: true, hit: -1.0 }, Act { name: "Strike", seconds: 2.8, loops: false, hit: 1.2 }, Act { name: "Roar", seconds: 4.0, loops: false, hit: -1.0 }] { m.moves.push(coiled(l, is, a, mouth, chin)) }
+    let said = if brief.is_empty() { std.json.Value.parse_bytes([123, 125])? } else { std.json.Value.parse_bytes(std.sys.Fs.read(brief)?)? }
+    let strikes = striking(m, number(said, "kilos") ?? 0.0, mouth.wide)
+    told_by(mut strikes, said)
+    m.attack = .Some(move strikes)
+    let sum = 0u64
+    for p in m.parts { sum += p.count / 3 }
+    let file = m.write()?
+    std.sys.Stdio.write_out("$sum triangles, ${m.bones.len()} bones, ${m.moves.len()} moves, ${file.len() / 1024} kB. ${cm(c.long)} cm long, ${cm(l.thick * 2.0)} cm thick, the middle drawn ${h.many} times; the mouth opens ${(mouth.wide * 57.3).round()} degrees\n")?
+    std.sys.Fs.write(out, file)?
+}
+
+/// Tracks for every bone, written from how all of them stand.
+priv struct Written { m: model.Move, bones: u64 }
+priv fn Written.of(name: str, seconds: f32, loops: bool, hit: f32, bones: u64) -> Written {
+    let m = model.Move { name: name.clone(), seconds, loops, hit, tracks: [] }
+    for _k in 0u64..2 { for i in 0..bones { m.tracks.push(model.Track { bone: i, turns: [], places: [], times: [] }) } }
+    Written { m: move m, bones }
+}
+priv fn Written.put(mut w: Written, t: f32, now: Vec<model.Stand>) {
+    for i in 0..w.bones {
+        w.m.tracks[i].times.push(t)
+        w.m.tracks[i].turns.push(now[i].turn)
+        w.m.tracks[w.bones + i].times.push(t)
+        w.m.tracks[w.bones + i].places.push(now[i].at)
+    }
+}
+
+/// How much room a head keeps over the ground, in halves of how thick the snake is.
+const ROOM: f32 = 0.02
+/// The skin of the head and of its jaw, each seen from its bone: a mouth that opens like a flower reaches lower than the body it sits on.
+struct Chin { head: Vec<math.Vec3>, jaw: Vec<math.Vec3>, bone: Option<u64> }
+fn Chin.of(m: model.Model) -> Chin {
+    let (top, jaw) = (m.bone("Head1"), m.bone("Jaw1"))
+    let c = Chin { head: [], jaw: [], bone: jaw }
+    for p in m.parts { if p.bends && p.name != "Hide" { for i in 0..p.points.len() / model.POINT {
+        // the bone that holds most of it
+        let o = i * model.POINT
+        let k = 0u64
+        for q in 1u64..4 { if p.points[o + 36 + q] > p.points[o + 36 + k] { k = q } }
+        let b = p.points[o + 32 + k].to_u64()
+        if top == .Some(b) { c.head.push(m.bones[b].undo.transform_point3(at_of(p, i, 0))) } else if jaw == .Some(b) { c.jaw.push(m.bones[b].undo.transform_point3(at_of(p, i, 0))) }
+    } } }
+    move c
+}
+/// How high the lowest of it comes with the head there, and every bone so from the one it hangs on.
+fn Chin.low(c: Chin, head: (math.Vec3, math.Quat), now: Vec<model.Stand>) -> f32 {
+    let low = head.0.y + lowest(c.head, head.1)
+    if c.bone is .Some(j) { low = low.min(head.0.add(head.1.mul_vec3(now[j].at)).y + lowest(c.jaw, head.1.mul(now[j].turn))) }
+    low
+}
+/// The same spine with its head `high` higher, and the neck in an even bow up to it. The head itself keeps its slant.
+priv fn lifted(along: Vec<(u64, f32)>, now: Vec<(math.Vec3, math.Quat)>, high: f32) -> Vec<(math.Vec3, math.Quat)> {
+    let (from, to) = (along[NECKS].1, along[0].1)
+    let out: Vec<(math.Vec3, math.Quat)> = []
+    for i in 0..now.len() {
+        let (p, q) = now[i]
+        if i > NECKS { out.push((p, q)); continue }
+        let u = (from - along[i].1) / (from - to)
+        // a bone holds the skin up to the next joint, so it slants as the bow does half way there
+        let mid = if i == 0 { 1.0f32 } else { (u + (from - along[i - 1].1) / (from - to)) * 0.5 }
+        let slant = std.f32.atan2(high * 6.0 * mid * (1.0 - mid), from - to)
+        let ahead = q.mul_vec3(math.Vec3.Z)
+        let side = math.Vec3.new(-ahead.z, 0.0, ahead.x).normalize_or_zero()
+        out.push((p.add(math.Vec3.Y.scale(high * shapes.ramp(0.0, 1.0, u))), math.Quat.from_axis_angle(side, slant).mul(q).normalize_or_identity()))
+    }
+    out
+}
+
+priv fn mean_of(s: Vec<(math.Vec3, math.Quat)>) -> math.Vec3 { let sum = math.Vec3.ZERO; for q in s { sum = sum.add(q.0) }; sum.scale(1.0 / s.len().to_f32()) }
+/// One whole wave of its own crawling, on the spot: the ground runs away under it at the speed that comes back with it.
+fn crawled(move g: slither.Goer, name: str, pace: f32, wide: f32, chin: Chin, room: f32) -> (model.Move, f32) {
+    g.put(math.Vec3.ZERO, 0.0, { _, _ => 0.0f32 })
+    let fast = g.fastest() * pace
+    g.go = math.Vec3.Z.scale(fast)
+    let slow = g.size.sqrt()
+    // it goes evenly after a few waves
+    for _k in 0u64..240 * 14 { g.step(limbs.TICK * slow * 1.0001, { _, _ => 0.0f32 }) }
+    let period = 1.0 / (pace * g.snake.quick)
+    let ticks = (period / limbs.TICK).round().to_u64()
+    let seconds = ticks.to_f32() * limbs.TICK * slow
+    let frames = std.num.max((seconds * KEYS.to_f32()).round().to_u64(), 12)
+    let seen: Vec<Vec<(math.Vec3, math.Quat)>> = [g.spine()]
+    let done = 0u64
+    for f in 1u64..=frames {
+        let to = (f * ticks).to_f32() / frames.to_f32()
+        while done.to_f32() + 0.5 < to { g.step(limbs.TICK * slow * 1.0001, { _, _ => 0.0f32 }); done += 1 }
+        seen.push(g.spine())
+    }
+    let bones = seen[0].len()
+    let (a, b) = (mean_of(seen[0]), mean_of(seen[frames]))
+    let went = math.Vec3.new(b.x - a.x, 0.0, b.z - a.z)
+    // the way it really goes is ahead
+    let straight = math.Quat.from_rotation_y(-std.f32.atan2(went.x, went.z))
+    let all: Vec<Vec<(math.Vec3, math.Quat)>> = []
+    for f in 0u64..=frames {
+        let u = f.to_f32() / frames.to_f32()
+        let now: Vec<(math.Vec3, math.Quat)> = []
+        for i in 0..bones {
+            let (p, q) = seen[f][i]
+            // what is left of a gap goes evenly into all of the wave
+            let gap = seen[0][i].0.add(went).sub(seen[frames][i].0)
+            let turn = math.Quat.IDENTITY.slerp(seen[frames][i].1.conjugate().mul(seen[0][i].1).normalize_or_identity(), u)
+            let at = p.add(gap.scale(u)).sub(went.scale(u)).sub(math.Vec3.new(a.x, 0.0, a.z))
+            now.push((straight.mul_vec3(at), straight.mul(q.mul(turn)).normalize_or_identity()))
+        }
+        all.push(now)
+    }
+    // a head that is larger than the body is carried higher, and by as much all along: so the loop stays closed
+    let high = 0.0f32
+    for _k in 0u64..6 {
+        let low = std.f32.INFINITY
+        for now in all { let so = lifted(g.is.along, now, high); low = low.min(chin.low(so[0], g.is.hung(so, math.Vec3.ZERO, -0.84 * wide))) }
+        if low >= 0.0 { break }
+        high += room - low
+    }
+    let w = Written.of(name, seconds, true, -1.0, g.is.turn.len())
+    for f in 0u64..=frames {
+        let now = if high > 0.0 { lifted(g.is.along, all[f], high) } else { all[f].clone() }
+        w.put(f.to_f32() / frames.to_f32() * seconds, g.is.hung(now, math.Vec3.ZERO, -0.84 * wide))
+    }
+    (move w.m, went.length() / seconds)
+}
+
+/// The lying part, from the root of the neck back: where it is and which way it points.
+priv struct Bed { spots: Vec<(math.Vec3, math.Vec3)>, ds: f32, sunk: f32, inner: f32 }
+priv fn Bed.at(b: Bed, l: Laid, s: f32) -> (math.Vec3, math.Vec3) {
+    let (q, ahead) = b.spots[std.num.min((s / b.ds).max(0.0).to_u64(), b.spots.len() - 1)]
+    // the thin end lies as flat on the ground as the thick middle
+    (math.Vec3.new(q.x - b.inner, q.y - b.sunk + girth_at(l.all, l.head + Plan.stem_long(l.plan.stems[0]) + s), q.z), ahead)
+}
+/// It lies in a coil, its front raised out of the middle of it and carried by the same live muscles as a hydra's necks.
+fn coiled(l: Laid, is: slither.Body, a: Act, mouth: Mouth, chin: Chin) -> model.Move {
+    // it strikes low, but a large head not so low that it ends in the ground
+    let high = 0.0f32
+    for _k in 0u64..6 {
+        let (done, low) = coiled_at(l, is, a, mouth, chin, high)
+        if low >= 0.0 { return move done }
+        high += ROOM * l.thick - low
+    }
+    coiled_at(l, is, a, mouth, chin, high).0
+}
+/// high: how much higher than usual it strikes. Comes back with how low its head got.
+priv fn coiled_at(l: Laid, is: slither.Body, a: Act, mouth: Mouth, chin: Chin, high: f32) -> (model.Move, f32) {
+    let (neck, hind) = (l.plan.stems[0], l.plan.stems[1])
+    let reach = Plan.stem_long(neck)
+    let w = l.thick
+    let (inner, wind) = (3.0 * w, 2.25 * w)
+    let steep = 0.62f32
+    let way = math.Vec3.new(0.0, std.f32.sin(steep), std.f32.cos(steep))
+    // back from the root of the neck: down to the ground, and round and round, each turn outside the one before
+    let spots: Vec<(math.Vec3, math.Vec3)> = []
+    let n = 1200u64
+    let ds = hind.long * TAILS.to_f32() / n.to_f32()
+    let (p, spin, sunk) = (math.Vec3.ZERO, 0.0f32, 0.0f32)
+    for i in 0..=n {
+        let s = i.to_f32() * ds
+        let e = steep * (1.0 - shapes.ramp(0.0, 9.0 * w, s))
+        let ahead = math.Vec3.new(std.f32.sin(spin) * std.f32.cos(e), std.f32.sin(e), std.f32.cos(spin) * std.f32.cos(e))
+        spots.push((p, ahead))
+        p = p.sub(ahead.scale(ds))
+        sunk = p.y
+        spin += ds * std.f32.cos(e) / (inner + wind * spin / (2.0 * std.f32.PI))
+    }
+    let bed = Bed { spots: move spots, ds, sunk, inner }
+    let root = bed.at(l, 0.0).0
+    let live = moves.Neck.new(root, way, NECKS, neck.long, [girth_at(l.all, l.head + reach * (1.0 - i.to_f32() / NECKS.to_f32())) for i in 0..=NECKS])
+    live.most = 0.6
+    // a small one is quick, a great one slow, as far as muscles go
+    let slow = (reach / 1.7).sqrt().max(0.35).min(3.0)
+    let seconds = a.seconds * (if a.loops { slow.max(0.7) } else { slow })
+    let home = math.Vec3.new(0.0, root.y + 0.50 * reach, root.z + 0.26 * reach)
+    let written = Written.of(a.name, seconds, a.loops, if a.hit > 0.0 { a.hit * slow } else { -1.0 }, is.turn.len())
+    let frames = std.num.max((seconds * KEYS.to_f32()).round().to_u64(), 12)
+    let each = std.num.max((seconds / frames.to_f32() / slow * RATE.to_f32()).ceil().to_u64(), 1)
+    let dt = seconds / (frames * each).to_f32() / slow
+    let total = frames * each
+    let before = if a.loops { total * 2 } else { RATE * 4 }
+    let whole = seconds / slow
+    let low = std.f32.INFINITY
+    for f in 0u64..=before + total {
+        let t = if f >= before { (f - before).to_f32() * dt } else if a.loops { (f % total).to_f32() * dt } else { 0.0f32 }
+        let u = t / whole
+        // its head sways a little and looks about
+        let idle = if a.loops { u } else { 0.0f32 }
+        let place = home.add(math.Vec3.new(0.07 * reach * wave(idle), 0.025 * reach * wave(2.0 * idle + 0.1), 0.03 * reach * wave(2.0 * idle)))
+        let look = math.Vec3.new(0.22 * wave(idle + 0.9), -0.10, 1.0).normalize_or_zero()
+        let (quick, gape) = (3.0f32, 0.0f32)
+        if a.name == "Strike" {
+            let goal = math.Vec3.new(0.0, l.head * 0.5 + 0.16 * reach + high, root.z + 0.93 * reach)
+            let back = home.add(math.Vec3.new(0.0, 0.04 * reach, -0.30 * reach))
+            let away = goal.sub(back).normalize_or_zero()
+            if t < 1.02 {
+                let d = on(0.3, 0.9, t)
+                place = home.lerp(back, d)
+                look = look.lerp(away, d).normalize_or_zero()
+                quick = 6.0
+                gape = on(0.75, 1.0, t)
+            } else if t < 1.45 {
+                place = goal
+                look = away
+                quick = 19.0
+                gape = 1.0 - on(1.17, 1.25, t)
+            } else {
+                let d = on(1.45, 2.5, t)
+                place = goal.lerp(home, d)
+                look = away.lerp(look, d).normalize_or_zero()
+                quick = shapes.mix(8.0, 3.0, d)
+            }
+        }
+        if a.name == "Roar" {
+            // up as high as it gets, its mouth wide, swaying: come no nearer
+            let d = hill(0.0, 0.8, 2.9, 3.9, t)
+            place = home.lerp(math.Vec3.new(0.05 * reach * wave(t * 0.9), root.y + 0.72 * reach, root.z + 0.34 * reach), d)
+            look = look.lerp(math.Vec3.new(0.10 * wave(t * 0.9 + 0.2), -0.12, 1.0), d).normalize_or_zero()
+            quick = 5.0
+            gape = hill(0.7, 1.1, 2.7, 3.2, t) * (0.92 + 0.08 * wave(t * 6.0))
+        }
+        live.step(root, way, moves.Aim { place, look, quick }, dt)
+        let turns = live.turns(math.Vec3.Y)
+        if f < before || (f - before) % each != 0 { continue }
+        let now: Vec<(math.Vec3, math.Quat)> = [(live.at[NECKS], turns[NECKS])]
+        for k in 0..NECKS { let i = NECKS - 1 - k; now.push((live.at[i], turns[i])) }
+        for k in 0..TAILS {
+            let (at, _) = bed.at(l, k.to_f32() * hind.long)
+            let (next, _) = bed.at(l, (k + 1).to_f32() * hind.long)
+            now.push((at, slither.along_way(at.sub(next).normalize_or_zero()).mul(is.turn[l.first_tail + k]).normalize_or_identity()))
+        }
+        let stands = is.hung(now, math.Vec3.ZERO, shapes.mix(-0.84, 0.16, gape) * mouth.wide)
+        low = low.min(chin.low(now[0], stands))
+        written.put((f - before).to_f32() / each.to_f32() * seconds / frames.to_f32(), stands)
+    }
+    if a.loops {
+        for k in mut written.m.tracks {
+            if k.turns.len() > 1 { k.turns[k.turns.len() - 1] = k.turns[0] }
+            if k.places.len() > 1 { k.places[k.places.len() - 1] = k.places[0] }
+        }
+    }
+    (move written.m, low)
+}

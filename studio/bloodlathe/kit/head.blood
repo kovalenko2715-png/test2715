@@ -1,0 +1,144 @@
+/// The one head: where its mouth is, cut from its drawn piece of neck, and set on the end of a stem. Its own middle is the middle of the cut, z ahead.
+namespace kit
+
+/// hinge: where the jaw turns. mid: the line from there between the jaws, as an angle, up positive. wide: how far the mouth stands open, in radians.
+/// upper and lower: the edges of the jaws from the corner of the mouth (0) to the snout (1).
+pub struct Mouth { pub hinge: math.Vec3, pub mid: f32, pub wide: f32, pub from: f32, pub to: f32, pub upper: Vec<f32>, pub lower: Vec<f32> }
+
+/// Reads the mouth off the left profile, the third side of the sheet. lo and hi: the shaped head's own block, which that profile fills.
+pub fn mouth_of(p: image.Image, lo: math.Vec3, hi: math.Vec3) -> Mouth fails { model.Bad } {
+    let w = p.w.to_u64()
+    let side = w / 4
+    let high = p.h.to_u64() / 2
+    let back = Backdrop.of(p)
+    let (x0, x1, y0, y1) = (side, 0u64, high, 0u64)
+    for y in 0..high { for x in 0..side { if !back.at(p, y * w + side * 2 + x) { x0 = std.num.min(x0, x); x1 = std.num.max(x1, x); y0 = std.num.min(y0, y); y1 = std.num.max(y1, y) } } }
+    if x1 <= x0 + 20 { fail model.Bad { why: "no head in the left profile" } }
+    let (wide, tall) = ((hi.z - lo.z) / (x1 - x0).to_f32(), (hi.y - lo.y) / (y1 - y0).to_f32())
+    // for each column the first opening under the upper jaw that has jaw below it
+    let gaps: Vec<(f32, f32, f32)> = []
+    for x in x0 + 2..x1 {
+        let y = y0
+        while y < y1 && back.at(p, y * w + side * 2 + x) { y += 1 }
+        while y < y1 && !back.at(p, y * w + side * 2 + x) { y += 1 }
+        let top = y
+        while y <= y1 && back.at(p, y * w + side * 2 + x) { y += 1 }
+        if y >= y1 || y - top < 4 {
+            if gaps.len() > side / 12 { break }
+            gaps.clear()
+            continue
+        }
+        gaps.push((hi.z - (x - x0).to_f32() * wide, hi.y - (top - y0).to_f32() * tall, hi.y - (y - y0).to_f32() * tall))
+    }
+    if gaps.len() < side / 12 { fail model.Bad { why: "the mouth isn't open in the left profile" } }
+    let n = gaps.len() - 1
+    let (upper, lower): (Vec<f32>, Vec<f32>) = ([], [])
+    for i in 0u64..=20 {
+        let g = gaps[n - n * i / 20]
+        upper.push(g.1)
+        lower.push(g.2)
+    }
+    let (from, to) = (gaps[n].0, gaps[0].0)
+    let long = to - from
+    let corner = (upper[0] + lower[0]) * 0.5
+    let front = (upper[14] + lower[14]) * 0.5
+    let mid = std.f32.atan2(front - corner, 0.7 * long)
+    let hinge = math.Vec3.new(0.0, corner - std.f32.tan(mid) * long * 0.35, from - long * 0.35)
+    let open = std.f32.atan2(upper[14] - hinge.y, long * 1.05) - std.f32.atan2(lower[14] - hinge.y, long * 1.05)
+    Mouth { hinge: hinge, mid: mid, wide: open, from: from, to: to, upper: move upper, lower: move lower }
+}
+
+/// 1 for what goes with the jaw, 0 for the skull.
+pub fn Mouth.jaw(m: Mouth, p: math.Vec3) -> f32 {
+    let (y, z) = (p.y - m.hinge.y, p.z - m.hinge.z)
+    let long = m.to - m.from
+    let off = m.mid - std.f32.atan2(y, z.max(0.001))
+    shapes.ramp(-0.05, 0.22, off) * shapes.ramp(-0.25 * long, 0.4 * long, z)
+}
+
+/// The edge of a jaw at z.
+pub fn Mouth.edge(m: Mouth, line: Vec<f32>, z: f32) -> f32 {
+    let u = ((z - m.from) / (m.to - m.from)).max(0.0).min(0.9999) * 20.0
+    let i = u.to_u64()
+    shapes.mix(line[i], line[i + 1], u - i.to_f32())
+}
+
+/// One tooth: where it grows, which way, how long, in which jaw.
+pub struct Tooth { pub at: math.Vec3, pub down: math.Vec3, pub long: f32, pub top: bool }
+
+/// Teeth along both edges of the mouth, where the jaw is as wide as it was shaped. skull: the skin of the head, jaw and all.
+pub fn Mouth.teeth(m: Mouth, skull: Vec<math.Vec3>) -> Vec<Tooth> {
+    let out: Vec<Tooth> = []
+    let long = m.to - m.from
+    for i in 0u64..13 {
+        for top in [true, false] {
+            let t = 0.16 + 0.70 * (i.to_f32() + if top { 0.0 } else { 0.5 }) / 12.5
+            let z = m.from + long * t
+            let y = m.edge(if top { m.upper } else { m.lower }, z)
+            // each side for itself: no drawn jaw is quite even
+            let half: [f32; 2] = [0.0, 0.0]
+            for a in skull {
+                let up = if top { a.y - y } else { y - a.y }
+                if (a.z - z).abs() < long * 0.05 && up > -long * 0.01 && up < long * 0.09 { half[0] = half[0].max(a.x); half[1] = half[1].max(-a.x) }
+            }
+            // long ones in front and where the jaw bends, short ones between
+            let tall = long * (0.085 + 0.055 * std.f32.cos(i.to_f32() * 2.1).max(0.0) + 0.05 * shapes.ramp(0.6, 0.9, t))
+            for k in 0u64..2 {
+                if half[k] <= 0.0 { continue }
+                let side: f32 = if k == 0 { 1.0 } else { -1.0 }
+                let at = math.Vec3.new(side * half[k] * 0.86, y + (if top { 1.0f32 } else { -1.0 }) * long * 0.02, z)
+                // none may hang in the air
+                let (near, far) = (at, 1.0e9f32)
+                for a in skull { let d = a.sub(at).length(); if d < far { far = d; near = a } }
+                if far > long * 0.12 { continue }
+                if far > long * 0.05 { at = near }
+                out.push(Tooth { at, down: math.Vec3.new(side * 0.12, if top { -1.0 } else { 1.0 }, 0.0).normalize_or_zero(), long: tall, top })
+            }
+        }
+    }
+    out
+}
+
+/// Brings a shaped head to its place on a stem's end: `size` is half the width and height there. Gives the size it grew by and the cut's middle, for the eyes and the mouth.
+pub fn seated_head(mut m: shapes.Mesh, mut tint: Vec<math.Vec3>, neck: Strip, tip: math.Vec2) -> (f32, math.Vec3) {
+    let lo = m.at[0]
+    let hi = m.at[0]
+    for p in m.at { lo = lo.min(p); hi = hi.max(p) }
+    let deep = hi.z - lo.z
+    let cut = lo.z + deep * 0.12
+    // the drawn piece of neck, a little inside its cut
+    let a = math.Vec3.splat(1.0e9)
+    let b = math.Vec3.splat(-1.0e9)
+    for p in m.at { if p.z > cut && p.z < cut + deep * 0.05 { a = a.min(p); b = b.max(p) } }
+    let mid = math.Vec3.new((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, cut)
+    let size = (tip.x + tip.y) / ((b.x - a.x + b.y - a.y) * 0.5)
+    let reach = deep * 0.20 * size
+    let under = UNDER * tip.x
+    let keep: Vec<bool> = []
+    for i in 0..m.at.len() {
+        let p = m.at[i].sub(mid).scale(size)
+        keep.push(p.z > -under)
+        let r = std.f32.hypot(p.x, p.y)
+        // at the cut it is as round and as wide as the neck, and dives in under its skin: where the two cross there is no gap, whatever the triangles do
+        let t = 1.0 - shapes.ramp(0.0, reach, p.z)
+        if t > 0.0 && r > 0.0001 {
+            let (x, y) = (p.x / r, p.y / r)
+            let want = shapes.mix(0.95, 1.02, shapes.ramp(-under, under, p.z)) / std.f32.hypot(x / tip.x, y / tip.y)
+            let k = shapes.mix(1.0, want / r, t)
+            p.x = p.x * k
+            p.y = p.y * k
+            let c = neck.hue(1.0, std.f32.atan2(p.x, -p.y))
+            // a smooth wash there: scales of the neck, drawn out along it, would make stripes
+            tint[i] = tint[i].lerp(math.Vec3.new(lit(c.x), lit(c.y), lit(c.z)), shapes.ramp(0.55, 1.0, t) * 0.75)
+        }
+        m.at[i] = p
+    }
+    let tri: Vec<u32> = []
+    for t in 0..m.tri.len() / 3 {
+        let (a, b, c) = (m.tri[t * 3], m.tri[t * 3 + 1], m.tri[t * 3 + 2])
+        if !(keep[a.to_u64()] && keep[b.to_u64()] && keep[c.to_u64()]) { continue }
+        for q in [a, b, c] { tri.push(q) }
+    }
+    m.tri = move tri
+    (size, mid)
+}

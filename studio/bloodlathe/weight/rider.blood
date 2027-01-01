@@ -1,0 +1,214 @@
+/// From a few weights to a whole body: the trunk bends to follow them, the head and ears come late, hands stay where they hold.
+/// Everything here is in the mount's own space, in metres, as turns away from the body's rest.
+namespace weight
+
+/// Which bones a body has, by the names our human rig uses. An animal gives its own.
+@derive(std.Json)
+pub struct Names {
+    pub trunk: Vec<str>
+    pub neck: str
+    pub head: str
+    pub arms: Vec<Vec<str>>
+    pub legs: Vec<Vec<str>>
+    pub ears: Vec<str>
+}
+
+/// How the body gives. bends: each trunk bone's share of the lean, from the hips up. side: how much of a sideways whip is kept.
+@derive(std.Json)
+pub struct Give {
+    pub bends: Vec<f64>
+    pub side: f64
+    pub soft: f64
+    pub twist: f64
+    pub head: Vec<f64>
+    pub ears: Vec<f64>
+    pub arm: Vec<f64>
+    pub toes: f64
+    /// how far a thrown leg's knee is sent sideways and up
+    pub knee: Vec<f64>
+}
+
+pub struct Joint { pub name: str, pub up: Option<u64>, pub at: sinew.V }
+/// Where every joint is at rest, counted from the mount's own joint.
+pub struct Skeleton { pub joints: Vec<Joint> }
+
+pub struct Unknown { pub name: str }
+
+pub fn Skeleton.find(s: Skeleton, name: str) -> u64 fails { Unknown } { s.joints.find_index({ j => j.name == name }) ?? fail Unknown { name: name.clone() } }
+pub fn Skeleton.place(s: Skeleton, name: str) -> sinew.V fails { Unknown } { s.joints[s.find(name)?].at }
+/// The middle of several joints: both shoulders are the chest.
+pub fn Skeleton.middle(s: Skeleton, names: Vec<str>) -> sinew.V fails { Unknown } {
+    let sum = sinew.V {}
+    for n in names { sum = sum.add(s.place(n)?) }
+    sum.scale(1.0 / names.len().to_f64())
+}
+/// How long a limb of three joints is.
+pub fn Skeleton.long(s: Skeleton, names: Vec<str>) -> f64 fails { Unknown } {
+    let sum = 0.0
+    for i in 1..names.len() { sum += s.place(names[i])?.sub(s.place(names[i - 1])?).long() }
+    sum
+}
+
+/// One bone through the whole round: how it is turned away from rest, and where its joint is.
+pub struct Bent { pub joint: u64, pub turns: Vec<sinew.M>, pub places: Vec<sinew.V> }
+
+priv struct Limb { sh: Vec<sinew.V>, parent: Vec<sinew.M>, goals: Vec<sinew.V>, extra: sinew.V, rest: [sinew.V; 3] }
+
+/// Two bones that reach from `sh` to `goals`: the turns of both.
+priv fn Limb.solved(l: Limb) -> (Vec<sinew.M>, Vec<sinew.M>, Vec<sinew.V>, Vec<sinew.V>) {
+    let (a, b, c) = (l.rest[0], l.rest[1], l.rest[2])
+    let upper = b.sub(a)
+    let lower = c.sub(b)
+    let (one, two) = (upper.long(), lower.long())
+    let way = unit(c.sub(a))
+    let out = unit(upper.sub(way.scale(upper.dot(way)))).add(l.extra)
+    let ways: Vec<sinew.V> = []
+    let poles: Vec<sinew.V> = []
+    for i in 0..l.sh.len() {
+        let u = unit(l.goals[i].sub(l.sh[i]))
+        ways.push(u)
+        // not made to length 1: where it nearly points along the limb it is weak, and its neighbours in time decide
+        let pole = unit(l.parent[i].of(out))
+        poles.push(pole.sub(u.scale(pole.dot(u))))
+    }
+    poles = softened(poles, 5.0)
+    let flat = upper.cross(lower)
+    let (r1, r2): (Vec<sinew.M>, Vec<sinew.M>) = ([], [])
+    let (elbows, ends): (Vec<sinew.V>, Vec<sinew.V>) = ([], [])
+    for i in 0..l.sh.len() {
+        let far = l.goals[i].sub(l.sh[i]).long().max((one - two).abs() + 0.0000015).min((one + two) * 0.9995)
+        let k = (one * one + far * far - two * two) / (2.0 * one * far)
+        let high = one * std.f64.sqrt((1.0 - k * k).max(0.0))
+        let elbow = l.sh[i].add(ways[i].scale(one * k)).add(across(poles[i], ways[i]).scale(high))
+        let end = l.sh[i].add(ways[i].scale(far))
+        let first = elbow.sub(l.sh[i])
+        let second = end.sub(elbow)
+        let n = first.cross(second)
+        if n.long() < 0.00000225 { n = flat }
+        r1.push(onto(upper, flat, first, n))
+        r2.push(onto(lower, flat, second, n))
+        elbows.push(elbow)
+        ends.push(end)
+    }
+    (r1, r2, elbows, ends)
+}
+/// The turn that lays a bone and the plane it bends in onto another.
+priv fn onto(was: sinew.V, flat: sinew.V, to: sinew.V, plane: sinew.V) -> sinew.M {
+    frame(to, plane).mul(undone(frame(was, flat)))
+}
+priv fn frame(along: sinew.V, up: sinew.V) -> sinew.M {
+    let x = unit(along)
+    let z = across(up, x)
+    sinew.M { a: x, b: z.cross(x), c: z }
+}
+/// What of `p` stands square to `u`.
+priv fn across(p: sinew.V, u: sinew.V) -> sinew.V { unit(p.sub(u.scale(p.dot(u)))) }
+priv fn eased(path: Vec<Vec<sinew.V>>, k: u64, side: f64, much: f64) -> Vec<sinew.V> { softened([sinew.v(p[k].x * side, p[k].y, p[k].z) for p in path], much) }
+
+/// path: where hips, chest, left foot and right foot are, at every step of the round. mount: its turn and place at those steps.
+pub fn Skeleton.follow(s: Skeleton, names: Names, give: Give, path: Vec<Vec<sinew.V>>, mount: Vec<(sinew.M, sinew.V)>, step: f64) -> Vec<Bent> fails { Unknown } {
+    let n = path.len()
+    let home_hips = s.place(names.trunk[0])?
+    let shoulders: Vec<sinew.V> = []
+    let hands: Vec<sinew.V> = []
+    for a in names.arms { shoulders.push(s.place(a[0])?); hands.push(s.place(a[2])?) }
+    let home_chest = shoulders[0].add(shoulders[1]).scale(0.5)
+    // a body has breadth and muscle: that takes the snap out of a sideways whip, and leaves the throw
+    let hips = eased(path, 0, give.side, give.soft)
+    let chest = eased(path, 1, give.side, give.soft)
+
+    let up = unit(home_chest.sub(home_hips))
+    let lean: Vec<sinew.V> = []
+    let twist: Vec<sinew.V> = []
+    for i in 0..n {
+        let d = unit(chest[i].sub(hips[i]))
+        let axis = up.cross(d)
+        let sine = axis.long()
+        lean.push(axis.scale(std.f64.atan2(sine, up.dot(d)) / sine.max(0.000000001)))
+        twist.push(sinew.v(0.0, -give.twist * chest[i].x, 0.0))
+    }
+    // what the skull feels is the push of the shoulders
+    let world: Vec<sinew.V> = [mount[i].0.of(chest[i]).add(mount[i].1) for i in 0..n]
+    let speed = softened(speeds(world, step), 1.5)
+    let push = softened(speeds(speed, step), 2.0)
+    let goal: Vec<sinew.V> = []
+    for i in 0..n {
+        let felt = undone(mount[i].0).of(push[i])
+        let nod = (felt.y * give.head[1] - felt.z * give.head[0]).max(-0.42).min(0.42)
+        let tip = (felt.x * give.head[0]).max(-0.45).min(0.45)
+        goal.push(lean[i].scale(0.45).add(twist[i].scale(0.3)).add(sinew.v(nod, 0.0, tip)))
+    }
+    let head = lag(goal, step, give.head[2], give.head[3])
+    let flap = lag([sinew.v((-v.y * give.ears[0]).max(-48.0).min(48.0), 0.0, 0.0) for v in speed], step, give.ears[1], give.ears[2])
+
+    // the chain from the hips to the head
+    let chain = names.trunk.clone()
+    chain.push(names.neck.clone())
+    chain.push(names.head.clone())
+    let out: Vec<Bent> = []
+    for k in 0..chain.len() {
+        let turns: Vec<sinew.M> = []
+        for i in 0..n {
+            let h = head[i].scale((0.95 / head[i].long().max(0.000001)).min(1.0))
+            turns.push(about(if k < give.bends.len() { lean[i].add(twist[i]).scale(give.bends[k]) } else if k + 1 == chain.len() { h } else { h.add(lean[i].scale(1.1)).scale(0.5) }))
+        }
+        out.push(Bent { joint: s.find(chain[k])?, turns, places: [] })
+    }
+    let top = names.trunk.len() - 1
+    let arm = s.long(names.arms[0])?
+    for i in 0..n {
+        // from the hips to each shoulder: this stays, only the hips give way until both hands reach
+        let to_top = sinew.V {}
+        for k in 1..top + 1 { to_top = to_top.add(out[k - 1].turns[i].of(s.joints[out[k].joint].at.sub(s.joints[out[k - 1].joint].at))) }
+        let reach: Vec<sinew.V> = [to_top.add(out[top].turns[i].of(p.sub(s.joints[out[top].joint].at))) for p in shoulders]
+        let at = hips[i]
+        for _try in 0u64..30 {
+            let move_by = sinew.V {}
+            for a in 0..reach.len() {
+                let d = hands[a].sub(at.add(reach[a]))
+                let l = d.long()
+                move_by = move_by.add(d.scale(0.6 / l * ((l - give.arm[1] * arm).max(0.0) - (give.arm[0] * arm - l).max(0.0))))
+            }
+            at = at.add(move_by)
+        }
+        for k in 0..chain.len() {
+            if k > 0 { at = at.add(out[k - 1].turns[i].of(s.joints[out[k].joint].at.sub(s.joints[out[k - 1].joint].at))) }
+            out[k].places.push(at)
+        }
+    }
+    for e in 0..names.ears.len() {
+        let side = if e == 0 { 1.0 } else { -1.0 }
+        let skull = chain.len() - 1
+        let j = s.find(names.ears[e])?
+        let turns: Vec<sinew.M> = []
+        let places: Vec<sinew.V> = []
+        for i in 0..n {
+            let f = flap[i].x.max(-60.0).min(60.0)
+            turns.push(out[skull].turns[i].mul(turned(-0.6 * f, -0.5 * side * f, side * f)))
+            places.push(out[skull].places[i].add(out[skull].turns[i].of(s.joints[j].at.sub(s.joints[out[skull].joint].at))))
+        }
+        out.push(Bent { joint: j, turns, places })
+    }
+    for e in 0..names.arms.len() + names.legs.len() {
+        let is_arm = e < names.arms.len()
+        let which = if is_arm { e } else { e - names.arms.len() }
+        let bones = if is_arm { names.arms[which].clone() } else { names.legs[which].clone() }
+        let from = if is_arm { top } else { 0u64 }
+        let rest = [s.place(bones[0])?, s.place(bones[1])?, s.place(bones[2])?]
+        let side = if rest[0].x >= 0.0 { 1.0 } else { -1.0 }
+        let sh: Vec<sinew.V> = [out[from].places[i].add(out[from].turns[i].of(rest[0].sub(s.joints[out[from].joint].at))) for i in 0..n]
+        let goals = if is_arm { Vec.filled(n, rest[2]) } else { eased(path, 2 + which, 1.0, give.soft) }
+        let limb = Limb { sh: sh.clone(), parent: out[from].turns.clone(), goals: goals.clone(), extra: if is_arm { sinew.V {} } else { sinew.v(side * give.knee[0], give.knee[1], 0.0) }, rest }
+        let (r1, r2, elbows, ends) = limb.solved()
+        let tip: Vec<sinew.M> = []
+        for i in 0..n {
+            // how far the left foot is off tells both feet to let their toes hang
+            let off = if is_arm { 0.0 } else { fade(path[i][2].sub(s.place(names.legs[0][2])?).long(), 0.0225, 0.195) }
+            tip.push(turned(-give.toes * off, 0.0, 0.0))
+        }
+        out.push(Bent { joint: s.find(bones[0])?, turns: r1, places: sh })
+        out.push(Bent { joint: s.find(bones[1])?, turns: r2, places: elbows })
+        out.push(Bent { joint: s.find(bones[2])?, turns: tip, places: ends })
+    }
+    out
+}

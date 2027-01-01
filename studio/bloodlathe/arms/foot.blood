@@ -1,0 +1,80 @@
+/// Cuts the left foot out of a ready-made body, with the lower half of its shin, and packs it as `take` packs the arm: one light mesh, one small sheet, the whole skeleton.
+namespace arms
+
+@derive(Copy)
+priv struct Island { x0: u64, y0: u64, x1: u64, y1: u64, at: u64 }
+
+/// body: a whole .glb on the human skeleton. paint: another skin for it, if not its own.
+pub fn foot_of(m: model.Model, paint: Option<image.Image>) -> model.Model fails { Wrong, image.Error } {
+    let most = 0u64
+    for i in 0..m.parts.len() { if m.parts[i].count > m.parts[most].count { most = i } }
+    let p = m.parts[most].clone()
+    let s = Stood.of(m)
+    let (knee, ankle) = (s.at[there(m, "calf_l")?], s.at[there(m, "foot_l")?])
+    let top = ankle.y + 0.6 * (knee.y - ankle.y)
+    let keep: Vec<u64> = []
+    for t in 0..p.count / 3 {
+        let whole = true
+        for k in 0u64..3 { let q = spot(p, corner(p, t * 3 + k)); if q.y > top || q.x < 0.0 { whole = false } }
+        if whole { keep.push(t) }
+    }
+    only(mut p, keep)
+    let its = m.materials[p.material].clone()
+    let own = image.decode(m.pictures[its.picture ?? fail Wrong { why: "the body has no paint" }], image.Caps.default())?
+    let skin = if paint is .Some(q) { q.clone() } else { own }
+    let sheets = [skin.clone(), image.decode(m.pictures[its.normal ?? fail Wrong { why: "the body has no bumps" }], image.Caps.default())?, image.decode(m.pictures[its.surface ?? fail Wrong { why: "the body has no roughness" }], image.Caps.default())?]
+    let (w, h) = (skin.w.to_u64(), skin.h.to_u64())
+    for q in sheets { if q.w != skin.w || q.h != skin.h { fail Wrong { why: "its three pictures differ in size" } } }
+    // shin, foot, sole and nails lie apart on the sheet: their boxes go side by side, at half the size
+    let n = p.points.len() / model.POINT
+    let which = patches(p)
+    let names: Vec<u32> = []
+    let boxes: Vec<Island> = []
+    for i in 0..n {
+        let (x, y) = ((number(p.points, i * model.POINT + 24) * w.to_f32()).to_u64(), (number(p.points, i * model.POINT + 28) * h.to_f32()).to_u64())
+        let k = names.find_index { v => v == which[i] } ?? names.len()
+        if k == names.len() { names.push(which[i]); boxes.push(Island { x0: w, y0: h, x1: 0, y1: 0, at: 0 }) }
+        let b = boxes[k]
+        boxes[k] = Island { x0: std.num.min(b.x0, x), y0: std.num.min(b.y0, y), x1: std.num.max(b.x1, x + 1), y1: std.num.max(b.y1, y + 1), at: 0 }
+    }
+    let (wide, high) = (0u64, 0u64)
+    for k in 0..boxes.len() {
+        let b = boxes[k]
+        let b2 = Island { x0: b.x0 - std.num.min(b.x0, 8), y0: b.y0 - std.num.min(b.y0, 8), x1: std.num.min(b.x1 + 8, w), y1: std.num.min(b.y1 + 8, h), at: wide }
+        boxes[k] = b2
+        wide += (b2.x1 - b2.x0 + 1) / 2
+        high = std.num.max(high, (b2.y1 - b2.y0 + 1) / 2)
+    }
+    wide = (wide + 3) / 4 * 4
+    high = (high + 3) / 4 * 4
+    let out: Vec<image.Image> = []
+    for kind in 0u64..3 {
+        let dots: Vec<u8> = Vec.filled(wide * high * 4, 255u8)
+        for b in boxes { for y in 0..high { for x in 0..(b.x1 - b.x0 + 1) / 2 {
+            for c in 0u64..3 {
+                let sum = 0u64
+                for (i, j) in [(0u64, 0u64), (1, 0), (0, 1), (1, 1)] {
+                    sum += sheets[kind].pixels[(std.num.min(b.y0 + y * 2 + j, b.y1 - 1) * w + std.num.min(b.x0 + x * 2 + i, b.x1 - 1)) * 4 + c].to_u64()
+                }
+                // green is rough, blue metal: skin has none
+                dots[(y * wide + b.at + x) * 4 + c] = if kind == 2 && c != 1 { if c == 0 { 255u8 } else { 0u8 } } else { (sum / 4).to_u8() }
+            }
+        } } }
+        out.push(image.Image { w: wide.to_u32(), h: high.to_u32(), pixels: move dots })
+    }
+    for i in 0..n {
+        let o = i * model.POINT
+        let b = boxes[names.find_index { v => v == which[i] } ?? 0]
+        let (x, y) = (number(p.points, o + 24) * w.to_f32(), number(p.points, o + 28) * h.to_f32())
+        put(mut p.points, o + 24, ((x - b.x0.to_f32()) / 2.0 + b.at.to_f32()) / wide.to_f32())
+        put(mut p.points, o + 28, (y - b.y0.to_f32()) / 2.0 / high.to_f32())
+        for k in 40u64..56 { p.points[o + k] = 0 }
+    }
+    p.name = "foot"
+    p.material = 0
+    let look = plain("foot")
+    look.picture = .Some(0)
+    look.normal = .Some(1)
+    look.surface = .Some(2)
+    model.Model { bones: m.bones.clone(), parts: [move p], materials: [move look], pictures: [image.jpeg_encode(out[0], 95)?, image.jpeg_encode(out[1], 95)?, image.jpeg_encode_420(out[2], 85)?], moves: [] }
+}

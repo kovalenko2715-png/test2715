@@ -1,0 +1,210 @@
+/// Long necks and tails that move the way the white serpent does: a chain of links whose lengths never change, so all it can do is bend.
+/// A head goes where it is sent with a weight of its own; the neck behind it takes the one smooth curve that is exactly as long as the neck,
+/// so a head that comes near lays its neck into an S, and a strike lets that length out again. The links have weight too: they come late, sag and swing past.
+/// Necks don't go through each other, through the trunk or into the ground. Costs nothing but sums, so a game can run it live; studio/bloodlathe/kit saves it as moves.
+///
+///     let n = Neck.new(root, way, links, long, thick)       n.step(root, way, Aim { place, look, quick }, dt) for each, then parted(mut all, trunk, dt)
+///     n.turns(up)                                           one turn for every link in the world, and the head's as the last
+namespace moves
+
+/// Where a head is sent, which way it looks, and how eagerly it goes there: 3 drifts, 12 strikes.
+@derive(Copy)
+pub struct Aim { pub place: math.Vec3, pub look: math.Vec3, pub quick: f32 = 4.0 }
+
+/// at: the joints, from the root to the head, one more than there are links. thick: the radius at each joint. most: how far one joint bends, in radians.
+/// held: how strongly the muscles pull it into its curve, a second. A tail is a neck too, with a small `held`.
+pub struct Neck {
+    pub at: Vec<math.Vec3>
+    pub was: Vec<math.Vec3>
+    pub long: f32
+    pub thick: Vec<f32>
+    pub most: f32 = 0.55
+    pub held: f32 = 16.0
+    pub heavy: f32 = 5.0
+    pub head: math.Vec3
+    pub fast: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub look: math.Vec3
+    way: math.Vec3
+    wrung: f32 = 0.0
+}
+
+/// A capsule nobody gets into.
+@derive(Copy)
+pub struct Trunk { pub a: math.Vec3, pub b: math.Vec3, pub r: f32 }
+
+pub fn Neck.new(root: math.Vec3, way: math.Vec3, links: u64, long: f32, thick: Vec<f32>) -> Neck {
+    let at: Vec<math.Vec3> = [root.add(way.scale(long * i.to_f32())) for i in 0..=links]
+    Neck { was: at.clone(), head: at[links], look: way, way: way, at: move at, long: long, thick: thick.clone() }
+}
+
+pub fn Neck.links(n: Neck) -> u64 { n.at.len() - 1 }
+
+/// A curve from a, leaving along u, to b, arriving along v, both ends pulling `much`.
+priv fn arched(a: math.Vec3, u: math.Vec3, b: math.Vec3, v: math.Vec3, much: f32, t: f32) -> math.Vec3 {
+    let (t2, t3) = (t * t, t * t * t)
+    a.scale(2.0 * t3 - 3.0 * t2 + 1.0).add(u.scale(much * (t3 - 2.0 * t2 + t))).add(b.scale(3.0 * t2 - 2.0 * t3)).add(v.scale(much * (t3 - t2)))
+}
+
+/// The same curve pulled until it is `all` long, cut into even links.
+pub fn laid(a: math.Vec3, u: math.Vec3, b: math.Vec3, v: math.Vec3, all: f32, links: u64) -> Vec<math.Vec3> {
+    let fine = links * 4
+    let (low, high) = (0.0f32, all * 6.0)
+    for _k in 0..14 {
+        let mid = (low + high) * 0.5
+        let sum = 0.0f32
+        let p = a
+        for i in 1..=fine {
+            let q = arched(a, u, b, v, mid, i.to_f32() / fine.to_f32())
+            sum += q.distance(p)
+            p = q
+        }
+        if sum < all { low = mid } else { high = mid }
+    }
+    let out: Vec<math.Vec3> = [a]
+    let gone = 0.0f32
+    let p = a
+    let step = all / links.to_f32()
+    for i in 1..=fine {
+        let q = arched(a, u, b, v, low, i.to_f32() / fine.to_f32())
+        let d = q.distance(p)
+        while gone + d >= step * out.len().to_f32() && out.len() < links { out.push(p.lerp(q, (step * out.len().to_f32() - gone) / d.max(0.00001))) }
+        gone += d
+        p = q
+    }
+    while out.len() <= links { out.push(b) }
+    out
+}
+
+/// The way halfway between two, for any two that aren't opposite.
+priv fn towards(a: math.Vec3, b: math.Vec3, t: f32) -> math.Vec3 { let v = a.lerp(b, t); if v.length() > 0.001 { v.normalize_or_zero() } else { a } }
+
+pub fn Neck.step(mut n: Neck, root: math.Vec3, way: math.Vec3, aim: Aim, dt: f32) {
+    let many = n.links()
+    let all = n.long * many.to_f32()
+    // the head: a weight on a spring, a little short of calm so that it settles
+    let push = aim.place.sub(n.head).scale(aim.quick * aim.quick).sub(n.fast.scale(1.7 * aim.quick))
+    n.fast = n.fast.add(push.scale(dt))
+    n.head = n.head.add(n.fast.scale(dt))
+    let far = n.head.sub(root)
+    if far.length() > all * 0.965 { n.head = root.add(far.normalize_or_zero().scale(all * 0.965)) }
+    n.look = towards(n.look, aim.look, 1.0 - std.f32.exp(-aim.quick * 1.6 * dt))
+    n.way = way
+    let curve = laid(root, way, n.head, n.look, all, many)
+    let slow = std.f32.exp(-2.6 * dt)
+    for i in 1..=many {
+        let p = n.at[i]
+        let q = p.add(p.sub(n.was[i]).scale(slow)).sub(math.Vec3.Y.scale(n.heavy * dt * dt))
+        // near the head it follows best, or the head would drag behind its own face
+        let t = i.to_f32() / many.to_f32()
+        let k = 1.0 - std.f32.exp(-n.held * (0.7 + 2.3 * t * t * t) * dt)
+        n.was[i] = p
+        n.at[i] = q.lerp(curve[i], k)
+    }
+    n.was[0] = n.at[0]
+    n.at[0] = root
+    n.tight()
+}
+
+/// Every link its own length again, no joint bent too far.
+priv fn Neck.tight(mut n: Neck) {
+    let many = n.links()
+    let least = 2.0 * n.long * std.f32.cos(n.most * 0.5)
+    for _k in 0..6 {
+        n.at[1] = n.at[0].add(n.way.scale(n.long))
+        for i in 1..many {
+            let d = n.at[i + 1].sub(n.at[i])
+            let off = d.length() - n.long
+            let go = d.normalize_or_zero().scale(off)
+            if i == 1 { n.at[2] = n.at[2].sub(go) } else {
+                n.at[i] = n.at[i].add(go.scale(0.5))
+                n.at[i + 1] = n.at[i + 1].sub(go.scale(0.5))
+            }
+        }
+        for i in 1..many {
+            let d = n.at[i + 1].sub(n.at[i - 1])
+            let off = least - d.length()
+            if off > 0.0 {
+                let go = d.normalize_or_zero().scale(off * 0.5)
+                n.at[i + 1] = n.at[i + 1].add(go)
+                if i > 2 { n.at[i - 1] = n.at[i - 1].sub(go) }
+            }
+        }
+    }
+}
+
+/// Keeps the necks out of each other, out of the trunk and off the ground. floor: its height. Call it after all have stepped.
+pub fn parted(mut all: Vec<Neck>, trunk: Trunk, floor: f32) {
+    for _k in 0..5 {
+        for a in 0..all.len() {
+            for b in a + 1..all.len() {
+                for i in 3..all[a].at.len() {
+                    for j in 3..all[b].at.len() {
+                        // where they grow out of the shoulders they are one flesh
+                        let grown = soft(2.0, 5.0, std.num.min(i, j).to_f32())
+                        // a little more than touching, for what the lengths take back at the end
+                        let need = (all[a].thick[i] + all[b].thick[j]) * grown * 1.08
+                        let d = all[a].at[i].sub(all[b].at[j])
+                        let far = d.length()
+                        if far >= need || far < 0.0001 { continue }
+                        let go = d.scale((need - far) * 0.5 / far)
+                        all[a].at[i] = all[a].at[i].add(go)
+                        all[b].at[j] = all[b].at[j].sub(go)
+                    }
+                }
+            }
+        }
+        for n in mut all {
+            for i in 3..n.at.len() {
+                let p = n.at[i]
+                let t = trunk.b.sub(trunk.a)
+                let u = (p.sub(trunk.a).dot(t) / t.dot(t).max(0.0001)).max(0.0).min(1.0)
+                let d = p.sub(trunk.a.add(t.scale(u)))
+                let need = (trunk.r + n.thick[i]) * soft(2.0, 5.0, i.to_f32())
+                if d.length() < need { p = p.add(d.normalize_or_zero().scale((need - d.length()) * 0.6)) }
+                p.y = p.y.max(floor + n.thick[i])
+                n.at[i] = p
+            }
+            n.tight()
+        }
+    }
+    for n in mut all {
+        // the last word have the lengths: outwards from the root, each link exactly as long as it is
+        for i in 1..n.at.len() {
+            let d = n.at[i].sub(n.at[i - 1]).normalize_or_zero()
+            n.at[i] = n.at[i - 1].add(d.scale(n.long))
+        }
+    }
+}
+
+/// The turn that brings z to `ahead` and y as near to `up` as it goes.
+pub fn faced(ahead: math.Vec3, up: math.Vec3) -> math.Quat {
+    let first = math.Quat.from_rotation_arc(math.Vec3.Z, ahead)
+    let side = up.sub(ahead.scale(up.dot(ahead)))
+    if side.length() < 0.001 { return first }
+    math.Quat.from_axis_angle(ahead, angle_between(first.mul_vec3(math.Vec3.Y), side.normalize_or_zero(), ahead)).mul(first).normalize_or_identity()
+}
+/// How far a has to turn round `axis` to lie on b.
+priv fn angle_between(a: math.Vec3, b: math.Vec3, axis: math.Vec3) -> f32 { std.f32.atan2(a.cross(b).dot(axis), a.dot(b)) }
+
+/// The turn of every link in the world, z along it, and of the head as the last. up: where the back of the neck is at its root. The head's crown looks up;
+/// what that asks of twist, all links share evenly, so no spot of the skin is wrung.
+pub fn Neck.turns(mut n: Neck, up: math.Vec3) -> Vec<math.Quat> {
+    let many = n.links()
+    let out: Vec<math.Quat> = []
+    let q = faced(n.at[1].sub(n.at[0]).normalize_or_zero(), up)
+    for i in 0..=many {
+        let ahead = if i < many { n.at[i + 1].sub(n.at[i]).normalize_or_zero() } else { n.look }
+        q = math.Quat.from_rotation_arc(q.mul_vec3(math.Vec3.Z), ahead).mul(q).normalize_or_identity()
+        out.push(q)
+    }
+    let crown = math.Vec3.Y.sub(n.look.scale(n.look.y))
+    // looking straight up or down there is no crown to speak of: then it stays as it was
+    if crown.length() > 0.2 {
+        let want = angle_between(q.mul_vec3(math.Vec3.Y), crown.normalize_or_zero(), n.look)
+        while want - n.wrung > std.f32.PI { want -= 2.0 * std.f32.PI }
+        while want - n.wrung < -std.f32.PI { want += 2.0 * std.f32.PI }
+        n.wrung = want
+    }
+    for i in 1..=many { out[i] = out[i].mul(math.Quat.from_rotation_z(n.wrung * i.to_f32() / many.to_f32())).normalize_or_identity() }
+    out
+}

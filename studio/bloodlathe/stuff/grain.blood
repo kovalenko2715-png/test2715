@@ -1,0 +1,102 @@
+/// The grain of each stuff, finer than any drawing of a whole body can hold: the weave of cloth, the pebbles of leather, pores, pits of rust, strands of fur. A quick drawing has two dots to the centimetre, so without this everything looks like the same smooth plastic from close by.
+/// It is made in the space of the body, not of its sheet, so that no seam shows.
+namespace stuff
+
+/// wide: how large one grain is, in metres on a man. deep: from its top to its bottom. shade: how much darker it is at its bottom.
+struct Grain { kind: Pattern, wide: f32, deep: f32, shade: f32 }
+@derive(std.Copy)
+enum Pattern { None, Fine, Cells, Domes, Strands, Dents, Pits, Weave }
+
+fn grain_of(name: str) -> Grain {
+    match name {
+        "skin" => Grain { kind: .Fine, wide: 0.0032, deep: 0.00012, shade: 0.03 },
+        "hide" => Grain { kind: .Cells, wide: 0.011, deep: 0.0009, shade: 0.14 },
+        "scales" => Grain { kind: .Domes, wide: 0.015, deep: 0.0016, shade: 0.2 },
+        "fur" => Grain { kind: .Strands, wide: 0.005, deep: 0.0009, shade: 0.2 },
+        "hair" => Grain { kind: .Strands, wide: 0.004, deep: 0.0007, shade: 0.18 },
+        "feathers" => Grain { kind: .Strands, wide: 0.006, deep: 0.0004, shade: 0.1 },
+        "bone" => Grain { kind: .Strands, wide: 0.007, deep: 0.0003, shade: 0.09 },
+        "wood" => Grain { kind: .Strands, wide: 0.007, deep: 0.0007, shade: 0.16 },
+        "bare metal" => Grain { kind: .Dents, wide: 0.045, deep: 0.0006, shade: 0.1 },
+        "painted metal" => Grain { kind: .Dents, wide: 0.045, deep: 0.0009, shade: 0.1 },
+        "rusty metal" => Grain { kind: .Pits, wide: 0.007, deep: 0.0007, shade: 0.16 },
+        "stone" => Grain { kind: .Pits, wide: 0.012, deep: 0.0016, shade: 0.16 },
+        "plants" => Grain { kind: .Pits, wide: 0.007, deep: 0.0022, shade: 0.25 },
+        "cloth" => Grain { kind: .Weave, wide: 0.0026, deep: 0.0003, shade: 0.1 },
+        "silk" => Grain { kind: .Weave, wide: 0.002, deep: 0.00008, shade: 0.04 },
+        "leather" => Grain { kind: .Cells, wide: 0.0042, deep: 0.0004, shade: 0.12 },
+        "" => Grain { kind: .Fine, wide: 0.004, deep: 0.0002, shade: 0.05 },
+        _ => Grain { kind: .None, wide: 1.0, deep: 0.0, shade: 0.0 },
+    }
+}
+
+/// How high it is at one spot, -1 to 1. q: the spot, one grain wide to 1. up: which way the skin looks there.
+fn Grain.at(g: Grain, q: math.Vec3, up: math.Vec3) -> f32 {
+    match g.kind {
+        .None => 0.0,
+        .Fine => noise(q) * 0.7 + noise(q.scale(2.1)) * 0.3,
+        // furrows between flat islands, of uneven depth
+        .Cells => (cells(q.add(math.Vec3.splat(noise(q.scale(0.5)) * 0.4))) * 3.2).min(1.0) * 1.5 - 1.0 + noise(q.scale(2.3)) * 0.18,
+        .Domes => { let c = (cells(q) * 1.8).min(1.0); (1.0 - (1.0 - c) * (1.0 - c)) * 1.8 - 1.0 },
+        .Strands => { let bent = noise(q.scale(0.12)) * 2.2; noise(math.Vec3.new(q.x * 1.3 + bent, q.y * 0.11, q.z * 1.3 - bent)) * 0.75 + noise(math.Vec3.new(q.x * 2.9 + bent, q.y * 0.2, q.z * 2.9)) * 0.35 },
+        // hammered by hand, broad and very flat, with small knocks and a few scratches in it
+        .Dents => {
+            let knock = ((noise(q.scale(6.5)) - 0.45) * 2.2).max(0.0)
+            let scratch = (1.0 - noise(math.Vec3.new(q.x * 7.0 + q.y * 4.0, q.y * 0.9 - q.x * 1.5, q.z * 7.0)).abs() * 14.0).max(0.0) * (noise(q.scale(1.7)) * 3.0).max(0.0).min(1.0)
+            noise(q) * 0.45 - knock * 0.55 - scratch * 0.3 + noise(q.scale(9.0)) * 0.05
+        },
+        .Pits => noise(q.scale(0.4)) * 0.4 + noise(q) * 0.55 + noise(q.scale(2.2)) * 0.35,
+        .Weave => {
+            // on each spot the threads of the plane it mostly lies in, and where it turns both
+            let (x, y, z) = (up.x.abs(), up.y.abs(), up.z.abs())
+            let (a, b, c) = (x * x * x * x, y * y * y * y, z * z * z * z)
+            // no thread is quite straight, nor as thick as the next
+            let q = q.add(math.Vec3.new(noise(q.scale(0.13)), noise(q.scale(0.17).add(math.Vec3.splat(31.0))), noise(q.scale(0.11).add(math.Vec3.splat(57.0)))).scale(0.9))
+            (thread(q.z, q.y) * a + thread(q.x, q.z) * b + thread(q.x, q.y) * c) / (a + b + c).max(1.0e-6)
+        },
+    }
+}
+/// How much of a grain is left at a spot: worn flat here, rough there, so that no two places look alike. q: the spot, a hand wide to 1.
+fn worn_at(q: math.Vec3) -> f32 { ease((0.5 + noise(q) * 0.55 + noise(q.scale(3.1)) * 0.35).max(0.0).min(1.0)) * 0.8 + 0.2 }
+/// One thread over, the next one under.
+fn thread(u: f32, v: f32) -> f32 {
+    let (i, j) = (u.floor(), v.floor())
+    let (a, b) = (std.f32.sin((u - i) * 3.1415927), std.f32.sin((v - j) * 3.1415927))
+    let over = ((i + j) * 0.5 - ((i + j) * 0.5).floor()) < 0.25
+    // some threads are thicker than others
+    let own = if over { hash(i.to_i64(), 7, 0, 4) } else { hash(j.to_i64(), 11, 0, 5) }
+    (if over { a * (0.55 + 0.45 * b) } else { b * (0.55 + 0.45 * a) }) * (1.5 + own * 0.8) - 1.0
+}
+
+fn hash(x: i64, y: i64, z: i64, k: u64) -> f32 {
+    let h = ((x + 100000).to_u64().wrapping_mul(73856093)) ^ ((y + 100000).to_u64().wrapping_mul(19349663)) ^ ((z + 100000).to_u64().wrapping_mul(83492791)) ^ (k.wrapping_mul(2654435761))
+    h = (h ^ (h >> 15)).wrapping_mul(2246822519)
+    h = (h ^ (h >> 13)).wrapping_mul(3266489917)
+    ((h ^ (h >> 16)) & 65535).to_f32() / 65535.0
+}
+/// Smooth and without a pattern, -1 to 1.
+fn noise(q: math.Vec3) -> f32 {
+    let (x, y, z) = (q.x.floor(), q.y.floor(), q.z.floor())
+    let (a, b, c) = (ease(q.x - x), ease(q.y - y), ease(q.z - z))
+    let (i, j, k) = (x.to_i64(), y.to_i64(), z.to_i64())
+    let out = 0.0f32
+    for e in 0u64..8 {
+        let (dx, dy, dz) = (e & 1, e >> 1 & 1, e >> 2)
+        let w = (if dx == 1 { a } else { 1.0 - a }) * (if dy == 1 { b } else { 1.0 - b }) * (if dz == 1 { c } else { 1.0 - c })
+        out += w * hash(i + dx.to_i64(), j + dy.to_i64(), k + dz.to_i64(), 0)
+    }
+    out * 2.0 - 1.0
+}
+fn ease(x: f32) -> f32 { x * x * (3.0 - 2.0 * x) }
+/// How far it is from the border between two cells: 0 on it, about a half in the middle of one.
+fn cells(q: math.Vec3) -> f32 {
+    let (i, j, k) = (q.x.floor().to_i64(), q.y.floor().to_i64(), q.z.floor().to_i64())
+    let (one, two) = (9.0f32, 9.0f32)
+    for dx in -1i64..2 { for dy in -1i64..2 { for dz in -1i64..2 {
+        let (a, b, c) = (i + dx, j + dy, k + dz)
+        let (x, y, z) = (a.to_f32() + hash(a, b, c, 1) - q.x, b.to_f32() + hash(a, b, c, 2) - q.y, c.to_f32() + hash(a, b, c, 3) - q.z)
+        let d = x * x + y * y + z * z
+        if d < one { two = one; one = d } else if d < two { two = d }
+    } } }
+    two.sqrt() - one.sqrt()
+}

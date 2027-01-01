@@ -1,0 +1,32 @@
+# Sets up as a newcomer does and builds every tool, on Linux and on a Mac whose compiler is older than Blood would like.
+name: Everything builds
+on:
+  push: { branches: [main] }
+  pull_request: { branches: [main] }
+permissions: { contents: read }
+jobs:
+  builds:
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-24.04, macos-15] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: An older compiler, clang 16 as many Macs have it
+        if: runner.os == 'macOS'
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_16*.app | head -1)"
+      - name: Set up as the README says
+        run: ./bloodlathe setup && echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Every tool builds
+        run: |
+          clang --version | head -1; bad=
+          for p in studio/bloodlathe/*/package.blood testing/limbs/*/try/package.blood; do
+            grep -q 'entry:' "$p" || continue; d=${p%/package.blood}
+            blood build "$d" -o "out/try-$(echo "$d" | tr / -)" || bad="$bad $d"
+          done
+          [ -z "$bad" ] || { echo "These don't build:$bad"; exit 1; }
+      - run: blood check
+      - name: Script tests
+        run: node --test $(git ls-files '*.test.mjs')
+      - name: Blood tests
+        run: blood test --timeout 240
+        env: { BLOOD_TEST_TIMEOUT_MS: 240000 }

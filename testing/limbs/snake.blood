@@ -1,0 +1,298 @@
+/// A snake that nobody has animated. Its muscles only send one wave after another from the neck to the tail; what carries it off is that its belly slides
+/// more easily ahead than sideways, as measured on real snakes (pmc.ncbi.nlm.nih.gov/articles/PMC2700932). On a floor that grips the same every way it stays where it is.
+///
+///     let s = limbs.serpent(7.6, 0.21).laid(at, face, ground)
+///     s.go = way.scale(1.5)                      // where it wants to go, metres a second
+///     s.step(dt, ground)                         // ground(x, z) is a height
+///     s.at[i]                                    // the middle of its spine, from the snout to the tip of the tail
+///     s.sidles = 1.0                             // sidewinding, as on loose sand
+///     s.push(at, how)
+namespace limbs
+
+pub struct Snake {
+    pub at: Vec<math.Vec3>
+    pub speed: Vec<math.Vec3>
+    /// half as thick as it is at each joint
+    pub wide: Vec<f32>
+    /// how heavily each joint lies on the ground: 1 is the weight of its own piece
+    pub load: Vec<f32>
+    /// metres between two joints
+    pub each: f32
+    /// how much its belly holds, sliding ahead, back and sideways
+    pub holds: [f32; 3] = [0.12, 0.30, 0.95]
+    /// waves on its whole length, and how far they swing it to the side, in radians
+    pub waves: f32 = 2.0
+    pub swings: f32 = 0.95
+    /// waves a second when it hurries
+    pub quick: f32 = 1.05
+    /// how high the bends come off the ground, as a share of its thickness: snakes put their weight where they are straight
+    pub lifts: f32 = 0.35
+    pub go: math.Vec3 = math.Vec3.ZERO
+    /// 1: sidewinding, a second wave up and down a quarter behind the first
+    pub sidles: f32 = 0.0
+    /// how high it carries its head, metres
+    pub rears: f32 = 0.35
+    /// 0: nothing but the wave, no steering and no steady head
+    pub steers: f32 = 1.0
+    /// where the wave is at the neck, how much muscle is in each joint, and how each bends to follow a turn the head has taken
+    pub phase: f32 = 0.0
+    works: Vec<f32>
+    turns: Vec<f32>
+    up: Vec<math.Vec3>
+    floor: Vec<f32>
+    felt: Vec<math.Vec2>
+    /// where the ground was looked at in this tick, and later what flesh takes from each joint
+    eased: Vec<math.Vec3>
+    /// where its head looks
+    looks: f32 = 0.0
+    pub dazed: f32 = 0.0
+    owed: f32 = 0.0
+    ticks: u64 = 0
+}
+const JOINTS: u64 = 57
+/// sidewinding it travels this far to the left of where its body points, radians
+const SLANTS: f32 = 0.38
+/// long and half as thick as it is in the middle, metres.
+pub fn serpent(long: f32, wide: f32) -> Snake {
+    let last = (JOINTS - 1).to_f32()
+    let thick = [wide * girth(i.to_f32() / last) for i in 0u64..JOINTS]
+    Snake { at: [math.Vec3.ZERO for _ in 0u64..JOINTS], speed: [math.Vec3.ZERO for _ in 0u64..JOINTS], wide: move thick, load: [1.0f32 for _ in 0u64..JOINTS], each: long / last, works: [0.0f32 for _ in 0u64..JOINTS], turns: [0.0f32 for _ in 0u64..JOINTS], up: [math.Vec3.Y for _ in 0u64..JOINTS], floor: [0.0f32 for _ in 0u64..JOINTS], felt: [math.Vec2.new(1.0e9, 0.0) for _ in 0u64..JOINTS], eased: [math.Vec3.ZERO for _ in 0u64..JOINTS] }
+}
+/// Thin at the neck, thickest in the middle, a long thin tail: as the White Serpent of the library measures.
+fn girth(u: f32) -> f32 { (0.68 + 0.32 * soft(0.10, 0.45, u)) * (1.0 - 0.94 * std.f32.pow(((u - 0.45) / 0.55).max(0.0), 1.7)) }
+
+pub fn Snake.laid(move s: Snake, at: math.Vec3, face: f32, ground: (f32, f32) -> f32) -> Snake { s.put(at, face, ground); move s }
+/// Lays it down straight; its first wave grows within a second.
+pub fn Snake.put(mut s: Snake, at: math.Vec3, face: f32, ground: (f32, f32) -> f32) {
+    s.looks = face
+    let (sn, cs) = std.f32.sin_cos(face)
+    let p = at
+    for i in 0..s.at.len() {
+        if i > 0 {
+            // over a step the next joint lies nearer, seen from above
+            let from = s.at[i - 1]
+            let far = s.each
+            for _ in 0u64..12 {
+                let q = v(from.x - sn * far, 0.0, from.z - cs * far)
+                q.y = ground(q.x, q.z) + s.wide[i]
+                far *= 0.4 + 0.6 * s.each / q.distance(from).max(0.001)
+            }
+            p = v(from.x - sn * far, 0.0, from.z - cs * far)
+        }
+        s.at[i] = v(p.x, ground(p.x, p.z) + s.wide[i], p.z)
+        s.speed[i] = math.Vec3.ZERO
+        s.load[i] = 1.0
+        s.works[i] = 0.0
+        s.turns[i] = 0.0
+        s.felt[i] = math.Vec2.new(1.0e9, 0.0)
+    }
+    s.go = math.Vec3.ZERO
+    s.dazed = 0.0
+}
+fn Snake.lag(s: Snake, i: u64) -> f32 { 2.0 * std.f32.PI * s.waves * i.to_f32() / (s.at.len() - 1).to_f32() }
+pub fn Snake.middle(s: Snake) -> math.Vec3 { let sum = math.Vec3.ZERO; for p in s.at { sum = sum.add(p) }; sum.scale(1.0 / s.at.len().to_f32()) }
+/// Which way it is going, about y: from one wave behind the head to the head.
+pub fn Snake.face(s: Snake) -> f32 {
+    let far = std.num.min(((s.at.len() - 1).to_f32() / s.waves).to_u64(), s.at.len() - 1)
+    let d = s.at[0].sub(s.at[far])
+    std.f32.atan2(d.x, d.z)
+}
+/// Metres a second at a spot, as from a shove or a thrown rock: spread over what lies within reach.
+pub fn Snake.push(mut s: Snake, at: math.Vec3, how: math.Vec3) {
+    for i in 0..s.at.len() { let d = s.at[i].distance(at) / (s.each * 5.0); s.speed[i] = s.speed[i].add(how.scale(std.f32.exp(-d * d))) }
+    if how.length() > 3.0 { s.dazed = s.dazed.max((how.length() * 0.10).min(1.5)) }
+}
+
+pub fn Snake.step(mut s: Snake, seconds: f32, ground: (f32, f32) -> f32) {
+    s.owed = (s.owed + seconds).min(0.1)
+    while s.owed >= TICK { s.owed -= TICK; s.tick(ground) }
+}
+fn Snake.tick(mut s: Snake, ground: (f32, f32) -> f32) {
+    let many = s.at.len()
+    let last = (many - 1).to_f32()
+    s.ticks += 1
+    s.dazed = (s.dazed - TICK).max(0.0)
+    // how fast the wave has to run for this pace: the body slips back a little on every bend
+    let pace = flat(s.go).length()
+    let long = s.each * last
+    let runs = if s.dazed > 0.0 { 0.0 } else { (pace * s.waves / (long * 0.62)).min(s.quick) }
+    s.phase += 2.0 * std.f32.PI * runs * TICK
+    if s.phase > 200.0 * std.f32.PI { s.phase -= 200.0 * std.f32.PI }
+    // the turn begins at the neck, and every joint behind follows where the one before it went
+    let face = s.face()
+    let off = if pace > 0.05 && s.steers > 0.0 { half_turn(std.f32.atan2(s.go.x, s.go.z) - SLANTS * s.sidles - face) } else { 0.0 }
+    let most = 1.9 / long
+    let flows = (runs / s.waves * last * TICK).min(1.0)
+    let i = many - 1
+    while i > 0 { s.turns[i] += (s.turns[i - 1] - s.turns[i]) * flows; i -= 1 }
+    s.turns[0] += ((off * 3.0 / long).max(-most).min(most) - s.turns[0]) * (4.0 * TICK)
+    let want = if s.dazed > 0.0 { 0.25f32 } else { 1.0 }
+    for k in 0..many { s.works[k] += (want - s.works[k]) * 3.0 * TICK }
+
+    let old = s.at.clone()
+    let at = s.at.clone()
+    let heavy = [std.f32.pow(w / s.wide[many / 3], 2.0).max(0.12) for w in s.wide]
+    for k in 0..many {
+        at[k] = at[k].add(s.speed[k].scale(TICK)).sub(v(0.0, DOWN * TICK * TICK, 0.0))
+        // the ground it feels: looked at again when it has moved on
+        let (x, z) = (at[k].x, at[k].z)
+        let gone = math.Vec2.new(x - s.felt[k].x, z - s.felt[k].y)
+        if gone.length() > 0.04 {
+            s.up[k] = normal(x, z, (s.wide[k] * 0.5).max(0.05), ground)
+            s.felt[k] = math.Vec2.new(x, z)
+        }
+        s.floor[k] = ground(x, z)
+        s.eased[k] = v(x, 0.0, z)
+    }
+    // what the muscles want at each joint: so far off the straight line between its neighbours
+    let bend = s.swings * 2.0 * std.f32.PI * s.waves / long
+    let half = s.each * s.each * 0.5
+    let looks_ = half_turn((if pace > 0.05 { face + half_turn(std.f32.atan2(s.go.x, s.go.z) - face).max(-1.1).min(1.1) } else { face }) - s.looks)
+    s.looks = half_turn(s.looks + (looks_ * 4.0).max(-2.0).min(2.0) * TICK)
+    let head = s.looks
+    let wants: Vec<(f32, f32)> = []
+    for k in 0..many {
+        let u = k.to_f32() / last
+        let a = s.phase - s.lag(k)
+        // the head keeps still, the wave grows behind it
+        let grows = 1.0 - 0.75 * s.steers * (1.0 - soft(0.02, 0.16, u))
+        let side = bend * grows * std.f32.cos(a) * s.works[k] + s.turns[k]
+        // lifted where it is bent most, or, sidewinding, a quarter of a wave from there
+        let q = 2.0 * std.f32.PI * s.waves / long
+        let arch = s.lifts * s.wide[many / 3] * 0.5 * (2.0 * q) * (2.0 * q) * std.f32.cos(2.0 * a) * (1.0 - s.sidles) * grows
+        let rolls = s.wide[many / 3] * 1.5 * q * q * std.f32.sin(a) * s.sidles * grows
+        let rise = (arch + rolls) * s.works[k] * (if pace > 0.05 { 1.0f32 } else { 0.4 })
+        // the neck bends up and level again
+        let neck = s.rears / (s.each * s.each) * s.works[k] * (if k == 5 || k == 6 { -0.16f32 } else if k == 2 || k == 1 { 0.14 } else { 0.0 })
+        if (k == 1 || k == 2) && s.steers > 0.0 { let d = at[k].sub(at[k + 1]); side = half_turn(head - std.f32.atan2(d.x, d.z)).max(-0.5).min(0.5) * 0.35 / s.each * s.works[k] + side * 0.3 }
+        wants.push((side * half, (rise + neck) * half))
+    }
+    // long muscles too, over 4, 8 and 16 joints: without them a wave dies on ground that holds
+    let longs: Vec<(u64, u64, f32)> = []
+    for reach in [8u64, 4, 2] {
+        let k = reach
+        while k + reach < many {
+            // from here one way and the other, as far as the bends say
+            let (ax, az, bx, bz) = (0.0f32, 0.0f32, 0.0f32, 0.0f32)
+            let (to, fro) = (wants[k].0 / s.each, -wants[k].0 / s.each)
+            for j in 0u64..reach {
+                if j > 0 { to += 2.0 * wants[k - j].0 / s.each; fro -= 2.0 * wants[k + j].0 / s.each }
+                let (a, c) = std.f32.sin_cos(to)
+                ax += a * s.each
+                az += c * s.each
+                let (d, e) = std.f32.sin_cos(fro)
+                bx -= d * s.each
+                bz -= e * s.each
+            }
+            let (cx, cz) = (ax - bx, az - bz)
+            let far = (cx * cx + cz * cz).sqrt().max(0.0001)
+            // how far this joint lies to the right of the line between the two
+            longs.push((k, reach, -((ax + bx) * cz - (az + bz) * cx) * 0.5 / far))
+            k += std.num.max(reach / 2, 1)
+        }
+    }
+    // the ground stops what falls on it, but what is stuck in it comes out slowly: it must not be thrown
+    let bears = [(-s.speed[k].dot(s.up[k])).max(0.0) * TICK + 0.003 for k in 0..many]
+    let pressed = [0.0f32 for _ in 0..many]
+    for round_ in 0u64..8 {
+        for n in 1..many {
+            let k = if round_ % 2 == 0 { n } else { many - n }
+            // skin and spine keep their length
+            let d = at[k - 1].sub(at[k])
+            let far = d.length().max(0.0001)
+            let (a, b) = (1.0 / heavy[k - 1], 1.0 / heavy[k])
+            let pull = d.scale((far - s.each) / far / (a + b))
+            at[k - 1] = at[k - 1].sub(pull.scale(a))
+            at[k] = at[k].add(pull.scale(b))
+        }
+        for (k, reach, side) in longs {
+            let (i, j) = (k - reach, k + reach)
+            let line = at[i].sub(at[j])
+            let whole = 2.0 * reach.to_f32() * s.each
+            // no bend it can want brings its ends this near: they push each other off before it folds up
+            let near = line.length()
+            if near < 0.5 * whole {
+                let apart = line.normalize_or_zero().scale((0.5 * whole - near) * 0.3 / (1.0 / heavy[i] + 1.0 / heavy[j]))
+                at[i] = at[i].add(apart.scale(1.0 / heavy[i]))
+                at[j] = at[j].sub(apart.scale(1.0 / heavy[j]))
+            }
+            // steep up or folded, left and right mean little
+            let sure_ = soft(0.35, 0.65, flat(line).length() / whole)
+            if sure_ <= 0.0 { continue }
+            let right = math.Vec3.Y.cross(line).normalize_or_zero()
+            let lies = at[k].sub(at[i].add(at[j]).scale(0.5)).dot(right)
+            let sum = 1.0 / heavy[k] + 0.25 / heavy[i] + 0.25 / heavy[j]
+            let miss = right.scale(((side - lies) * 0.5 * sure_).max(-0.1 * s.each).min(0.1 * s.each) / sum)
+            at[k] = at[k].add(miss.scale(1.0 / heavy[k]))
+            at[i] = at[i].sub(miss.scale(0.5 / heavy[i]))
+            at[j] = at[j].sub(miss.scale(0.5 / heavy[j]))
+        }
+        for n in 1..many - 1 {
+            let k = if round_ % 2 == 0 { n } else { many - 1 - n }
+            let way = at[k - 1].sub(at[k + 1]).normalize_or_zero()
+            let right = math.Vec3.Y.cross(way).normalize_or_zero()
+            let over = way.cross(right)
+            let lies = at[k].sub(at[k - 1].add(at[k + 1]).scale(0.5))
+            let (side, rise) = wants[k]
+            // strong to the side, soft up and down: it lies over what it crosses
+            let sure_ = soft(0.2, 0.6, flat(way).length())
+            let miss = right.scale((-side - lies.dot(right)) * 0.55 * sure_).add(over.scale((rise - lies.dot(over)) * (if k < 9 { 0.35f32 } else { 0.05 + 0.25 * s.sidles })))
+            let (a, b, c) = (0.5 / heavy[k - 1], 1.0 / heavy[k], 0.5 / heavy[k + 1])
+            // two neighbours take half each, so that nothing is pushed or turned from inside
+            let sum = 1.0 / heavy[k] + 0.25 / heavy[k - 1] + 0.25 / heavy[k + 1]
+            at[k] = at[k].add(miss.scale(b / sum))
+            at[k - 1] = at[k - 1].sub(miss.scale(a / sum))
+            at[k + 1] = at[k + 1].sub(miss.scale(c / sum))
+        }
+        for k in 0..many {
+            let up = s.up[k]
+            let floor = s.floor[k] - ((at[k].x - s.eased[k].x) * up.x + (at[k].z - s.eased[k].z) * up.z) / up.y.max(0.3)
+            let deep = (floor + s.wide[k] / up.y.max(0.5) - at[k].y) * up.y
+            if deep > 0.0 { let gives = deep.min((bears[k] - pressed[k]).max(0.0)); at[k] = at[k].add(up.scale(gives)); pressed[k] += gives }
+        }
+    }
+    // flesh: what one joint shakes against its neighbours dies away, and it can only throw itself about so fast
+    let most_ = 1.2 * long
+    for k in 0..many { at[k] = old[k].add(least(at[k].sub(old[k]), most_ * TICK)) }
+    s.eased[0] = math.Vec3.ZERO
+    s.eased[many - 1] = math.Vec3.ZERO
+    for k in 1..many - 1 {
+        let own = at[k].sub(old[k])
+        let round_ = at[k - 1].sub(old[k - 1]).scale(heavy[k - 1]).add(at[k + 1].sub(old[k + 1]).scale(heavy[k + 1])).scale(1.0 / (heavy[k - 1] + heavy[k + 1]))
+        let gives = round_.sub(own).scale(0.05)
+        s.eased[k] = gives
+    }
+    for k in 0..many {
+        let goes = at[k].sub(old[k]).add(s.eased[k]).scale(1.0 / TICK)
+        let up = s.up[k]
+        let press = pressed[k] / (DOWN * TICK * TICK)
+        s.load[k] += (press.min(12.0) - s.load[k]) * 0.15
+        if pressed[k] > 0.0 {
+            // it doesn't bounce
+            let off_ = goes.dot(up)
+            if off_ > 0.0 { goes = goes.sub(up.scale(off_ * 0.9)) }
+        }
+        let load = s.load[k]
+        if load > 0.01 {
+            let way = at[if k > 0 { k - 1 } else { 0 }].sub(at[std.num.min(k + 1, many - 1)])
+            way = way.sub(up.scale(way.dot(up))).normalize_or_zero()
+            let right = up.cross(way)
+            let (ahead, aside) = (goes.dot(way), goes.dot(right))
+            let fast = (ahead * ahead + aside * aside).sqrt().max(0.0001)
+            let g = load * DOWN * TICK
+            let a = (if ahead > 0.0 { s.holds[0] } else { s.holds[1] }) * g * ahead / fast
+            let b = s.holds[2] * g * aside / fast
+            if a.abs() > ahead.abs() { a = ahead }
+            if b.abs() > aside.abs() { b = aside }
+            goes = goes.sub(way.scale(a)).sub(right.scale(b))
+        }
+        s.speed[k] = goes
+        s.at[k] = at[k]
+    }
+}
+/// The joint that something this big touches, 999 if none.
+pub fn Snake.near(s: Snake, at: math.Vec3, size: f32) -> u64 {
+    for k in 0..s.at.len() { if s.at[k].distance(at) < s.wide[k] + size { return k } }
+    999
+}
+fn least(a: math.Vec3, most: f32) -> math.Vec3 { let l = a.length(); if l > most { a.scale(most / l) } else { a } }

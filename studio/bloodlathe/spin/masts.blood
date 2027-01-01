@@ -1,0 +1,153 @@
+/// Aerials, gun barrels and other thin straight rods of a machine. The common shape of all sides loses them: one drawing that puts a rod four dots further left is enough to cut it off.
+/// So a rod that a drawing shows and the shape lacks is measured as what it is, a line with a thickness: height and side from the front, how far forward from a profile. It is then set into the shape.
+namespace spin
+
+/// A rod in the room, top to foot. wide: half its thickness.
+@derive(Copy)
+pub struct Mast { pub top: math.Vec3, pub foot: math.Vec3, pub wide: f32 }
+
+/// A rod on one drawing, in the body's own measure: across and up.
+@derive(Copy)
+priv struct Line2 { tx: f32, ty: f32, fx: f32, fy: f32, wide: f32, has: f32 }
+
+pub fn Mast.dist(r: Mast, p: math.Vec3) -> f32 {
+    let along = r.foot.sub(r.top)
+    let k = (p.sub(r.top).dot(along) / along.dot(along).max(0.0001)).max(0.0).min(1.0)
+    p.distance(r.top.add(along.scale(k))) - r.wide
+}
+
+/// Rods that the front shows, that a profile shows about as high and as thick, and that the shape lacks. deep: half the thickness of the thickest that still counts as a rod, a share of the height.
+pub fn masts_of(solid: Solid, views: Vec<View>, cams: Vec<Cam>, high: f32, deep: f32) -> Vec<Mast> {
+    let front = views[0].lines(solid, cams[0], high, deep)
+    let ends: Vec<Option<(f32, f32)>> = [.None for _l in front]
+    let cost: Vec<f32> = [1.2 for _l in front]
+    for k in [2u64, 6] {
+        let side = views[k].lines(solid, cams[k], high, deep)
+        let way: f32 = if std.f32.sin_cos(cams[k].yaw).0 > 0.0 { -1.0 } else { 1.0 }
+        // the best pair first, and none twice: else a thin aerial takes the one beside it
+        let (left, right): (Vec<bool>, Vec<bool>) = ([false for _l in front], [false for _l in side])
+        while true {
+            let (least, a, b) = (1.2f32, 0u64, 0u64)
+            for i in 0..front.len() { for j in 0..side.len() {
+                if left[i] || right[j] { continue }
+                let off = front[i].unlike(side[j], high)
+                if off < least { least = off; a = i; b = j }
+            } }
+            if least >= 1.2 { break }
+            left[a] = true
+            right[b] = true
+            if least < cost[a] { cost[a] = least; ends[a] = .Some((way * side[b].tx, way * side[b].fx)) }
+        }
+    }
+    // of two that stand left and right alike, a profile shows only the nearer
+    for i in 0..front.len() {
+        if ends[i] is .Some(_) { continue }
+        for j in 0..front.len() {
+            let (l, m) = (front[i], front[j])
+            if ends[j] is .Some(e) && std.f32.abs(l.tx + m.tx) + std.f32.abs(l.ty - m.ty) + std.f32.abs(l.fy - m.fy) < 0.08 * high { ends[i] = .Some(e) }
+        }
+    }
+    let out: Vec<Mast> = []
+    for i in 0..front.len() {
+        let l = front[i]
+        if l.has > 0.75 { continue }
+        let .Some(z) = ends[i] else { continue }
+        let (top, foot) = (math.Vec3.new(l.tx, l.ty, z.0), math.Vec3.new(l.fx, l.fy, z.1))
+        // its foot goes on into the body, so that it stands on something. Where the shape lacks what it stood on, a stay as thick as the rod goes to the nearest spot
+        if rooted(solid, foot, foot.sub(top).normalize_or_zero(), l.wide, high * 0.12) is .Some(end) { out.push(Mast { top, foot: end, wide: l.wide }); continue }
+        let end = nearest(solid, foot, l.wide, high * 0.2) ?? continue
+        out.push(Mast { top, foot, wide: l.wide })
+        out.push(Mast { top: foot, foot: end, wide: l.wide })
+    }
+    out
+}
+
+/// How little two rods on two drawings are one: height of both ends, and thickness. Painters are off by some hundredths of the height.
+priv fn Line2.unlike(a: Line2, b: Line2, high: f32) -> f32 {
+    std.f32.abs(a.ty - b.ty) / (0.06 * high) + std.f32.abs(a.fy - b.fy) / (0.2 * high) + std.f32.abs(std.f32.ln(a.wide / b.wide))
+}
+
+/// Does this spot of the front lie on what the drawing shows, or right beside it?
+pub fn View.covers(v: View, c: Cam, x: f32, y: f32, near: f32) -> bool {
+    let (a, b) = (c.cx + c.s * x, c.cy - c.s * y)
+    a >= 0.0 && b >= 0.0 && at(v.d, v.w, v.h, a, b) < near * c.s
+}
+
+/// The first spot this way that lies well inside the shape.
+priv fn rooted(solid: Solid, from: math.Vec3, way: math.Vec3, wide: f32, far: f32) -> Option<math.Vec3> {
+    let t: f32 = 0.0
+    while t < far {
+        let p = from.add(way.scale(t))
+        if solid.at(p) < -wide { return .Some(p) }
+        t += solid.step * 0.5
+    }
+    .None
+}
+
+/// The nearest spot that lies well inside the shape, looked for all around.
+priv fn nearest(solid: Solid, from: math.Vec3, wide: f32, far: f32) -> Option<math.Vec3> {
+    let best: Option<math.Vec3> = .None
+    let least = far
+    for i in 0u64..200 {
+        // evenly over a ball
+        let y = 1.0 - (i.to_f32() + 0.5) / 100.0
+        let round = std.f32.sqrt(1.0 - y * y)
+        let (sn, cs) = std.f32.sin_cos(i.to_f32() * 2.3999632)
+        if rooted(solid, from, math.Vec3.new(cs * round, y, sn * round), wide, least) is .Some(p) { least = from.distance(p); best = .Some(p) }
+    }
+    best
+}
+
+/// The thin straight rods of one drawing that stand up from the figure. has: how much of one the shape fills already.
+priv fn View.lines(v: View, solid: Solid, c: Cam, high: f32, share: f32) -> Vec<Line2> {
+    // thin: no dot of it lies deeper than this inside. What is thicker is grown again to its full width, and the rest is rods, edges and corners
+    let deep = high * share * c.s
+    let core: Vec<f32> = [if v.d[i] < -deep { 1.0 } else { 0.0 } for i in 0..v.d.len()]
+    let away = distances(core, v.w, v.h)
+    let thin: Vec<bool> = [v.d[i] < 0.0 && away[i] > deep + 2.0 for i in 0..v.d.len()]
+    let out: Vec<Line2> = []
+    let (sn, cs) = std.f32.sin_cos(c.yaw)
+    for i in 0..thin.len() {
+        if !thin[i] { continue }
+        let isle: Vec<u64> = [i]
+        thin[i] = false
+        let at: u64 = 0
+        while at < isle.len() {
+            let j = isle[at]
+            at += 1
+            let (x, y) = (j % v.w, j / v.w)
+            if x == 0 || y == 0 || x + 1 >= v.w || y + 1 >= v.h { continue }
+            for q in [j - 1, j + 1, j - v.w, j + v.w, j - v.w - 1, j - v.w + 1, j + v.w - 1, j + v.w + 1] { if thin[q] { thin[q] = false; isle.push(q) } }
+        }
+        let many = isle.len().to_f32()
+        if many < 12.0 { continue }
+        let (mx, my): (f32, f32) = (0.0, 0.0)
+        for j in isle { mx += (j % v.w).to_f32() / many; my += (j / v.w).to_f32() / many }
+        let (xx, xy, yy): (f32, f32, f32) = (0.0, 0.0, 0.0)
+        for j in isle { let (x, y) = ((j % v.w).to_f32() - mx, (j / v.w).to_f32() - my); xx += x * x / many; xy += x * y / many; yy += y * y / many }
+        let turn = 0.5 * std.f32.atan2(2.0 * xy, xx - yy)
+        let (uy, ux) = std.f32.sin_cos(turn)
+        // up is up
+        if uy > 0.0 { ux = -ux; uy = -uy }
+        let (least, most): (f32, f32) = (1.0e9, -1.0e9)
+        for j in isle { let t = ((j % v.w).to_f32() - mx) * ux + ((j / v.w).to_f32() - my) * uy; least = least.min(t); most = most.max(t) }
+        let long = most - least + 1.0
+        let wide = many / long
+        if long < high * 0.03 * c.s || long < wide * 3.0 || uy > -0.4 { continue }
+        // straight, and filled all along
+        let across: f32 = 0.0
+        for j in isle { let a = ((j % v.w).to_f32() - mx) * uy - ((j / v.w).to_f32() - my) * ux; across += a * a / many }
+        if std.f32.sqrt(across) > wide * 0.6 { continue }
+        // does the shape have it already?
+        let has: f32 = 0.0
+        for j in isle {
+            let (a, y) = (((j % v.w).to_f32() + 0.5 - c.cx) / c.s, (c.cy - (j / v.w).to_f32() - 0.5) / c.s)
+            for k in 0u64..160 {
+                let z = (k.to_f32() / 80.0 - 1.0) * high * 0.4
+                if solid.at(math.Vec3.new(cs * a + sn * z, y, -sn * a + cs * z)) < 0.0 { has += 1.0 / many; break }
+            }
+        }
+        out.push(Line2 { tx: (mx + most * ux + 0.5 - c.cx) / c.s, ty: (c.cy - my - most * uy - 0.5) / c.s, fx: (mx + least * ux + 0.5 - c.cx) / c.s, fy: (c.cy - my - least * uy - 0.5) / c.s, wide: wide * 0.5 / c.s, has })
+    }
+    out
+}

@@ -1,0 +1,91 @@
+namespace limbs
+
+/// How far its middle gets in so many seconds, and which way.
+fn slides(mut s: Snake, seconds: f32, ground: (f32, f32) -> f32) -> math.Vec3 {
+    let from = s.middle()
+    let n = (seconds / TICK).to_u64()
+    for _ in 0..n { s.step(TICK * 1.0001, ground) }
+    s.middle().sub(from)
+}
+test "a snake slithers ahead because its belly slides easier that way, and not on a floor that grips the same all round" {
+    let s = serpent(7.65, 0.19).laid(math.Vec3.ZERO, 0.0, { _, _ => 0.0 })
+    s.go = v(0.0, 0.0, 1.5)
+    let a = slides(mut s, 8.0, { _, _ => 0.0 })
+    let same = serpent(7.65, 0.19).laid(math.Vec3.ZERO, 0.0, { _, _ => 0.0 })
+    same.holds = [0.5, 0.5, 0.5]
+    same.go = v(0.0, 0.0, 1.5)
+    let c = slides(mut same, 8.0, { _, _ => 0.0 })
+    let _ = dbg("slithers ${a.z / 8.0} m/s, aside ${a.x / 8.0}, on an even floor ${c.z / 8.0}")
+    sure(a.z > 6.0 && a.x.abs() < a.z * 0.3, "it does not slither")
+    sure(c.z.abs() < a.z * 0.25, "it swims on nothing")
+    for p in s.at { sure(p.y > 0.0 && p.y < 1.5, "it flies or sinks") }
+}
+test "a small snake with the friction of a real one goes about as fast as a real one" {
+    // Hu et al. 2009: 30 cm, a wave in 2 s, its bends 7 cos(2 pi (s + t)), so one wave on its length, 0.11 ahead, 0.14 back, 0.19 sideways: 0.17 lengths a wave with its weight even, 0.23 lifted; the live ones 0.22 +- 0.08
+    let s = serpent(0.30, 0.006)
+    s.holds = [0.11, 0.14, 0.19]
+    s.waves = 1.0
+    s.swings = 7.0 / (2.0 * std.f32.PI)
+    s.quick = 0.5
+    s.rears = 0.0
+    s.steers = 0.0
+    for w in mut s.wide { w = 0.006 }
+    s.put(math.Vec3.ZERO, 0.0, { _, _ => 0.0 })
+    s.go = v(0.0, 0.0, 5.0)
+    let _ = slides(mut s, 4.0, { _, _ => 0.0 })
+    let d = slides(mut s, 10.0, { _, _ => 0.0 })
+    let wide_ = 0.0f32
+    for p in s.at { wide_ = wide_.max((p.x - s.middle().x).abs()) }
+    let _ = dbg("swings $wide_")
+    let _ = dbg("lengths a wave ${d.z / 0.30 / 5.0}, aside ${d.x / 0.30 / 5.0}")
+    sure(d.z / 0.30 / 5.0 > 0.10 && d.z / 0.30 / 5.0 < 0.32, "not like a real one")
+}
+test "a snake goes where it is told, over stones and logs, and keeps its length" {
+    let s = serpent(7.65, 0.19).laid(v(0.0, 0.0, 0.0), 0.0, { x, z => land(x, z) })
+    for (x, z) in [(14.0f32, 0.0f32), (0.0, -14.0)] {
+        let took = 0.0f32
+        while flat(s.at[0]).distance(v(x, 0.0, z)) > 1.5 && took < 40.0 {
+            s.go = v(x, 0.0, z).sub(flat(s.at[0])).normalize_or_zero().scale(1.8)
+            s.step(TICK * 1.0001, { x, z => land(x, z) })
+            took += TICK
+        }
+        let _ = dbg("to $x $z in $took s")
+        sure(took < 40.0, "it doesn't get there")
+    }
+    let long = 0.0f32
+    for i in 1..s.at.len() { long += s.at[i].distance(s.at[i - 1]) }
+    sure(long > 7.2 && long < 8.0, "it stretched to $long")
+}
+test "sidewinding carries it aside, and where it is told" {
+    let s = serpent(7.65, 0.19).laid(math.Vec3.ZERO, 0.0, { _, _ => 0.0 })
+    s.sidles = 1.0
+    s.go = v(0.0, 0.0, 1.5)
+    let _ = slides(mut s, 6.0, { _, _ => 0.0 })
+    let a = slides(mut s, 8.0, { _, _ => 0.0 })
+    let body = s.face()
+    let _ = dbg("sidles ${a.x / 8.0} aside, ${a.z / 8.0} ahead, its body points to $body")
+    sure(a.z > 4.0 && a.x.abs() < a.z * 0.5 && body.abs() > 0.2, "no sidewinding")
+}
+test "on its whole round over stones, logs and steps it stays on the ground and never ties itself up" {
+    for start in 0u64..4 {
+        let s = serpent(7.65, 0.19).laid(math.Vec3.ZERO, start.to_f32() * 1.5, { x, z => land(x, z) })
+        let (high, fast, tight, stop, since) = (0.0f32, 0.0f32, 9.0f32, (start * 3) % 10, 0.0f32)
+        let when = 0.0f32
+        for t in 0u64..60 * 240 {
+            let p = v(ROUND[stop][0], 0.0, ROUND[stop][1])
+            let to = p.sub(flat(s.middle()))
+            since += TICK
+            if to.length() < 1.6 || since > 25.0 { stop = (stop + 1) % 10; since = 0.0 }
+            s.go = to.normalize_or_zero().scale(1.6)
+            s.step(TICK * 1.0001, { x, z => land(x, z) })
+            if t % 24 > 0 { continue }
+            for k in 0..s.at.len() {
+                high = high.max(s.at[k].y - land(s.at[k].x, s.at[k].z))
+                fast = fast.max(s.speed[k].length())
+                if k >= 8 { let d = s.at[k].distance(s.at[k - 8]) / (8.0 * s.each); if d < tight { tight = d; when = t.to_f32() * TICK } }
+            }
+        }
+        let _ = dbg("round $start: highest $high, fastest $fast, tightest $tight at $when s, now at stop $stop")
+        sure(high < 1.6 && fast < 9.0 && tight > 0.25, "round $start: it ties itself up")
+    }
+}

@@ -1,0 +1,131 @@
+/// The second sheet: the same drawing, but each dot's colour says which way the skin looks there. No outline can show
+/// how wide a nose is or how deep an eye lies; this can. A picture maker's colours are no measurement, though, so what
+/// each colour means is learnt from the outlines and from the rough body, side by side.
+namespace spin
+
+/// Reads the second sheet. What each colour means is learnt anew for every side: at the rim the skin looks straight out
+/// over the outline, and over wide patches it looks the way the rough body `seen` does. So a picture whose colours all
+/// lean one way comes out straight. Gives, for each dot, the way it looks (x right, y up, z towards the viewer), and says, for each side, how well the colours fit after that: 1 is perfectly.
+pub fn slants_of(p: image.Image, views: Vec<View>, seen: Vec<Shot>, size: f32) -> (Vec<Vec<math.Vec3>>, Vec<f32>) needs { std.tasks.Tasks } {
+    let all: Vec<(Vec<math.Vec3>, f32)> = []
+    for _v in views { all.push(([], 0.0)) }
+    std.tasks.par_for_chunks_mut(mut all.view_of_mut(), 1, { (k: u64, mut out: [(Vec<math.Vec3>, f32)]) -> () => out[0] = one_side(p, k, views.len() / 2, views[k], seen[k], size) })
+    let good: Vec<Vec<math.Vec3>> = []
+    let trust: Vec<f32> = []
+    for a in all {
+        good.push(a.0.clone())
+        trust.push(a.1)
+    }
+    (move good, move trust)
+}
+
+priv fn one_side(p: image.Image, k: u64, across: u64, v: View, body: Shot, size: f32) -> (Vec<math.Vec3>, f32) {
+    let sx = p.w.to_f32() / (v.w * across).to_f32()
+    let sy = p.h.to_f32() / (v.h * 2).to_f32()
+    let red: Vec<f32> = Vec.with_capacity(v.d.len())
+    let green: Vec<f32> = Vec.with_capacity(v.d.len())
+    let inside: Vec<f32> = Vec.with_capacity(v.d.len())
+    let nx: Vec<f32> = Vec.with_capacity(v.d.len())
+    let ny: Vec<f32> = Vec.with_capacity(v.d.len())
+    for i in 0..v.d.len() {
+        let x = ((k % across * v.w + i % v.w).to_f32() * sx).to_u64()
+        let y = ((k / across * v.h + i / v.w).to_f32() * sy).to_u64()
+        let c = dot(p, std.num.min(x, p.w.to_u64() - 1), std.num.min(y, p.h.to_u64() - 1))
+        red.push(c.x * 2.0 - 1.0)
+        green.push(c.y * 2.0 - 1.0)
+        inside.push(if v.d[i] < -1.5 && body.near[i] > EMPTY { 1.0 } else { 0.0 })
+        let n = body.face[i].normalize_or_zero()
+        nx.push(n.x)
+        ny.push(n.y)
+    }
+    let patch = 6.0 * size
+    let r = soft_of(red, inside, v.w, v.h, patch)
+    let g = soft_of(green, inside, v.w, v.h, patch)
+    let a = soft_of(nx, inside, v.w, v.h, patch)
+    let b = soft_of(ny, inside, v.w, v.h, patch)
+    let f = Fit { m: [0.0; 9], x: math.Vec3.ZERO, y: math.Vec3.ZERO }
+    // the rim is the only place where the way the skin looks is known for certain: it counts as much as all the rest
+    let rim: f32 = 1.0
+    let rest: f32 = 1.0
+    for i in 0..v.d.len() {
+        if v.d[i] < -1.5 && v.d[i] > -3.5 { rim += 1.0 }
+        if inside[i] > 0.0 && v.d[i] < -patch * 0.5 { rest += 1.0 }
+    }
+    for i in v.w + 1..v.d.len() - v.w - 1 {
+        if v.d[i] < -1.5 && v.d[i] > -3.5 {
+            let gx = (v.d[i + 1] - v.d[i - 1]) * 0.5
+            let gy = (v.d[i - v.w] - v.d[i + v.w]) * 0.5
+            let long = std.f32.hypot(gx, gy)
+            if long > 0.7 { f.add(red[i], green[i], gx / long * 0.92, gy / long * 0.92, rest / rim) }
+        }
+        if inside[i] > 0.0 && v.d[i] < -patch * 0.5 { f.add(r[i], g[i], a[i], b[i], 1.0) }
+    }
+    let (px, py) = f.solved()
+    // averages make every slope too shallow. So how steep a colour is comes from counting: the steepest tenth of the
+    // picture is as steep as the steepest tenth of the body, and so on
+    let drawn: Vec<u64> = Vec.filled(401, 0)
+    let made: Vec<u64> = Vec.filled(401, 0)
+    for i in 0..v.d.len() {
+        if inside[i] <= 0.0 { continue }
+        let c = math.Vec3.new(1.0, red[i], green[i])
+        drawn[(std.f32.min(std.f32.hypot(px.dot(c), py.dot(c)), 1.99) * 200.0).to_u64()] += 1
+        made[(std.f32.min(std.f32.hypot(nx[i], ny[i]), 1.0) * 200.0).to_u64()] += 1
+    }
+    let steep: Vec<f32> = Vec.with_capacity(401)
+    let below: u64 = 0
+    let reached: u64 = 0
+    let m: u64 = 0
+    for a in 0..401 {
+        below += drawn[a]
+        while m < 200 && reached + made[m] < below {
+            reached += made[m]
+            m += 1
+        }
+        steep.push((m.to_f32() + 0.5) / 200.0)
+    }
+    let s: Vec<math.Vec3> = Vec.with_capacity(v.d.len())
+    let off: f32 = 0.0
+    let whole: f32 = 0.0001
+    for i in 0..v.d.len() {
+        if inside[i] > 0.0 {
+            let c = math.Vec3.new(1.0, r[i], g[i])
+            let ex = px.dot(c) - a[i]
+            let ey = py.dot(c) - b[i]
+            off += ex * ex + ey * ey
+            whole += a[i] * a[i] + b[i] * b[i]
+        }
+        let c = math.Vec3.new(1.0, red[i], green[i])
+        let e = px.dot(c)
+        let h = py.dot(c)
+        let t = std.f32.hypot(e, h)
+        let cut = std.f32.min(steep[(std.f32.min(t, 1.99) * 200.0).to_u64()], 0.96) / std.f32.max(t, 0.005)
+        let z = std.f32.sqrt(1.0 - t * t * cut * cut)
+        s.push(math.Vec3.new(e * cut, h * cut, z))
+    }
+    (move s, std.f32.max(1.0 - off / whole, 0.0))
+}
+
+/// Finds the straight rule that turns (1, red, green) into a direction, with the least error over all that was added.
+priv struct Fit { m: [f32; 9], x: math.Vec3, y: math.Vec3 }
+
+priv fn Fit.add(mut f: Fit, r: f32, g: f32, x: f32, y: f32, much: f32) {
+    let c: [f32; 3] = [1.0, r, g]
+    for i in 0..3 { for j in 0..3 { f.m[i * 3 + j] += c[i] * c[j] * much } }
+    f.x = f.x.add(math.Vec3.new(1.0, r, g).scale(x * much))
+    f.y = f.y.add(math.Vec3.new(1.0, r, g).scale(y * much))
+}
+
+priv fn Fit.solved(f: Fit) -> (math.Vec3, math.Vec3) {
+    let a = math.Vec3.new(f.m[0], f.m[1], f.m[2])
+    let b = math.Vec3.new(f.m[3], f.m[4], f.m[5])
+    let c = math.Vec3.new(f.m[6], f.m[7], f.m[8])
+    let bc = b.cross(c)
+    let ca = c.cross(a)
+    let ab = a.cross(b)
+    let whole = a.dot(bc)
+    if std.f32.abs(whole) < 0.000001 { return (math.Vec3.ZERO, math.Vec3.ZERO) }
+    let x = bc.scale(f.x.x).add(ca.scale(f.x.y)).add(ab.scale(f.x.z)).scale(1.0 / whole)
+    let y = bc.scale(f.y.x).add(ca.scale(f.y.y)).add(ab.scale(f.y.z)).scale(1.0 / whole)
+    (x, y)
+}
+

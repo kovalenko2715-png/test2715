@@ -1,0 +1,123 @@
+/// Changes the moves in a finished .glb and leaves every other byte of it alone: skin, pictures, bones, notes.
+namespace model
+
+/// told: for some moves of the file, by number, the tracks that are new. Same bone and same kind: the old one goes, its numbers are
+/// written over where they lie if they fit there, and at the end of the file if not.
+pub fn retell(file: [u8], told: Vec<(u64, Vec<Track>)>) -> Vec<u8> fails { Bad } {
+    if file.len() < 28 || std.bytes.load_u32_le(file, 0) != 0x46546c67 { fail Bad { why: "this isn't a .glb file" } }
+    let long = std.bytes.load_u32_le(file, 12).to_u64()
+    if 28 + long > file.len() { fail Bad { why: "the file is cut short" } }
+    let j = std.json.Value.parse_bytes(file[20..20 + long]) catch { _ => fail Bad { why: "the text in the file isn't readable JSON" } }
+    let size = std.bytes.load_u32_le(file, 20 + long).to_u64()
+    if 28 + long + size > file.len() { fail Bad { why: "the file is cut short" } }
+    let bin = file[28 + long..28 + long + size].to_vec()
+    // a list that two tracks share may not be written over
+    let used: Vec<u64> = Vec.filled(count_of(j, "accessors"), 0)
+    for i in 0..count_of(j, "animations") {
+        let a: view std.json.Value = item(j, "animations", i)?
+        for k in 0..count_of(a, "samplers") { if whole(item(a, "samplers", k)?, "output") is .Some(o) && o < used.len() { used[o] += 1 } }
+    }
+    let views: Vec<str> = []
+    let lists: Vec<str> = []
+    let moves: Vec<str> = []
+    for i in 0..count_of(j, "animations") {
+        let a: view std.json.Value = item(j, "animations", i)?
+        let new: Vec<u64> = []
+        for t in 0..told.len() { if told[t].0 == i { new.push(t) } }
+        if new.is_empty() {
+            moves.push(a.encode())
+            continue
+        }
+        let tracks: view Vec<Track> = told[new[0]].1
+        let done: Vec<bool> = Vec.filled(tracks.len(), false)
+        let ways: Vec<str> = []
+        let runs: Vec<str> = []
+        for c in 0..count_of(a, "channels") {
+            let ch: view std.json.Value = item(a, "channels", c)?
+            let s: view std.json.Value = item(a, "samplers", whole(ch, "sampler") ?? 0)?
+            let .Some(to) = ch.get_view("target") else { continue }
+            let path = text(to, "path")
+            let mine: Option<u64> = .None
+            for t in 0..tracks.len() { if bone_node(j, tracks[t].bone)? == (whole(to, "node") ?? 0) && path_of(tracks[t]) == path { mine = .Some(t) } }
+            if mine is .Some(t) {
+                let out = whole(s, "output") ?? 0
+                let r = run_of(j, out, bin.len())?
+                let time = run_of(j, whole(s, "input") ?? 0, bin.len())?
+                if used[out] != 1 || r.kind != 5126 || r.count != tracks[t].times.len() || !same_times(bin, time, tracks[t].times) { continue }
+                let v = values_of(tracks[t])
+                for k in 0..v.len() { bin.put_u32_le(r.from + k / r.per * r.step + k % r.per * 4, v[k].to_bits()) }
+                done[t] = true
+            }
+            ways.push("{\"sampler\":${runs.len()},\"target\":${to.encode()}}")
+            runs.push(s.encode())
+        }
+        for t in 0..tracks.len() {
+            if done[t] { continue }
+            let first = count_of(j, "accessors") + lists.len()
+            let times: view Vec<f32> = tracks[t].times
+            add(mut bin, mut views, mut lists, count_of(j, "bufferViews"), times, "SCALAR", 1, ",\"min\":[${times[0]}],\"max\":[${times[times.len() - 1]}]")
+            let turns = tracks[t].turns.len() > 0
+            add(mut bin, mut views, mut lists, count_of(j, "bufferViews"), values_of(tracks[t]), if turns { "VEC4" } else { "VEC3" }, if turns { 4 } else { 3 }, "")
+            ways.push("{\"sampler\":${runs.len()},\"target\":{\"node\":${bone_node(j, tracks[t].bone)?},\"path\":\"${path_of(tracks[t])}\"}}")
+            runs.push("{\"input\":$first,\"output\":${first + 1},\"interpolation\":\"LINEAR\"}")
+        }
+        let text = "{\"channels\":[${commas(ways)}],\"samplers\":[${commas(runs)}]"
+        if a is .Object { keys, values } { for k in 0..keys.len() { if keys[k] != "channels" && keys[k] != "samplers" { text.push(",\"${keys[k]}\":${values[k].encode()}") } } }
+        text.push("}")
+        moves.push(text)
+    }
+    let json = "{"
+    if j is .Object { keys, values } {
+        for k in 0..keys.len() {
+            if k > 0 { json.push(",") }
+            let whole_text = if keys[k] == "animations" { "[${commas(moves)}]" }
+                else if keys[k] == "accessors" { grown(values[k], lists) }
+                else if keys[k] == "bufferViews" { grown(values[k], views) }
+                else if keys[k] == "buffers" { "[{\"byteLength\":${bin.len()}}]" }
+                else { values[k].encode() }
+            json.push("\"${keys[k]}\":$whole_text")
+        }
+    }
+    json.push("}")
+    while json.len() % 4 != 0 { json.push(" ") }
+    let out = std.bytes.Bytes.with_capacity(bin.len() + json.len() + 28)
+    out.push_u32_le(0x46546c67)
+    out.push_u32_le(2)
+    out.push_u32_le((bin.len() + json.len() + 28).to_u32())
+    out.push_u32_le(json.len().to_u32())
+    out.push_u32_le(0x4e4f534a)
+    out.push_str(json)
+    out.push_u32_le(bin.len().to_u32())
+    out.push_u32_le(0x004e4942)
+    out.push_bytes(bin)
+    std.bytes.Bytes.into_vec(move out)
+}
+priv fn path_of(t: Track) -> str { if t.turns.len() > 0 { "rotation" } else { "translation" } }
+priv fn values_of(t: Track) -> Vec<f32> {
+    let v: Vec<f32> = []
+    if t.turns.len() > 0 { for q in t.turns { for x in four_of(q) { v.push(x) } } } else { for p in t.places { for x in [p.x, p.y, p.z] { v.push(x) } } }
+    v
+}
+priv fn bone_node(j: std.json.Value, bone: u64) -> u64 fails { Bad } {
+    let joints = numbers(item(j, "skins", 0)?, "joints")
+    if bone >= joints.len() { fail Bad { why: "the file has no bone number $bone" } }
+    joints[bone].to_u64()
+}
+priv fn same_times(bin: [u8], r: Run, times: Vec<f32>) -> bool {
+    if r.count != times.len() || r.kind != 5126 { return false }
+    for k in 0..times.len() { if (f32_at(bin, r.from + k * r.step) - times[k]).abs() > 0.00001 { return false } }
+    true
+}
+priv fn add(mut bin: Vec<u8>, mut views: Vec<str>, mut lists: Vec<str>, old: u64, v: Vec<f32>, sort: str, per: u64, more: str) {
+    while bin.len() % 4 != 0 { bin.push(0) }
+    let from = bin.len()
+    for x in v { bin.push_u32_le(x.to_bits()) }
+    lists.push("{\"bufferView\":${old + views.len()},\"componentType\":5126,\"count\":${v.len() / per},\"type\":\"$sort\"$more}")
+    views.push("{\"buffer\":0,\"byteOffset\":$from,\"byteLength\":${bin.len() - from}}")
+}
+priv fn grown(old: std.json.Value, new: Vec<str>) -> str {
+    let all: Vec<str> = []
+    for i in 0..old.len() { if old.at_view(i) is .Some(x) { all.push(x.encode()) } }
+    for x in new { all.push(x.clone()) }
+    "[${commas(all)}]"
+}

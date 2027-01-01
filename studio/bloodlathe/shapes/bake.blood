@@ -1,0 +1,409 @@
+/// Puts the fine surface back as pictures. The thin mesh is cut into flat patches, the patches are laid
+/// out on a sheet, and every dot of the sheet looks up the true surface in the field again: its colour,
+/// which way it faces, and how much sky it sees.
+namespace shapes
+
+/// A model ready to write: points are doubled where two patches meet.
+pub struct Model {
+    pub at: Vec<math.Vec3>
+    pub face: Vec<math.Vec3>
+    pub along: Vec<math.Vec3>
+    pub uv: Vec<math.Vec2>
+    pub tri: Vec<u32>
+    pub side: u64
+    pub colour: Vec<u8>
+    pub bumps: Vec<u8>
+    pub rough: Vec<u8>
+    pub patches: u64
+    pub filled: f32
+}
+
+priv struct Patch { u: math.Vec3, v: math.Vec3, tris: Vec<u32>, lo: math.Vec2, wide: f32, high: f32, x: f32 = 0.0, y: f32 = 0.0 }
+
+/// One dot of the sheet. c: colour. n: which way the true surface faces, seen from the thin one. o: open sky, rough, metal.
+@derive(Copy)
+pub struct Dot { pub c: math.Vec3 = math.Vec3.ZERO, pub n: math.Vec3 = math.Vec3.ZERO, pub o: math.Vec3 = math.Vec3.ZERO, pub on: bool = false }
+
+/// The thin mesh cut into patches and laid out on an empty sheet. Which triangle owns each dot
+/// (`NONE` for nobody), dots for each metre, and how far apart the patches lie.
+pub fn sheet(m: Mesh, side: u64) -> (Model, Vec<u32>, f32, f32) { sheet_as(m, [], [], side) }
+
+/// ups: which way the skin faces at every point, for a mesh that is one piece of a larger skin, so that no
+/// seam shows between the pieces; empty to work it out from this mesh alone.
+/// fine: how many times as many dots a stretch of skin gets at every point, a face more than a sleeve; empty for the same everywhere.
+pub fn sheet_as(m: Mesh, ups: Vec<math.Vec3>, fine: Vec<f32>, side: u64) -> (Model, Vec<u32>, f32, f32) {
+    let nt = m.tri.len() / 3
+    let nv = m.at.len()
+    let flat: Vec<math.Vec3> = []
+    let smooth: Vec<math.Vec3> = Vec.filled(nv, math.Vec3.ZERO)
+    for t in 0..nt {
+        let a = m.at[m.tri[t * 3].to_u64()]
+        let x = m.at[m.tri[t * 3 + 1].to_u64()].sub(a).cross(m.at[m.tri[t * 3 + 2].to_u64()].sub(a))
+        flat.push(x.normalize_or_zero())
+        for e in 0..3 {
+            let i = m.tri[t * 3 + e].to_u64()
+            let p = m.at[i]
+            let u = m.at[m.tri[t * 3 + (e + 1) % 3].to_u64()].sub(p).normalize_or_zero()
+            let v = m.at[m.tri[t * 3 + (e + 2) % 3].to_u64()].sub(p).normalize_or_zero()
+            let wide = std.f32.acos(std.f32.min(std.f32.max(u.dot(v), -1.0), 1.0))
+            smooth[i] = smooth[i].add(x.normalize_or_zero().scale(wide))
+        }
+    }
+    for i in 0..nv { smooth[i] = smooth[i].normalize_or_zero() }
+    if ups.len() == nv { smooth = ups.clone() }
+    let patches = cut_up(m, flat, fine)
+    if fine.len() == nv {
+        for p in mut patches {
+            let k = fine[m.tri[p.tris[0].to_u64() * 3].to_u64()]
+            p.u = p.u.scale(k)
+            p.v = p.v.scale(k)
+            p.lo = p.lo.scale(k)
+            p.wide *= k
+            p.high *= k
+        }
+    }
+    // the largest scale at which all patches fit
+    std.Vec.sort_by(mut patches, { (a: Patch, b: Patch) -> Ordering => if a.high > b.high { Ordering.Less } else { if a.high < b.high { Ordering.Greater } else { Ordering.Equal } } })
+    let area: f32 = 0.0
+    for p in patches { area += p.wide * p.high }
+    let n = side.to_f32()
+    let gap = n / 512.0 + 2.0
+    // from a scale at which they surely fit up to one at which they surely don't, halving the step
+    let scale = n / std.f32.sqrt(area)
+    let over = scale * 1.3
+    while !laid(m, mut patches, scale, gap, n) {
+        over = scale
+        scale *= 0.8
+    }
+    while over > scale * 1.015 {
+        let mid = (scale + over) * 0.5
+        if laid(m, mut patches, mid, gap, n) { scale = mid } else { over = mid }
+    }
+    let _fits = laid(m, mut patches, scale, gap, n)
+    // points, one for each patch they are in
+    let out = Model { at: [], face: [], along: [], uv: [], tri: [], side: side, colour: [], bumps: [], rough: [], patches: patches.len(), filled: 0.0 }
+    let mine: Vec<u32> = Vec.filled(nv, NONE)
+    let owner: Vec<u32> = Vec.filled(side * side, NONE)
+    for p in patches {
+        let start = out.at.len().to_u32()
+        for t in p.tris {
+            for e in 0..3 {
+                let i = m.tri[t.to_u64() * 3 + e].to_u64()
+                if mine[i] == NONE || mine[i] < start {
+                    mine[i] = out.at.len().to_u32()
+                    let q = m.at[i]
+                    out.at.push(q)
+                    out.face.push(smooth[i])
+                    out.along.push(p.u.sub(smooth[i].scale(p.u.dot(smooth[i]))).normalize_or_zero())
+                    out.uv.push(math.Vec2.new((p.x + (q.dot(p.u) - p.lo.x) * scale) / n, (p.y + (q.dot(p.v) - p.lo.y) * scale) / n))
+                }
+                out.tri.push(mine[i])
+            }
+            draw(out, out.tri.len() - 3, mut owner, side)
+        }
+    }
+    (move out, move owner, scale, gap)
+}
+
+/// reach: how far the thin mesh may lie from the true surface. dark: how wide the search for shade goes.
+pub fn baked<F: Field + std.Shareable>(f: F, m: Mesh, side: u64, reach: f32, dark: f32) -> Model needs { std.tasks.Tasks } { baked_as(f, m, [], side, reach, dark) }
+
+pub fn baked_as<F: Field + std.Shareable>(f: F, m: Mesh, ups: Vec<math.Vec3>, side: u64, reach: f32, dark: f32) -> Model needs { std.tasks.Tasks } {
+    let (out, owner, scale, gap) = sheet_as(m, ups, [], side)
+    let dots: Vec<Dot> = Vec.filled(side * side, Dot {})
+    let eps = std.f32.max(0.35 / scale, 0.0004)
+    std.tasks.par_for_chunks_mut(mut dots.view_of_mut(), side * 4, { (k: u64, mut row: [Dot]) -> () =>
+        for i in 0..row.len() {
+            let j = k * side * 4 + i
+            if owner[j] == NONE { continue }
+            row[i] = look(f, out, owner[j].to_u64() * 3, (j % side).to_f32() + 0.5, (j / side).to_f32() + 0.5, reach, eps, dark)
+        }
+    })
+    out.dotted(move dots, gap)
+    out
+}
+
+/// Turns the finished dots into the model's pictures. gap: how far apart the patches lie, as `sheet` said.
+pub fn Model.dotted(mut out: Model, move dots: Vec<Dot>, gap: f32) {
+    let side = out.side
+    let on: u64 = 0
+    for d in dots { if d.on { on += 1 } }
+    out.filled = on.to_f32() / (side * side).to_f32()
+    // run the colours a little over the edge of each patch, so no seam shows
+    for _r in 0..gap.to_u64() / 2 + 1 { spread(mut dots, side) }
+    for d in dots {
+        out.colour.push(byte(d.c.x))
+        out.colour.push(byte(d.c.y))
+        out.colour.push(byte(d.c.z))
+        out.colour.push(255)
+        let k = if d.on { d.n } else { math.Vec3.Z }
+        out.bumps.push(byte(k.x * 0.5 + 0.5))
+        out.bumps.push(byte(k.y * 0.5 + 0.5))
+        out.bumps.push(byte(k.z * 0.5 + 0.5))
+        out.bumps.push(255)
+        out.rough.push(byte(d.o.x))
+        out.rough.push(byte(d.o.y))
+        out.rough.push(byte(d.o.z))
+        out.rough.push(255)
+    }
+}
+
+pub fn byte(x: f32) -> u8 { (std.f32.min(std.f32.max(x, 0.0), 1.0) * 255.0 + 0.5).to_u8() }
+
+/// Where a dot of the sheet lies on the thin mesh, which way that looks, and which way the picture runs.
+pub fn Model.spot(m: Model, t: u64, x: f32, y: f32) -> (math.Vec3, math.Vec3, math.Vec3) {
+    let n = m.side.to_f32()
+    let ia = m.tri[t].to_u64()
+    let ib = m.tri[t + 1].to_u64()
+    let ic = m.tri[t + 2].to_u64()
+    let (wa, wb, wc) = weights(m.uv[ia].scale(n), m.uv[ib].scale(n), m.uv[ic].scale(n), x, y)
+    let p = m.at[ia].scale(wa).add(m.at[ib].scale(wb)).add(m.at[ic].scale(wc))
+    let up = m.face[ia].scale(wa).add(m.face[ib].scale(wb)).add(m.face[ic].scale(wc)).normalize_or_zero()
+    let along = m.along[ia].scale(wa).add(m.along[ib].scale(wb)).add(m.along[ic].scale(wc))
+    (p, up, along)
+}
+
+/// One dot: from the thin mesh to the true surface, then ask there.
+priv fn look<F: Field>(f: F, m: Model, t: u64, x: f32, y: f32, reach: f32, eps: f32, dark: f32) -> Dot {
+    let (p, up, along) = m.spot(t, x, y)
+    let away: f32 = 0.0
+    for _i in 0..14 {
+        let d = f.dist(p.add(up.scale(away)))
+        away = std.f32.min(std.f32.max(away - d * 0.9, -reach), reach)
+        if std.f32.abs(d) < eps * 0.1 { break }
+    }
+    let q = p.add(up.scale(away))
+    let true_up = slope(f, q, eps)
+    if true_up.dot(up) < 0.05 { true_up = up }
+    let sky: f32 = 0.0
+    let share: f32 = 0.5
+    let far = dark * 0.08
+    for _i in 0..5 {
+        sky += share * std.f32.min(std.f32.max(f.dist(q.add(true_up.scale(far))) / far, 0.0), 1.0)
+        share *= 0.62
+        far *= 1.85
+    }
+    let open = std.f32.min(sky / 1.195, 1.0)
+    let paint = f.paint(q, true_up)
+    let tx = along.sub(up.scale(along.dot(up))).normalize_or_zero()
+    let ty = up.cross(tx)
+    Dot {
+        c: paint.c.scale(0.72 + 0.28 * open)
+        n: v3(true_up.dot(tx), true_up.dot(ty), true_up.dot(up))
+        o: v3(open, paint.rough, paint.metal)
+        on: true
+    }
+}
+
+/// How much each corner of its triangle counts at a dot of the sheet.
+pub fn Model.shares(m: Model, t: u64, x: f32, y: f32) -> (f32, f32, f32) {
+    let n = m.side.to_f32()
+    weights(m.uv[m.tri[t].to_u64()].scale(n), m.uv[m.tri[t + 1].to_u64()].scale(n), m.uv[m.tri[t + 2].to_u64()].scale(n), x, y)
+}
+
+priv fn weights(a: math.Vec2, b: math.Vec2, c: math.Vec2, x: f32, y: f32) -> (f32, f32, f32) {
+    let all = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)
+    let k = if std.f32.abs(all) < 0.0000001 { 0.0 } else { 1.0 / all }
+    let wb = ((x - a.x) * (c.y - a.y) - (c.x - a.x) * (y - a.y)) * k
+    let wc = ((b.x - a.x) * (y - a.y) - (x - a.x) * (b.y - a.y)) * k
+    (1.0 - wb - wc, wb, wc)
+}
+
+priv fn draw(m: Model, t: u64, mut owner: Vec<u32>, side: u64) {
+    let n = side.to_f32()
+    let a = m.uv[m.tri[t].to_u64()].scale(n)
+    let b = m.uv[m.tri[t + 1].to_u64()].scale(n)
+    let c = m.uv[m.tri[t + 2].to_u64()].scale(n)
+    let x0 = std.f32.max(std.f32.min(a.x, std.f32.min(b.x, c.x)) - 1.0, 0.0).to_u64()
+    let y0 = std.f32.max(std.f32.min(a.y, std.f32.min(b.y, c.y)) - 1.0, 0.0).to_u64()
+    let x1 = std.f32.min(std.f32.max(a.x, std.f32.max(b.x, c.x)) + 1.0, n - 1.0).to_u64()
+    let y1 = std.f32.min(std.f32.max(a.y, std.f32.max(b.y, c.y)) + 1.0, n - 1.0).to_u64()
+    for y in y0..y1 + 1 {
+        for x in x0..x1 + 1 {
+            let (wa, wb, wc) = weights(a, b, c, x.to_f32() + 0.5, y.to_f32() + 0.5)
+            if wa >= -0.0001 && wb >= -0.0001 && wc >= -0.0001 { owner[y * side + x] = (t / 3).to_u32() }
+        }
+    }
+}
+
+priv fn spread(mut dots: Vec<Dot>, side: u64) {
+    let old = dots.clone()
+    for y in 1..side - 1 {
+        for x in 1..side - 1 {
+            let i = y * side + x
+            if old[i].on { continue }
+            for j in [i - 1, i + 1, i - side, i + side] {
+                if old[j].on {
+                    dots[i] = old[j]
+                    break
+                }
+            }
+        }
+    }
+}
+
+/// Patches of neighbouring triangles that all look roughly the same way and are equally fine, each laid flat.
+priv fn cut_up(m: Mesh, flat: Vec<math.Vec3>, fine: Vec<f32>) -> Vec<Patch> {
+    let nt = m.tri.len() / 3
+    let edge: Map<u64, u32> = Map.new()
+    for t in 0..nt {
+        for e in 0..3 {
+            edge.insert((m.tri[t * 3 + e].to_u64() << 32) | m.tri[t * 3 + (e + 1) % 3].to_u64(), t.to_u32())
+        }
+    }
+    let done: Vec<bool> = Vec.filled(nt, false)
+    // a patch that wanders far leaves most of the box round it empty: keep it near where it began
+    let lo = m.at[0]
+    let hi = lo
+    for p in m.at {
+        lo = lo.min(p)
+        hi = hi.max(p)
+    }
+    let reach = hi.sub(lo).length() * 0.085
+    let all: Vec<Patch> = []
+    for seed in 0..nt {
+        if done[seed] { continue }
+        done[seed] = true
+        let tris: Vec<u32> = [seed.to_u32()]
+        let sum = flat[seed]
+        let at: u64 = 0
+        while at < tris.len() {
+            let t = tris[at].to_u64()
+            at += 1
+            for e in 0..3 {
+                let key = (m.tri[t * 3 + (e + 1) % 3].to_u64() << 32) | m.tri[t * 3 + e].to_u64()
+                let .Some(o) = edge.lookup(key) else { continue }
+                let i = o.to_u64()
+                if fine.len() > 0 && fine[m.tri[i * 3].to_u64()] != fine[m.tri[seed * 3].to_u64()] { continue }
+                if !done[i] && m.at[m.tri[i * 3].to_u64()].sub(m.at[m.tri[seed * 3].to_u64()]).length() < reach && flat[i].dot(flat[seed]) > 0.62 && flat[i].dot(sum.normalize_or_zero()) > 0.6 {
+                    done[i] = true
+                    sum = sum.add(flat[i])
+                    tris.push(o)
+                }
+            }
+        }
+        all.push(flattened(m, move tris, sum.normalize_or_zero()))
+    }
+    all
+}
+
+/// Turns a patch until the box round it is smallest. v = u x n, so that the bumps point the right way.
+priv fn flattened(m: Mesh, move tris: Vec<u32>, n: math.Vec3) -> Patch {
+    let away = if std.f32.abs(n.y) < 0.9 { math.Vec3.Y } else { math.Vec3.X }
+    let a = away.cross(n).normalize_or_zero()
+    let b = n.cross(a)
+    let best = Patch { u: a, v: a.cross(n), tris: [], lo: math.Vec2.new(0.0, 0.0), wide: 1000.0, high: 1000.0 }
+    for k in 0..12 {
+        let g = k.to_f32() * std.f32.PI / 12.0
+        let u = a.scale(std.f32.cos(g)).add(b.scale(std.f32.sin(g)))
+        let v = u.cross(n)
+        let x0: f32 = 1000.0
+        let y0: f32 = 1000.0
+        let x1: f32 = -1000.0
+        let y1: f32 = -1000.0
+        for t in tris {
+            for e in 0..3 {
+                let p = m.at[m.tri[t.to_u64() * 3 + e].to_u64()]
+                x0 = std.f32.min(x0, p.dot(u))
+                x1 = std.f32.max(x1, p.dot(u))
+                y0 = std.f32.min(y0, p.dot(v))
+                y1 = std.f32.max(y1, p.dot(v))
+            }
+        }
+        if (x1 - x0) * (y1 - y0) < best.wide * best.high && x1 - x0 >= y1 - y0 {
+            best = Patch { u: u, v: v, tris: [], lo: math.Vec2.new(x0, y0), wide: x1 - x0, high: y1 - y0 }
+        }
+    }
+    best.tris = move tris
+    best
+}
+
+/// The squares of the sheet one patch covers, its share of the gap included: a bit for each square, 64 to a word.
+priv struct Print { wide: u64, high: u64, row: Vec<u64> }
+
+/// Lays the patches by their true outlines, largest first, each at the first place where it fits, so that small ones fill the bays of the large. Says whether all fit.
+priv fn laid(m: Mesh, mut patches: Vec<Patch>, scale: f32, gap: f32, n: f32) -> bool {
+    let cell = std.f32.max(n / 512.0, 2.0)
+    let many = (n / cell).to_u64()
+    let words = many / 64 + 2
+    let taken: Vec<u64> = Vec.filled(words * many, 0)
+    for p in mut patches {
+        let print = printed(m, p, scale, gap, cell)
+        if print.wide > many || print.high > many { return false }
+        let long = print.wide / 64 + 1
+        let found = false
+        for y in 0..many - print.high + 1 {
+            for x in 0..many - print.wide + 1 {
+                let free = true
+                for r in 0..print.high {
+                    let at = (y + r) * words + x / 64
+                    for w in 0..long {
+                        let bits = print.row[r * long + w]
+                        if bits & (taken[at + w] >> (x % 64)) != 0 { free = false }
+                        if x % 64 > 0 && at + w + 1 < taken.len() && bits & (taken[at + w + 1] << (64 - x % 64)) != 0 { free = false }
+                    }
+                    if !free { break }
+                }
+                if !free { continue }
+                for r in 0..print.high {
+                    let at = (y + r) * words + x / 64
+                    for w in 0..long {
+                        let bits = print.row[r * long + w]
+                        taken[at + w] = taken[at + w] | (bits << (x % 64))
+                        if x % 64 > 0 && at + w + 1 < taken.len() { taken[at + w + 1] = taken[at + w + 1] | (bits >> (64 - x % 64)) }
+                    }
+                }
+                p.x = x.to_f32() * cell + gap * 0.5
+                p.y = y.to_f32() * cell + gap * 0.5
+                found = true
+                break
+            }
+            if found { break }
+        }
+        if !found { return false }
+    }
+    true
+}
+
+priv fn printed(m: Mesh, p: Patch, scale: f32, gap: f32, cell: f32) -> Print {
+    let wide = std.f32.ceil((p.wide * scale + gap) / cell).to_u64() + 1
+    let high = std.f32.ceil((p.high * scale + gap) / cell).to_u64() + 1
+    let long = wide / 64 + 1
+    let row: Vec<u64> = Vec.filled(long * high, 0)
+    let edge = gap * 0.5 + cell * 0.75
+    for t in p.tris {
+        let c: Vec<math.Vec2> = [math.Vec2.new((m.at[m.tri[t.to_u64() * 3 + e].to_u64()].dot(p.u) - p.lo.x) * scale + gap * 0.5, (m.at[m.tri[t.to_u64() * 3 + e].to_u64()].dot(p.v) - p.lo.y) * scale + gap * 0.5) for e in 0..3u64]
+        let turn: f32 = if (c[1].x - c[0].x) * (c[2].y - c[0].y) - (c[1].y - c[0].y) * (c[2].x - c[0].x) < 0.0 { -1.0 } else { 1.0 }
+        let lo = c[0].min(c[1]).min(c[2])
+        let hi = c[0].max(c[1]).max(c[2])
+        for y in (std.f32.max(lo.y - edge, 0.0) / cell).to_u64()..std.num.min(((hi.y + edge) / cell).to_u64() + 1, high) {
+            for x in (std.f32.max(lo.x - edge, 0.0) / cell).to_u64()..std.num.min(((hi.x + edge) / cell).to_u64() + 1, wide) {
+                let q = math.Vec2.new((x.to_f32() + 0.5) * cell, (y.to_f32() + 0.5) * cell)
+                let near = true
+                for e in 0..3u64 {
+                    let d = c[(e + 1) % 3].sub(c[e])
+                    if turn * (d.x * (q.y - c[e].y) - d.y * (q.x - c[e].x)) < -edge * d.length() { near = false }
+                }
+                if near { row[y * long + x / 64] = row[y * long + x / 64] | (1u64 << (x % 64)) }
+            }
+        }
+    }
+    Print { wide, high, row }
+}
+
+/// Which way a whole skin faces at every point, each triangle weighing by its angle there.
+pub fn Mesh.ups(m: Mesh) -> Vec<math.Vec3> {
+    let out: Vec<math.Vec3> = Vec.filled(m.at.len(), math.Vec3.ZERO)
+    for t in 0..m.tri.len() / 3 {
+        let a = m.at[m.tri[t * 3].to_u64()]
+        let x = m.at[m.tri[t * 3 + 1].to_u64()].sub(a).cross(m.at[m.tri[t * 3 + 2].to_u64()].sub(a)).normalize_or_zero()
+        for e in 0..3 {
+            let i = m.tri[t * 3 + e].to_u64()
+            let u = m.at[m.tri[t * 3 + (e + 1) % 3].to_u64()].sub(m.at[i]).normalize_or_zero()
+            let v = m.at[m.tri[t * 3 + (e + 2) % 3].to_u64()].sub(m.at[i]).normalize_or_zero()
+            out[i] = out[i].add(x.scale(std.f32.acos(std.f32.clamp(u.dot(v), -1.0, 1.0))))
+        }
+    }
+    for i in 0..out.len() { out[i] = out[i].normalize_or_zero() }
+    out
+}

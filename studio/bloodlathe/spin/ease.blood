@@ -1,0 +1,39 @@
+/// Smooths a skin by its neighbours, without shrinking it.
+namespace spin
+
+/// Which points hang together with which: the list for point i lies between from[i] and from[i + 1].
+pub struct Ties { pub from: Vec<u32>, pub to: Vec<u32> }
+
+pub fn ties_of(m: shapes.Mesh) -> Ties {
+    let from: Vec<u32> = Vec.filled(m.at.len() + 1, 0)
+    for t in m.tri { from[t.to_u64() + 1] += 1 }
+    for i in 0..m.at.len() { from[i + 1] += from[i] }
+    let fill = from.clone()
+    let to: Vec<u32> = Vec.filled(m.tri.len(), 0)
+    // on a closed skin the next corner of each triangle round a point names every neighbour once
+    for k in 0..m.tri.len() {
+        let i = m.tri[k].to_u64()
+        let next = if k % 3 == 2 { m.tri[k - 2] } else { m.tri[k + 1] }
+        to[fill[i].to_u64()] = next
+        fill[i] += 1
+    }
+    Ties { from: move from, to: move to }
+}
+
+/// One step towards (by > 0) or away from the middle of the neighbours. Both in turn smooth without shrinking.
+pub fn eased(at: Vec<math.Vec3>, t: Ties, by: f32) -> Vec<math.Vec3> needs { std.tasks.Tasks } {
+    let out = at.clone()
+    std.tasks.par_for_chunks_mut(mut out.view_of_mut(), 4096, { (c: u64, mut some: [math.Vec3]) -> () =>
+        for e in 0..some.len() {
+            let i = c * 4096 + e
+            let a = t.from[i].to_u64()
+            let b = t.from[i + 1].to_u64()
+            if a == b { continue }
+            let mid = math.Vec3.ZERO
+            for k in a..b { mid = mid.add(at[t.to[k].to_u64()]) }
+            some[e] = at[i].add(mid.scale(1.0 / (b - a).to_f32()).sub(at[i]).scale(by))
+        }
+    })
+    out
+}
+

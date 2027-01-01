@@ -1,0 +1,197 @@
+/// A creature's own hide and claws on the ready-made arms: scales, fur, bark or warts cut out of its drawn hand and laid over the skin, and a claw on every finger. The shape of the hand stays the ready-made one.
+namespace arms
+
+/// A piece of hide out of the drawing, evenly lit. dots: how many of its dots a metre has.
+struct Hide { w: u64, h: u64, dots: f32, c: Vec<math.Vec3> }
+
+/// Is there something on this dot, or only the plain ground?
+priv fn drawn(pic: image.Image, x: u64, y: u64) -> bool {
+    let (w, far) = (pic.w.to_u64(), 0i32)
+    for k in 0u64..3 { far += (pic.pixels[(y * w + x) * 4 + k].to_i32() - pic.pixels[(w * 3 + 3) * 4 + k].to_i32()).abs() }
+    far > 110
+}
+/// On which rows and columns of this quarter of the sheet the hand lies.
+priv fn view_of(pic: image.Image, x0: u64, y0: u64) -> (u64, u64) {
+    let (top, end) = (pic.h.to_u64(), 0u64)
+    for y in y0..y0 + pic.h.to_u64() / 2 { if across(pic, x0, y).1 > 0 { top = std.num.min(top, y); end = y } }
+    (top, end)
+}
+/// The first and the last dot of the hand on a row; the second is 0 where there is none.
+priv fn across(pic: image.Image, x0: u64, y: u64) -> (u64, u64) {
+    let w = pic.w.to_u64()
+    let (first, last, many) = (w, 0u64, 0u64)
+    for x in x0..x0 + w / 2 {
+        if drawn(pic, x, y) { first = std.num.min(first, x); last = x; many += 1 }
+    }
+    if many < 8 { (w, 0u64) } else { (first, last) }
+}
+/// The sheet has the back of the hand at the top left and the palm below it, fingers down, with a third of the forearm. long: how long the hand is that wears it, metres.
+fn Hide.of(pic: image.Image, low: bool, long: f32, metal: bool = false) -> Hide fails { Wrong } {
+    let w = pic.w.to_u64()
+    let (top, end) = view_of(pic, 0, if low { pic.h.to_u64() / 2 } else { 0 })
+    if end < top + 100 { fail Wrong { why: "no hand to be found on the drawing of the hand" } }
+    let high = end - top
+    // a machine's forearm ends in a plate of another metal than its hand: there the piece comes from the hand itself
+    let (from, to) = if metal { (top + high * 40 / 100, top + high * 54 / 100) } else { (top + high * 5 / 100, top + high * 36 / 100) }
+    // as wide as the forearm is everywhere, without its dark edges
+    let (left, right) = (0u64, w)
+    for y in from..to { let (a, b) = across(pic, 0, y); left = std.num.max(left, a); right = std.num.min(right, b) }
+    if right < left + 40 { fail Wrong { why: "the drawn forearm is too narrow for a piece of hide" } }
+    let edge = (right - left) / 9
+    left += edge
+    right -= edge
+    let h = Hide { w: right - left, h: to - from, dots: high.to_f32() / 1.5 / long, c: [] }
+    for y in from..to { for x in left..right { let o = (y * w + x) * 4; h.c.push(math.Vec3.new(light_of(pic.pixels[o]), light_of(pic.pixels[o + 1]), light_of(pic.pixels[o + 2]))) } }
+    // the drawing is lighter in the middle of the arm and darker at its edges: that goes
+    let all = 0.0f32
+    let column = Vec.filled(h.w, 0.0f32)
+    for i in 0..h.c.len() { let l = h.c[i].dot(math.Vec3.new(0.3, 0.6, 0.1)); column[i % h.w] += l / h.h.to_f32(); all += l / h.c.len().to_f32() }
+    let wide = h.w / 8 + 1
+    for x in 0..h.w {
+        let (sum, n) = (0.0f32, 0.0f32)
+        for k in x.saturating_sub(wide)..std.num.min(x + wide + 1, h.w) { sum += column[k]; n += 1.0 }
+        let by = (all / (sum / n).max(0.001)).max(0.6).min(1.8)
+        for y in 0..h.h { h.c[y * h.w + x] = h.c[y * h.w + x].scale(by) }
+    }
+    h
+}
+/// Laid out without end: every other piece is turned over, so that no seam shows.
+priv fn Hide.at(h: Hide, across: f32, along: f32) -> math.Vec3 {
+    h.c[folded(along * h.dots, h.h) * h.w + folded(across * h.dots, h.w)]
+}
+priv fn folded(v: f32, n: u64) -> u64 {
+    let m = n.to_f32()
+    let r = std.f32.rem_euclid(v, 2.0 * m)
+    std.num.min((if r < m { r } else { 2.0 * m - r }).to_u64(), n - 1)
+}
+/// How it looks from above, or below, and from the side, each as much as the skin faces there.
+priv fn Hide.on(h: Hide, p: math.Vec3, up: f32, side: f32) -> math.Vec3 { h.at(p.z, p.x).scale(up / (up + side)).add(h.at(p.y + 0.031, p.x).scale(side / (up + side))) }
+/// The colour of the claws: what is lowest on the drawn back of the hand.
+fn claw_colour(pic: image.Image) -> math.Vec3 {
+    let (top, end) = view_of(pic, 0, 0)
+    let (c, w): (Vec<math.Vec3>, u64) = ([], pic.w.to_u64())
+    for y in end - (end - top) * 12 / 100..end {
+        let (a, b) = across(pic, 0, y)
+        if b < a + 6 { continue }
+        for x in a + 2..b - 1 { if !(drawn(pic, x - 2, y) && drawn(pic, x + 2, y)) { continue }; let o = (y * w + x) * 4; c.push(math.Vec3.new(light_of(pic.pixels[o]), light_of(pic.pixels[o + 1]), light_of(pic.pixels[o + 2]))) }
+    }
+    middle_colour(c)
+}
+
+/// Lays the hide over the ready-made arm's sheet. Its creases and knuckles stay: they darken the hide as they darkened the skin.
+fn hidden_under(mut look: image.Image, arm: model.Part, top: Hide, palm: Hide) {
+    let (w, h) = (look.w.to_u64(), look.h.to_u64())
+    let plain = [math.Vec3.new(light_of(look.pixels[i * 4]), light_of(look.pixels[i * 4 + 1]), light_of(look.pixels[i * 4 + 2])).dot(math.Vec3.new(0.3, 0.6, 0.1)) for i in 0..w * h]
+    let usual = middle_of(plain.clone())
+    let done: Vec<bool> = Vec.filled(w * h, false)
+    for t in 0..arm.count / 3 {
+        let (at, face, uv): (Vec<math.Vec3>, Vec<math.Vec3>, Vec<math.Vec2>) = ([], [], [])
+        for k in 0u64..3 {
+            let i = corner(arm, t * 3 + k)
+            let o = i * model.POINT
+            at.push(spot(arm, i))
+            face.push(math.Vec3.new(number(arm.points, o + 12), number(arm.points, o + 16), number(arm.points, o + 20)))
+            uv.push(math.Vec2.new(number(arm.points, o + 24) * w.to_f32() - 0.5, number(arm.points, o + 28) * h.to_f32() - 0.5))
+        }
+        let turn = (uv[1].x - uv[0].x) * (uv[2].y - uv[0].y) - (uv[2].x - uv[0].x) * (uv[1].y - uv[0].y)
+        if turn.abs() < 1.0e-6 { continue }
+        let (x0, x1) = (uv[0].x.min(uv[1].x).min(uv[2].x).max(0.0).to_u64(), std.num.min((uv[0].x.max(uv[1].x).max(uv[2].x) + 1.0).max(0.0).to_u64(), w - 1))
+        let (y0, y1) = (uv[0].y.min(uv[1].y).min(uv[2].y).max(0.0).to_u64(), std.num.min((uv[0].y.max(uv[1].y).max(uv[2].y) + 1.0).max(0.0).to_u64(), h - 1))
+        // a little over the edge, so that no old skin shines through at the seams
+        let over = 2.5 * (x1 - x0 + y1 - y0).to_f32().max(1.0) / turn.abs()
+        for y in y0..y1 + 1 { for x in x0..x1 + 1 {
+            let (px, py) = (x.to_f32(), y.to_f32())
+            let b = ((px - uv[0].x) * (uv[2].y - uv[0].y) - (uv[2].x - uv[0].x) * (py - uv[0].y)) / turn
+            let c = ((uv[1].x - uv[0].x) * (py - uv[0].y) - (px - uv[0].x) * (uv[1].y - uv[0].y)) / turn
+            let a = 1.0 - b - c
+            let low = a.min(b).min(c)
+            let i = y * w + x
+            if low < -over.min(1.0) || low < 0.0 && done[i] { continue }
+            if low >= 0.0 { done[i] = true }
+            let p = at[0].scale(a).add(at[1].scale(b)).add(at[2].scale(c))
+            let n = face[0].scale(a).add(face[1].scale(b)).add(face[2].scale(c)).normalize_or_zero()
+            // from above and below, and from the sides
+            let (up, side) = (n.y * n.y * n.y * n.y + 0.0001, n.z * n.z * n.z * n.z)
+            let under = 1.0 - ((n.y + 0.45) / 0.5).max(0.0).min(1.0)
+            let colour = top.on(p, up, side).scale(1.0 - under).add(palm.on(p, up, side).scale(under)).scale((plain[i] / usual).max(0.55).min(1.35))
+            look.pixels[i * 4] = byte_of(colour.x)
+            look.pixels[i * 4 + 1] = byte_of(colour.y)
+            look.pixels[i * 4 + 2] = byte_of(colour.z)
+        } }
+    }
+}
+
+/// A claw on every finger of the finished arms: it grows out of the last joint, along it, and bends towards the palm. long: metres. The figure stands with its arms out and its palms down.
+fn clawed(mut m: model.Model, long: f32, colour: math.Vec3) fails { Wrong, image.Error } {
+    let which = m.parts.find_index { p => p.name == "arms" } ?? fail Wrong { why: "no ready-made arms to put claws on" }
+    let s = Stood.of(m)
+    let claws = model.Part { name: "claws", points: [], order: [], count: 0, material: m.materials.len(), bends: true, on: .None, lies: math.Mat4.IDENTITY, low: math.Vec3.ZERO, high: math.Vec3.ZERO }
+    for side in SIDES { for finger in ["thumb", "index", "middle", "ring", "pinky"] {
+        let (joint, end) = (there(m, "${finger}_03$side")?, there(m, "${finger}_04_leaf$side")?)
+        let way = s.at[end].sub(s.at[joint]).normalize_or_zero()
+        // where the fingertip ends, and how thick it is there
+        let (tip, thick, mid) = (0.0f32, 0.0f32, math.Vec3.ZERO)
+        let mine: Vec<math.Vec3> = []
+        for i in 0..m.parts[which].points.len() / model.POINT { if Owner.of(m.parts[which], i).bones[0] == joint { let p = spot(m.parts[which], i).sub(s.at[joint]); mine.push(p); tip = tip.max(p.dot(way)) } }
+        if mine.is_empty() { continue }
+        let n = 0.0f32
+        for p in mine { let d = p.dot(way); if d > tip * 0.5 && d < tip * 0.95 { mid = mid.add(p.sub(way.scale(d))); n += 1.0 } }
+        if n > 0.0 { mid = mid.scale(1.0 / n) }
+        for p in mine { let d = p.dot(way); if d > tip * 0.4 && d < tip * 0.9 { thick = thick.max(p.sub(way.scale(d)).distance(mid)) } }
+        thick = thick.max(0.003) * 0.62
+        let down = math.Vec3.new(0.0, -1.0, 0.0).sub(way.scale(-way.y)).normalize_or_zero()
+        let out = way.cross(down)
+        let long = if finger == "thumb" || finger == "pinky" { long * 0.8 } else { long }
+        let root = s.at[joint].add(mid).add(way.scale(tip * 0.62)).add(down.scale(-thick * 0.25))
+        let first = claws.points.len() / model.POINT
+        let (rows, round) = (6u64, 7u64)
+        // bent as it is, it still reaches that far beyond the fingertip
+        let whole = (tip * 0.38 + long) / 0.88
+        for r in 0..rows + 1 {
+            let t = r.to_f32() / rows.to_f32()
+            let c = root.add(way.scale(whole * (t - 0.12 * t * t))).add(down.scale(whole * 0.38 * t * t))
+            let big = thick * (std.f32.pow((1.0 - t).max(0.0), 0.75) + 0.03)
+            for k in 0..round {
+                let (sn, cs) = std.f32.sin_cos(k.to_f32() / round.to_f32() * std.f32.TAU)
+                let n = out.scale(cs).add(down.scale(sn * 1.15))
+                let q = c.add(n.scale(big))
+                let face = n.normalize_or_zero()
+                // round the claw, and from its root to its tip
+                for v in [q.x, q.y, q.z, face.x, face.y, face.z, if k * 2 > round { (round - k).to_f32() } else { k.to_f32() } / 4.0 + 0.05, 0.04 + 0.92 * t] { claws.points.push_u32_le(v.to_bits()) }
+                for v in [joint.to_u8(), 0u8, 0, 0, 255, 0, 0, 0] { claws.points.push(v) }
+                for v in [1.0f32, 1.0, 1.0] { claws.points.push_u32_le(v.to_bits()) }
+                for v in [0u8, 0, 0, 1] { claws.points.push(v) }
+            }
+        }
+        for r in 0..rows { for k in 0..round {
+            let (a, b) = (first + r * round + k, first + r * round + (k + 1) % round)
+            for i in [a, b, a + round, b, b + round, a + round] { claws.order.push_u32_le(i.to_u32()) }
+            claws.count += 6
+        } }
+    } }
+    outwards(mut claws)
+    measured(mut claws)
+    // darker where it comes out of the finger, with growth lines across and fine streaks along it
+    let (look, bumps, gloss) = (image.Image { w: 32, h: 64, pixels: [] }, image.Image { w: 8, h: 8, pixels: [] }, image.Image { w: 8, h: 8, pixels: [] })
+    for y in 0u64..64 { for x in 0u64..32 {
+        let t = y.to_f32() / 63.0
+        let ring = 0.06 * std.f32.sin(t * 34.0 + std.f32.sin(x.to_f32() * 0.5))
+        let streak = 0.07 * std.f32.sin(x.to_f32() * 2.3 + t * 3.0)
+        let c = colour.scale(0.42 + 0.68 * t + ring * (1.0 - t) + streak)
+        for v in [byte_of(c.x), byte_of(c.y), byte_of(c.z), 255u8] { look.pixels.push(v) }
+    } }
+    for _ in 0u64..64 { for v in [128u8, 128, 255, 255] { bumps.pixels.push(v) }; for v in [255u8, 88, 0, 255] { gloss.pixels.push(v) } }
+    let start = m.pictures.len()
+    for p in [look, bumps, gloss] { m.pictures.push(image.jpeg_encode(p, 95)?) }
+    m.materials.push(model.Material { name: "claws", colour: [1.0, 1.0, 1.0, 1.0], rough: 1.0, metal: 0.0, picture: .Some(start), painted: [], normal: .Some(start + 1), bumps: 1.0, surface: .Some(start + 2), shuts: false, glow: [0.0, 0.0, 0.0], glow_picture: .None, skin: 0.0, thin: 0.0, thin_colour: [1.0, 1.0, 1.0], cut: 0.0 })
+    m.parts.push(move claws)
+}
+/// Turns round every triangle that looks the other way than its points do.
+priv fn outwards(mut p: model.Part) {
+    for t in 0..p.count / 3 {
+        let (a, b, c) = (corner(p, t * 3), corner(p, t * 3 + 1), corner(p, t * 3 + 2))
+        let n = spot(p, b).sub(spot(p, a)).cross(spot(p, c).sub(spot(p, a)))
+        let o = a * model.POINT
+        if n.dot(math.Vec3.new(number(p.points, o + 12), number(p.points, o + 16), number(p.points, o + 20))) < 0.0 { p.order.put_u32_le(t * 12 + 4, c.to_u32()); p.order.put_u32_le(t * 12 + 8, b.to_u32()) }
+    }
+}

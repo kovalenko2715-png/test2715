@@ -1,0 +1,603 @@
+/// Hangs a body on the bones of a free animal (library/parts/animals) and hands it that animal's moves.
+/// Names, order and turns of the bones stay, so every turn of a move means the same on the new body. Only where the joints lie is the body's own,
+/// so what a move shifts is made larger or smaller, and each leg is bent anew until it meets its foot.
+namespace weight
+
+/// Each bone that carries skin, and the joint it reaches to. An ear's and the tail's last one ends at the tip.
+priv const REACH: [(str, str); 22] = [
+    ("Back", "Torso"), ("Torso", "Torso2"), ("Torso2", "Torso3"), ("Torso3", "Neck1"), ("Neck1", "Neck2"), ("Neck2", "Neck3"), ("Neck3", "Head"), ("Head", "nose"),
+    ("FrontUpperLeg.L", "FrontLowerLeg.L"), ("FrontLowerLeg.L", "IKFrontLeg.L"), ("IKFrontLeg.L", "FF.L"),
+    ("FrontUpperLeg.R", "FrontLowerLeg.R"), ("FrontLowerLeg.R", "IKFrontLeg.R"), ("IKFrontLeg.R", "FF.R"),
+    ("BackLeg.L", "BackUpperLeg.L"), ("BackUpperLeg.L", "BackLowerLeg.L"), ("BackLowerLeg.L", "IKBackLeg.L"), ("IKBackLeg.L", "FFB.L"),
+    ("BackLeg.R", "BackUpperLeg.R"), ("BackUpperLeg.R", "BackLowerLeg.R"), ("BackLowerLeg.R", "IKBackLeg.R"), ("IKBackLeg.R", "FFB.R"),
+]
+priv const CHAINS: [(str, str, str, str); 4] = [
+    ("", "FrontUpperLeg.L", "FrontLowerLeg.L", "IKFrontLeg.L"), ("", "FrontUpperLeg.R", "FrontLowerLeg.R", "IKFrontLeg.R"),
+    ("BackLeg.L", "BackUpperLeg.L", "BackLowerLeg.L", "IKBackLeg.L"), ("BackLeg.R", "BackUpperLeg.R", "BackLowerLeg.R", "IKBackLeg.R"),
+]
+
+pub fn known(m: model.Model, name: str) -> u64 fails { Unknown } { m.bone(name) ?? fail Unknown { name: name.clone() } }
+/// Moved and made larger: its back `back` metres high, its soles on the ground, its middle where the rig has its own.
+priv fn sized(mut m: model.Model, f: Four, rig: Four, low: f64, back: f64) {
+    let k = back / f.tall
+    let aim = (rig.front() + rig.back()) * 0.5 * back / rig.tall
+    let shift = sinew.v(-f.mid * k, -low * k, aim - (f.front() + f.back()) * 0.5 * k)
+    let all = math.Mat4.from_rotation_translation(math.Quat.IDENTITY, math.Vec3.new(shift.x.to_f32(), shift.y.to_f32(), shift.z.to_f32())).mul(math.Mat4.from_scale(math.Vec3.splat(k.to_f32())))
+    baked(mut m, all)
+}
+/// Every part's points moved for good, and nothing lies elsewhere than it says.
+fn baked(mut m: model.Model, all: math.Mat4) {
+    for p in mut m.parts {
+        let lies = all.mul(p.lies)
+        let turn = p.lies
+        let low = math.Vec3.splat(1.0e30)
+        let high = math.Vec3.splat(-1.0e30)
+        for i in 0..p.points.len() / model.POINT {
+            let o = i * model.POINT
+            let v = lies.transform_point3(math.Vec3.new(number(p.points, o), number(p.points, o + 4), number(p.points, o + 8)))
+            let n = turn.transform_vector3(math.Vec3.new(number(p.points, o + 12), number(p.points, o + 16), number(p.points, o + 20)))
+            n = n.scale(1.0 / std.f32.max(n.length(), 0.000001))
+            for (at, x) in [(0u64, v.x), (4, v.y), (8, v.z), (12, n.x), (16, n.y), (20, n.z)] { p.points.put_u32_le(o + at, x.to_bits()) }
+            low = low.min(v)
+            high = high.max(v)
+        }
+        p.lies = math.Mat4.IDENTITY
+        p.low = low
+        p.high = high
+    }
+}
+
+priv fn lowest(s: Skin) -> f64 { let low = FAR; for i in 0..s.at.len() { if s.main[i] { low = low.min(s.at[i].y) } }; low }
+/// Where the joints of a model lie, and how they are turned, as it rests.
+fn joints(m: model.Model) -> Vec<sinew.V> {
+    let at: Vec<math.Mat4> = []
+    let bent: Vec<math.Mat4> = []
+    m.stand([b.rest for b in m.bones], mut at, mut bent)
+    [wide(a.transform_point3(math.Vec3.ZERO)) for a in at]
+}
+/// A height on the one leg as a height on the other.
+priv fn leg_high(y: f64, from: Four, to: Four, i: u64) -> f64 {
+    let k = to.tall / from.tall
+    let a = from.legs[i].top()
+    // long hair hides where a leg begins: it never counts for more than a sixth
+    let b = to.legs[i].top().max(a * k * 0.85).min(a * k * 1.15)
+    if y <= a { y / a * b } else { b + (y - a) * (to.tall - b) / (from.tall - a) }
+}
+
+/// A spot of the one neck as a spot of the other: from the muzzle to the eyes and from there to the chest, each by its share.
+priv fn neck_spot(p: sinew.V, from: Four, to: Four) -> sinew.V {
+    let k = to.tall / from.tall
+    let (whole, its_whole) = (to.neck.long(), from.neck.long())
+    let seen = to.eyes > 0.0 && from.eyes > 0.0 && to.eyes < whole * 0.7
+    let a = from.neck.nearest(p)
+    let (spot, way) = from.neck.spot(a)
+    let b = if !seen { a / its_whole * whole } else if a < from.eyes { a / from.eyes * to.eyes } else { to.eyes + (a - from.eyes) / (its_whole - from.eyes) * (whole - to.eyes) }
+    let (mine, my_way) = to.neck.spot(b)
+    let off = p.sub(spot)
+    // beside the line as far as there, turned as the line is
+    mine.add(sinew.v(0.0, my_way.z, -my_way.y).scale(off.dot(sinew.v(0.0, way.z, -way.y)) * k)).add(sinew.v(off.x * k, 0.0, 0.0))
+}
+
+/// An ear: from its tip down to where it grows out of the skull. side: 1 left, -1 right.
+priv fn Skin.ear(s: Skin, f: Four, head: sinew.V, long: f64, side: f64) -> Option<(sinew.V, sinew.V)> {
+    let tip = 0u64
+    let high: f64 = -FAR
+    for i in 0..s.at.len() {
+        let p = s.at[i]
+        if !s.main[i] || (p.x - f.mid) * side < long * 0.05 || (p.z - head.z).abs() > long * 0.7 || p.sub(head).long() > long * 2.0 { continue }
+        if p.y > high { high = p.y; tip = i }
+    }
+    if high < head.y { return .None }
+    let height: Vec<f64> = [p.y for p in s.at]
+    let step = long * 0.02
+    let last = Ring { long: 0.0, mid: s.at[tip] }
+    let y = high - step
+    let k = 0u64
+    while y > head.y - long * 0.3 {
+        let rings = s.rings(height, y)
+        if rings.is_empty() { break }
+        let next = rings[onward(rings, last)]
+        if (k > 3 && next.long > last.long * 1.35 + step) || (k > 0 && next.mid.sub(last.mid).long() > long * 0.12) { break }
+        last = next
+        y -= step
+        k += 1
+    }
+    if high - y < long * 0.22 || last.long > long * 1.6 { return .None }
+    .Some((last.mid, s.at[tip]))
+}
+
+/// The tip of an arm: of what hangs out of the chest on this side, the furthest from the shoulder by the way over the skin.
+priv fn Skin.hand(s: Skin, f: Four, shoulder: sinew.V, about: sinew.V, side: f64) -> Option<sinew.V> {
+    let start = 0u64
+    let near = FAR
+    for i in 0..s.at.len() { if s.main[i] { let d = s.at[i].sub(sinew.v(f.mid, f.trunk(f.front()).1, f.front())).long(); if d < near { near = d; start = i } } }
+    let away = s.walk([start.to_u32()])
+    let (best, far) = (0u64, 0.0f64)
+    for i in 0..s.at.len() {
+        let p = s.at[i]
+        if !s.main[i] || away[i] >= FAR || (p.x - f.mid) * side < f.tall * 0.02 || p.y > shoulder.y || p.sub(about).long() > f.tall * 0.4 { continue }
+        // not its thigh or knee
+        let leg = f.legs[if side > 0.0 { 2u64 } else { 3 }].at(p.y)
+        if p.z < leg.z + (f.front() - leg.z) * 0.4 { continue }
+        if away[i] > far { far = away[i]; best = i }
+    }
+    if far <= s.at[best].sub(s.at[start]).long() * 1.02 { return .None }
+    .Some(s.at[best])
+}
+
+/// body: any painted model of an animal that stands square. rig: one of library/parts/animals, with its moves. back: how high its back stands, in metres.
+pub fn stood_four(move body: model.Model, rig: model.Model, back: f64, dress: Dress) -> (model.Model, Vec<str>) fails { Unknown } {
+    let its = skin(rig, 0)
+    let was = joints(rig)
+    // one whose hands never touch the ground goes on two legs
+    let (hand, hip) = (was[known(rig, "IKFrontLeg.L")?], was[known(rig, "BackLeg.L")?])
+    let two = hand.y > hip.y * 0.3
+    let chest: f64 = if two { let shoulder = was[known(rig, "FrontUpperLeg.L")?].z; let ahead: f64 = -FAR; for i in 0..its.at.len() { if its.main[i] { ahead = ahead.max(its.at[i].z) } }; (shoulder - hip.z) / (ahead - hip.z) } else { 0.0 }
+    let from = its.stands_on(eyes_of(rig), chest)?
+    let first = skin(body, 0)
+    sized(mut body, first.stands_on(eyes_of(body), chest)?, from, lowest(first), back)
+    let net = skin(body, 0)
+    let to = net.stands_on(eyes_of(body), chest)?
+    let notes = to.notes.clone()
+    let k = to.tall / from.tall
+    let count = rig.bones.len()
+
+    let rest: Vec<sinew.V> = [p.scale(k) for p in was]
+    let (f0, b0, f1, b1) = (from.front(), from.back(), to.front(), to.back())
+    for i in 0..count {
+        let name = rig.bones[i].name.clone()
+        let p = was[i]
+        if name == "Back" || name.starts_with("Torso") {
+            let z = b1 + (p.z - b0) * (f1 - b1) / (f0 - b0)
+            let (l0, h0) = from.trunk(p.z)
+            let (l1, h1) = to.trunk(z)
+            if h0 - l0 < from.tall * 0.1 || h1 - l1 < to.tall * 0.1 { rest[i] = sinew.v(to.mid, p.y * k, z); continue }
+            rest[i] = sinew.v(to.mid, l1 + (p.y - l0) / (h0 - l0) * (h1 - l1), z)
+        } else if name.starts_with("Neck") || name == "Head" {
+            rest[i] = neck_spot(p, from, to)
+        } else if two && (name.starts_with("Front") || name.starts_with("IKFront") || name.starts_with("FF.")) {
+            // an arm hangs on the chest as theirs does
+            let ((l0, h0), (l1, h1)) = (from.trunk(f0), to.trunk(f1))
+            rest[i] = sinew.v(to.mid + p.x * k, l1 + (p.y - l0) / (h0 - l0) * (h1 - l1), f1 + (p.z - f0) * k)
+        } else if name.starts_with("Front") || name.starts_with("BackLeg") || name.starts_with("BackShoulder") || name.starts_with("BackUpper") || name.starts_with("BackLower") || name.starts_with("IK") || name.starts_with("FF") {
+            let hind = name.starts_with("Back") || name.starts_with("IKBack") || name.starts_with("FFB")
+            let leg = (if hind { 2u64 } else { 0 }) + (if name.ends_with(".R") { 1u64 } else { 0 })
+            let y = leg_high(p.y, from, to, leg)
+            let (a, b) = (from.legs[leg].at(p.y), to.legs[leg].at(y))
+            let off = p.sub(a)
+            rest[i] = sinew.v(b.x + off.x * k, y, b.z + off.z * k)
+        }
+    }
+    if two { for side in ["L", "R"] {
+        // and reaches to where its own hand is, if there is one
+        let (hand, elbow) = (known(rig, "IKFrontLeg.$side")?, known(rig, "FrontLowerLeg.$side")?)
+        let (shoulder, way) = (known(rig, "FrontUpperLeg.$side")?, if side == "L" { 1.0f64 } else { -1.0 })
+        if net.hand(to, rest[shoulder], rest[hand], way) is .Some(end) {
+            // the wrist lies as far from the finger tips as theirs
+            let tip = if its.hand(from, was[shoulder], was[hand], way) is .Some(theirs) { end.add(was[hand].sub(theirs).scale(k)) } else { end }
+            let by = tip.sub(rest[hand])
+            rest[hand] = tip
+            rest[elbow] = rest[elbow].add(by.scale(0.5))
+            let toe = known(rig, "FF.$side")?
+            rest[toe] = rest[toe].add(by)
+        } else { notes.push("no arm found on its ${if side == "L" { "left" } else { "right" }}") }
+    } }
+    let (head, skull) = (rest[known(rig, "Head")?], was[known(rig, "Head")?])
+    let long = head.sub(to.neck.at[0]).long()
+    let its_long = skull.sub(from.neck.at[0]).long()
+    let rods: Vec<Rod> = []
+    // the tail's joints share out the tail that is there
+    let tails: Vec<u64> = [i for i in 0..count if rig.bones[i].name.starts_with("Tail")]
+    if to.tail.at.len() > 0 {
+        let way: Vec<f64> = [0.0]
+        for i in 1..tails.len() { way.push(way[i - 1] + was[tails[i]].sub(was[tails[i - 1]]).long()) }
+        let end = way[way.len() - 1] * (1.0 + 1.0 / tails.len().to_f64())
+        let all = to.tail.long()
+        for i in 0..tails.len() { rest[tails[i]] = to.tail.spot(all * (1.0 - way[i] / end)).0 }
+        for i in 0..tails.len() { rods.push(Rod { bone: tails[i], from: rest[tails[i]], to: if i + 1 < tails.len() { rest[tails[i + 1]] } else { to.tail.at[0] } }) }
+    } else {
+        let (a, b) = (was[known(rig, "Back")?], rest[known(rig, "Back")?])
+        for i in tails { rest[i] = b.add(was[i].sub(a).scale(k)) }
+    }
+    for (side, way) in [(".L", 1.0f64), (".R", -1.0)] {
+        let ears: Vec<u64> = [i for i in 0..count if rig.bones[i].name.starts_with("Ear") && rig.bones[i].name.ends_with(side)]
+        for i in ears { rest[i] = head.add(was[i].sub(skull).scale(long / its_long)) }
+        if ears.is_empty() { continue }
+        let .Some((root, tip)) = net.ear(to, head, long, way) else { notes.push("no ear found on its ${if way > 0.0 { "left" } else { "right" }}"); continue }
+        let n = ears.len().to_f64()
+        for i in 0..ears.len() { rest[ears[i]] = mix(root, tip, i.to_f64() / n) }
+        for i in 0..ears.len() { rods.push(Rod { bone: ears[i], from: rest[ears[i]], to: if i + 1 < ears.len() { rest[ears[i + 1]] } else { tip } }) }
+    }
+    for (name, next) in REACH {
+        let i = known(rig, name)?
+        let from_ = rest[i]
+        // a thigh takes the skin of the leg and not half the belly with it: its line begins only a little over where the leg comes out of the trunk
+        if (name.starts_with("FrontUpper") && !two) || name.starts_with("BackLeg") {
+            let leg = (if name.starts_with("Back") { 2u64 } else { 0 }) + (if name.ends_with(".R") { 1u64 } else { 0 })
+            let foot = rest[known(rig, next)?]
+            let high = (to.legs[leg].top().max(to.tall * 0.35) + to.tall * 0.08).max(foot.y + to.tall * 0.04)
+            if from_.y > high { from_ = mix(from_, foot, (from_.y - high) / (from_.y - foot.y)) }
+        }
+        rods.push(Rod { bone: i, from: from_, to: if next == "nose" { mix(head, to.neck.at[0], 0.9) } else { rest[known(rig, next)?] } })
+        // ribs: the belly hangs on the back over it
+        if name != "Back" && !name.starts_with("Torso") { continue }
+        for u in [0.0f64, 0.33, 0.67] {
+            let p = mix(rest[i], rest[known(rig, next)?], u)
+            let (belly, _) = to.trunk(p.z)
+            let deep = belly + (p.y - belly) * 0.15
+            for side in [-0.5f64, 0.5] { rods.push(Rod { bone: i, from: p, to: sinew.v(p.x + side * to.legs[2].at(FAR).x.abs(), deep, p.z) }) }
+        }
+    }
+    // toes
+    for (name, i) in [("FF.L", 0u64), ("FF.R", 1), ("FFB.L", 2), ("FFB.R", 3)] {
+        let p = rest[known(rig, name)?]
+        if two && i < 2 { rods.push(Rod { bone: known(rig, name)?, from: p, to: p.add(sinew.v(0.0, -0.02, 0.03).scale(to.tall)) }); continue }
+        let sole = to.legs[i].rings[0]
+        rods.push(Rod { bone: known(rig, name)?, from: p, to: sinew.v(p.x, p.y * 0.5, sole.mid.z + sole.long / 9.0) })
+    }
+    let shares = net.shares(rods)
+    shares.unmane(net, rods, rig)
+    // a skull doesn't bend, and its eyes don't slide in it
+    let at_head = to.neck.nearest(head)
+    let head_bone = known(rig, "Head")?
+    let kin: Vec<u64> = [head_bone, known(rig, "Neck3")?, known(rig, "Neck2")?]
+    let ears: Vec<u64> = [i for i in 0..count if rig.bones[i].name.starts_with("Ear")]
+    let horn = net.horns(to.neck, at_head, to.tall)
+    for i in 0..net.at.len() {
+        let mine: f64 = 0.0
+        let ear: f64 = 0.0
+        for j in 0u64..4 {
+            if kin.contains(shares.bone[i * 4 + j]) { mine += shares.much[i * 4 + j] }
+            if ears.contains(shares.bone[i * 4 + j]) { ear += shares.much[i * 4 + j] }
+        }
+        let hard = fade(-to.neck.nearest(net.at[i]) / at_head, -1.0, -0.8) * fade(mine + ear, 0.3, 0.5) * (1.0 - fade(ear, 0.3, 0.8))
+        if hard <= 0.0 { continue }
+        let slot = 0u64
+        for j in 1u64..4 { if shares.much[i * 4 + j] < shares.much[i * 4 + slot] { slot = j } }
+        for j in 0u64..4 { if shares.bone[i * 4 + j] == head_bone && shares.much[i * 4 + j] > 0.0 { slot = j } }
+        shares.bone[i * 4 + slot] = head_bone
+        for j in 0u64..4 { shares.much[i * 4 + j] = shares.much[i * 4 + j] * (1.0 - hard) + if j == slot { hard } else { 0.0 } }
+    }
+    // nor does a horn, however far it bends back over the neck
+    for i in 0..net.at.len() {
+        if horn[i] <= 0.0 { continue }
+        let ear: f64 = 0.0
+        for j in 0u64..4 { if ears.contains(shares.bone[i * 4 + j]) { ear += shares.much[i * 4 + j] } }
+        let hard = horn[i] * (1.0 - fade(ear, 0.3, 0.8))
+        let slot = 0u64
+        for j in 1u64..4 { if shares.much[i * 4 + j] < shares.much[i * 4 + slot] { slot = j } }
+        for j in 0u64..4 { if shares.bone[i * 4 + j] == head_bone && shares.much[i * 4 + j] > 0.0 { slot = j } }
+        shares.bone[i * 4 + slot] = head_bone
+        for j in 0u64..4 { shares.much[i * 4 + j] = shares.much[i * 4 + j] * (1.0 - hard) + if j == slot { hard } else { 0.0 } }
+    }
+    if dress.plates { shares.plated(SEAM) }
+
+    let parts = clad(body, net, shares, rig, head_bone, dress)?
+    let bones = boned(rig, rest)
+    // how each is turned, as seen from outside
+    let faces: Vec<sinew.M> = []
+    for i in 0..count { let own = turn_of(rig.bones[i].rest.turn); faces.push(match rig.bones[i].up { .Some(u) => faces[u].mul(own), .None => own }) }
+    let m = model.Model { bones, parts, materials: body.materials.clone(), pictures: body.pictures.clone(), moves: [] }
+    m.moves = taught(m, rig, k, from, to)?
+    // the rig's feet hang on nothing. Here every leg has met its foot, so the foot hangs on the leg: the body is one tree, and can be thrown, lifted or flown as one
+    for (_a, _b, last, foot) in CHAINS {
+        let (l, f) = (known(m, last)?, known(m, foot)?)
+        m.bones[f].up = .Some(l)
+        m.bones[f].rest = model.Stand { turn: quat(undone(faces[l]).mul(faces[f])), at: narrow(undone(faces[l]).of(rest[f].sub(rest[l]))) }
+    }
+    (m, notes)
+}
+/// How far a spot is from a rod.
+fn Rod.off(r: Rod, p: sinew.V) -> f64 {
+    let d = r.to.sub(r.from)
+    let u = (p.sub(r.from).dot(d) / d.dot(d).max(0.000000000001)).max(0.0).min(1.0)
+    p.sub(r.from.add(d.scale(u))).long()
+}
+/// An ear stands on a thick mane and would take it along down to the shoulders. What is farther from it than it is long goes with neck and back.
+fn Shares.unmane(mut shares: Shares, net: Skin, rods: Vec<Rod>, rig: model.Model) {
+    let ears: Vec<Rod> = [r.clone() for r in rods if rig.bones[r.bone].name.starts_with("Ear")]
+    if ears.is_empty() { return }
+    let spine: Vec<Rod> = [r.clone() for r in rods if rig.bones[r.bone].name.starts_with("Neck") || rig.bones[r.bone].name.starts_with("Torso")]
+    // both ears are as long
+    let long: f64 = 0.0
+    for r in ears { long += r.to.sub(r.from).long() }
+    for side in [".L", ".R"] { if ears.find_index({ r => rig.bones[r.bone].name.ends_with(side) }) is .None { long *= 2.0 } }
+    long *= 0.5
+    for i in 0..net.at.len() {
+        let much: f64 = 0.0
+        for j in 0u64..4 { if rig.bones[shares.bone[i * 4 + j]].name.starts_with("Ear") { much += shares.much[i * 4 + j] } }
+        if much <= 0.0 { continue }
+        let near = FAR
+        for r in ears { near = near.min(r.off(net.at[i])) }
+        let gone = fade(near / long, 0.7, 1.1)
+        if gone <= 0.0 { continue }
+        // the two nearest stretches of neck and back share it
+        let (a, b, da, db) = (0u64, 0u64, FAR, FAR)
+        for r in spine {
+            let d = r.off(net.at[i])
+            if r.bone == a && da < FAR { da = da.min(d); continue }
+            if d < da { if da < FAR { b = a; db = da }; a = r.bone; da = d } else if r.bone != a && d < db { b = r.bone; db = d }
+        }
+        for j in 0u64..4 { if rig.bones[shares.bone[i * 4 + j]].name.starts_with("Ear") { shares.much[i * 4 + j] = shares.much[i * 4 + j] * (1.0 - gone) } }
+        let (wa, wb) = (1.0 / da.max(0.000001).pow(4.0), if db < FAR { 1.0 / db.max(0.000001).pow(4.0) } else { 0.0 })
+        for (bone, part) in [(a, wa / (wa + wb)), (b, wb / (wa + wb))] {
+            if part <= 0.0 { continue }
+            let slot = 0u64
+            for j in 1u64..4 { if shares.much[i * 4 + j] < shares.much[i * 4 + slot] { slot = j } }
+            for j in 0u64..4 { if shares.bone[i * 4 + j] == bone { slot = j } }
+            if shares.bone[i * 4 + slot] != bone { shares.bone[i * 4 + slot] = bone; shares.much[i * 4 + slot] = 0.0 }
+            shares.much[i * 4 + slot] += much * gone * part
+        }
+        let all: f64 = 0.0
+        for j in 0u64..4 { all += shares.much[i * 4 + j] }
+        for j in 0u64..4 { shares.much[i * 4 + j] = shares.much[i * 4 + j] / all }
+    }
+}
+/// How much of each point is a horn, an antler or the like. Going back from the muzzle along the skin, a horn is a way that ends by itself, and it leaves the rest before the neck does.
+/// to_head: how far along the line of head and neck, from the muzzle, the head's joint is. tall: how high the back is.
+fn Skin.horns(s: Skin, neck: Ridge, to_head: f64, tall: f64) -> Vec<f64> {
+    let out: Vec<f64> = Vec.filled(s.at.len(), 0.0)
+    let (nose, near) = (0u64, FAR)
+    for i in 0..s.at.len() { if s.main[i] { let d = s.at[i].sub(neck.at[0]).long(); if d < near { near = d; nose = i } } }
+    let floor = FAR
+    for p in s.at { floor = floor.min(p.y) }
+    let far = s.walk([nose.to_u32()])
+    let order: Vec<u64> = [i for i in 0..s.at.len() if s.main[i] && far[i] < FAR]
+    order.sort_by({ a, b => if far[a] > far[b] { std.Ordering.Less } else if far[a] < far[b] { std.Ordering.Greater } else { std.Ordering.Equal } })
+    if order.is_empty() { return out }
+    // from the far ends forward: what hangs together so far. The run with the farthest point of all is the body, and whatever grows on to it is an end of its own
+    let run: Vec<u64> = Vec.filled(s.at.len(), 0)
+    let runs: Vec<Vec<u64>> = [[]]
+    let roots: Vec<(u64, f64)> = []
+    for p in order {
+        let own = 0u64
+        for e in s.first[p]..s.first[p + 1] {
+            let q = run[s.next[e].to_u64()]
+            if q == 0 || q == own { continue }
+            if own == 0 { own = q; continue }
+            // the older one, with the farther end, goes on
+            let (stays, goes) = if own < q { (own, q) } else { (q, own) }
+            let base = far[p]
+            let long = far[runs[goes][0]] - base
+            // horns leave the line of head and neck in its first half, legs and arms where it ends or later. Under a large head that isn't sure, but a leg's end is low
+            if stays == 1 && long > tall * 0.04 && neck.nearest(s.at[p]) < neck.long() * 0.65 && s.at[runs[goes][0]].y > floor + tall * 0.6 {
+                for k in runs[goes] { out[k] = out[k].max(fade(far[k] - base, 0.0, tall * 0.04)) }
+                roots.push((p, s.girth(runs[goes], far, base + tall * 0.03)))
+            }
+            let moved = std.mem.take(mut runs[goes])
+            for k in moved { run[k] = stays; runs[stays].push(k) }
+            own = stays
+        }
+        if own == 0 { own = runs.len(); runs.push([]) }
+        run[p] = own
+        runs[own].push(p)
+    }
+    // one that lies against the mane has grown together with it there: from its free end the shortest way to the muzzle runs along it, and as far round as it is thick all of it is horn
+    for (root, half) in roots {
+        let way: Vec<u32> = [root.to_u32()]
+        let p = root
+        while neck.nearest(s.at[p]) > to_head * 0.8 {
+            let (next, least) = (p, far[p])
+            for e in s.first[p]..s.first[p + 1] { let q = s.next[e].to_u64(); let d = far[q] + s.at[p].sub(s.at[q]).long(); if far[q] < far[p] && d < least + 0.000001 { least = d; next = q } }
+            if next == p { break }
+            p = next
+            way.push(p.to_u32())
+        }
+        let beside = s.walk(way)
+        for i in 0..out.len() { if beside[i] < half * 1.2 { out[i] = out[i].max(1.0 - fade(beside[i], half * 0.9, half * 1.2)) } }
+    }
+    out
+}
+/// Half once around a horn where its free end begins.
+fn Skin.girth(s: Skin, end: Vec<u64>, far: Vec<f64>, below: f64) -> f64 {
+    let ring: Vec<u64> = [k for k in end if far[k] < below]
+    if ring.is_empty() { return 0.0 }
+    let mid = sinew.V {}
+    for k in ring { mid = mid.add(s.at[k].scale(1.0 / ring.len().to_f64())) }
+    let sum: f64 = 0.0
+    for k in ring { sum += s.at[k].sub(mid).long() }
+    sum / ring.len().to_f64() * std.f64.PI
+}
+/// Its parts, each point on the bones it goes with. The eyes sit in the head.
+fn clad(body: model.Model, net: Skin, shares: Shares, rig: model.Model, head_bone: u64, dress: Dress) -> Vec<model.Part> fails { Unknown } {
+    let parts: Vec<model.Part> = []
+    let base = 0u64
+    for p in body.parts {
+        let held: Option<u64> = if p.name.starts_with("eye") { .Some(head_bone) } else { .None }
+        for (name, on) in dress.stiff { if name == p.name { held = .Some(known(rig, on)?) } }
+        let points = p.points.clone()
+        for i in 0..p.points.len() / model.POINT {
+            let at = net.of[base + i].to_u64()
+            let o = i * model.POINT
+            let left = 255u64
+            for j in 0u64..4 {
+                let (b, w) = (shares.bone[at * 4 + j], shares.much[at * 4 + j])
+                if held is .Some(h) { b = h; w = if j == 0 { 1.0 } else { 0.0 } }
+                let byte = (w * 255.0).round().min(left.to_f64()).to_u64()
+                left -= byte
+                points[o + 32 + j] = b.to_u8()
+                points[o + 36 + j] = byte.to_u8()
+            }
+            points[o + 36] = (points[o + 36].to_u64() + left).to_u8()
+        }
+        base += p.points.len() / model.POINT
+        parts.push(model.Part { name: p.name.clone(), points, order: p.order.clone(), count: p.count, material: p.material, bends: true, on: .None, lies: math.Mat4.IDENTITY, low: p.low, high: p.high })
+    }
+    parts
+}
+/// The rig's bones with their joints at `rest`, turned as they were.
+fn boned(rig: model.Model, rest: Vec<sinew.V>) -> Vec<model.Bone> {
+    let faces: Vec<sinew.M> = []
+    let bones: Vec<model.Bone> = []
+    for i in 0..rig.bones.len() {
+        let own = turn_of(rig.bones[i].rest.turn)
+        faces.push(match rig.bones[i].up { .Some(u) => faces[u].mul(own), .None => own })
+        let place = rest[i]
+        let at = match rig.bones[i].up { .Some(u) => undone(faces[u]).of(place.sub(rest[u])), .None => place }
+        let all = math.Mat4.from_rotation_translation(quat(faces[i]), narrow(place))
+        bones.push(model.Bone { name: rig.bones[i].name.clone(), up: rig.bones[i].up, rest: model.Stand { turn: rig.bones[i].rest.turn, at: narrow(at) }, undo: all.try_inverse() ?? math.Mat4.IDENTITY })
+    }
+    bones
+}
+fn narrow(p: sinew.V) -> math.Vec3 { math.Vec3.new(p.x.to_f32(), p.y.to_f32(), p.z.to_f32()) }
+
+/// A sparse look at the skin of the trunk, for how near it comes to the ground: legs and feet left out.
+priv fn trunk_skin(m: model.Model) -> Vec<(math.Vec3, [u64; 4], [f32; 4])> {
+    let out: Vec<(math.Vec3, [u64; 4], [f32; 4])> = []
+    let all = 0u64
+    for p in m.parts { all += p.points.len() / model.POINT }
+    let every = all / 4000 + 1
+    for p in m.parts {
+        if !p.bends { continue }
+        let i = 0u64
+        while i < p.points.len() / model.POINT {
+            let o = i * model.POINT
+            i += every
+            let (b, w) = ([0u64, 0, 0, 0], [0.0f32, 0.0, 0.0, 0.0])
+            let limb: f32 = 0.0
+            for j in 0u64..4 {
+                b[j] = p.points[o + 32 + j].to_u64()
+                w[j] = p.points[o + 36 + j].to_f32() / 255.0
+                let name = m.bones[b[j]].name.clone()
+                if name.starts_with("IK") || name.starts_with("FF") || name.starts_with("Front") || name.starts_with("BackL") || name.starts_with("BackU") || name.starts_with("Tail") || name.starts_with("Neck") || name.starts_with("Ear") || name == "Head" { limb += w[j] }
+            }
+            if limb < 0.3 { out.push((p.lies.transform_point3(math.Vec3.new(number(p.points, o), number(p.points, o + 4), number(p.points, o + 8))), b, w)) }
+        }
+    }
+    out
+}
+priv fn lowest_of(skin: Vec<(math.Vec3, [u64; 4], [f32; 4])>, bent: Vec<math.Mat4>) -> f32 {
+    let low: f32 = 1.0e9
+    for (p, b, w) in skin {
+        let y: f32 = 0.0
+        for j in 0u64..4 { if w[j] > 0.0 { y += w[j] * bent[b[j]].transform_point3(p).y } }
+        low = std.f32.min(low, y)
+    }
+    low
+}
+
+/// What it can strike with: its head on its neck. A hunter bites, and one that butts in its own moves swings its forehead.
+pub fn head_first(m: model.Model, kilos: f32) -> model.Attack {
+    let butts = false
+    for mv in m.moves { if mv.name.starts_with("Attack_Headbutt") { butts = true } }
+    model.Attack { kilos, parts: [model.Strike { from: "Neck1", to: "Head", kilos: kilos * 0.1, does: [if butts { "whip" } else { "bite" }] }] }
+}
+
+priv fn on_foot(chains: Vec<(Vec<u64>, u64)>, bone: u64) -> bool { for c in chains { if c.1 == bone { return true } }; false }
+/// How a bone is turned, as seen from outside.
+priv fn turn_in(m: model.Model, now: Vec<model.Stand>, bone: u64) -> math.Quat {
+    let q = now[bone].turn
+    let next = m.bones[bone].up
+    loop {
+        let .Some(u) = next else { return q }
+        q = now[u].turn.mul(q)
+        next = m.bones[u].up
+    }
+}
+
+priv const RATE: f32 = 30.0
+/// The rig's moves, told for this body.
+priv fn taught(m: model.Model, rig: model.Model, k: f64, from: Four, to: Four) -> Vec<model.Move> fails { Unknown } {
+    let body = known(rig, "Body")?
+    let (here, there) = (joints(m), joints(rig))
+    let chains: Vec<(Vec<u64>, u64)> = []
+    for (a, b, c, foot) in CHAINS {
+        let up: Vec<u64> = if a == "" { [] } else { [known(rig, a)?] }
+        up.push(known(rig, b)?)
+        up.push(known(rig, c)?)
+        chains.push((up, known(rig, foot)?))
+    }
+    let necks = [known(rig, "Neck1")?, known(rig, "Neck2")?, known(rig, "Neck3")?]
+    let head = known(rig, "Head")?
+    // in the resting body: the ankle as the bone over it sees it, and the muzzle as the head does
+    let ankle: Vec<math.Vec3> = [m.bones[c.0[c.0.len() - 1]].undo.transform_point3(narrow(here[c.1])) for c in chains]
+    let (nose, its_nose) = (m.bones[head].undo.transform_point3(narrow(to.neck.at[0])), rig.bones[head].undo.transform_point3(narrow(from.neck.at[0])))
+    let (mine, its) = (trunk_skin(m), trunk_skin(rig))
+    let grown = k.to_f32()
+    let tall = from.tall.to_f32()
+    let out: Vec<model.Move> = []
+    for n in 0..rig.moves.len() {
+        let mv = rig.moves[n].clone()
+        // what is shifted, in the bone's own space, which has the same turn in both
+        for t in mut mv.tracks {
+            if t.places.len() == 0 { continue }
+            let (a, b) = (rig.bones[t.bone].rest.at, m.bones[t.bone].rest.at)
+            t.places = [b.add(p.sub(a).scale(grown)) for p in t.places]
+        }
+        let steps = std.num.max((mv.seconds * RATE).round().to_u64(), 1)
+        let times: Vec<f32> = [mv.seconds * i.to_f32() / steps.to_f32() for i in 0..steps + 1]
+        let bends: Vec<u64> = necks.to_vec()
+        for c in chains { for b in c.0 { bends.push(b) } }
+        let turns: Vec<Vec<math.Quat>> = [[] for _b in bends]
+        let feet: Vec<Vec<math.Quat>> = [[] for _c in chains]
+        let places: Vec<math.Vec3> = []
+        let still = mv.clone()
+        still.loops = false
+        let old = rig.moves[n].clone()
+        old.loops = false
+        for t in times {
+            let now: Vec<model.Stand> = [b.rest for b in m.bones]
+            still.pose(t, mut now)
+            let its_now: Vec<model.Stand> = [b.rest for b in rig.bones]
+            old.pose(t, mut its_now)
+            let (at, bent, its_at, its_bent): (Vec<math.Mat4>, Vec<math.Mat4>, Vec<math.Mat4>, Vec<math.Mat4>) = ([], [], [], [])
+            rig.stand(its_now, mut its_at, mut its_bent)
+            m.stand(now, mut at, mut bent)
+            // where the animal's trunk comes down to the ground this one's does too, however fat it is
+            let low = lowest_of(its, its_bent)
+            let near = 1.0 - fade((low / tall).to_f64(), 0.03, 0.25).to_f32()
+            if near > 0.0 {
+                now[body].at.y += (low * grown - lowest_of(mine, bent)) * near
+                m.stand(now, mut at, mut bent)
+            }
+            places.push(now[body].at)
+            // and where it puts its muzzle to the ground, so does this one
+            let aim = its_at[head].transform_point3(its_nose).y * grown
+            let reach = (1.0 - fade((aim / (tall * grown)).to_f64(), 0.12, 0.45)).to_f32()
+            if reach > 0.0 && near < 0.5 {
+                for _i in 0u64..12 {
+                    let tip = at[head].transform_point3(nose)
+                    let miss = (aim - tip.y) * reach
+                    if std.f32.abs(miss) < 0.003 { break }
+                    // how much the muzzle rises for a small nod of all three
+                    let rises: f32 = 0.0
+                    let axis = math.Vec3.new(1.0, 0.0, 0.0)
+                    for b in necks { rises += axis.cross(tip.sub(at[b].transform_point3(math.Vec3.ZERO))).y }
+                    if std.f32.abs(rises) < 0.01 { break }
+                    // a neck too short for it reaches down and ahead, it doesn't curl in between the front legs
+                    let from = at[necks[0]].transform_point3(math.Vec3.ZERO)
+                    if miss < 0.0 && tip.z - from.z < (from.y - tip.y) * 0.45 { break }
+                    let by = std.f32.max(-0.12, std.f32.min(0.12, miss / rises))
+                    for b in necks { m.turn(mut now, b, math.Quat.from_axis_angle(axis, by)) }
+                    m.stand(now, mut at, mut bent)
+                    reach = 1.0
+                    aim = tip.y + miss
+                }
+            }
+            for c in 0..chains.len() {
+                let last = chains[c].0[chains[c].0.len() - 1]
+                for _i in 0u64..24 {
+                    let goal = at[chains[c].1].transform_point3(math.Vec3.ZERO)
+                    if at[last].transform_point3(ankle[c]).distance(goal) < 0.0008 { break }
+                    let i = chains[c].0.len()
+                    while i > 0 {
+                        i -= 1
+                        let b = chains[c].0[i]
+                        let from = at[b].transform_point3(math.Vec3.ZERO)
+                        let turn = math.Quat.IDENTITY.slerp(quat(arc(wide(at[last].transform_point3(ankle[c]).sub(from)), wide(goal.sub(from)))), 0.7)
+                        m.turn(mut now, b, turn)
+                        m.stand(now, mut at, mut bent)
+                    }
+                }
+            }
+            for b in 0..bends.len() { turns[b].push(now[bends[b]].turn) }
+            for c in 0..chains.len() { feet[c].push(turn_in(m, now, chains[c].0[chains[c].0.len() - 1]).conjugate().mul(turn_in(m, now, chains[c].1))) }
+        }
+        mv.tracks = [t.clone() for t in mv.tracks if !(bends.contains(t.bone) && t.turns.len() > 0) && !(t.bone == body && t.places.len() > 0) && !on_foot(chains, t.bone)]
+        mv.tracks.push(model.Track { bone: body, turns: [], places, times: times.clone() })
+        for b in 0..bends.len() { mv.tracks.push(model.Track { bone: bends[b], turns: turns[b].clone(), places: [], times: times.clone() }) }
+        for c in 0..chains.len() { mv.tracks.push(model.Track { bone: chains[c].1, turns: feet[c].clone(), places: [], times: times.clone() }) }
+        out.push(mv)
+    }
+    out
+}

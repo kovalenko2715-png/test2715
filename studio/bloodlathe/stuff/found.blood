@@ -1,0 +1,193 @@
+/// Finds which stuff each dot of a sheet is made of: by its colour, by where on the body it lies, and by what lies round it.
+namespace stuff
+
+const NONE: u32 = 4294967295
+/// So much the wrong place counts beside a wrong colour. Black and white are 45 apart, steel and brown leather about 20.
+const ELSEWHERE: f32 = 45.0
+/// So much it counts to be twice as dark: a fold in a red cloak is still red cloak, but black isn't white in the dark.
+const SHADE: f32 = 20.0
+/// So often the colours are asked for again with what was found.
+const LAST: u64 = 4
+
+fn corner(p: model.Part, k: u64) -> u64 { std.bytes.load_u32_le(p.order, k * 4).to_u64() }
+fn num(p: model.Part, i: u64, k: u64) -> f32 { std.f32.from_bits(std.bytes.load_u32_le(p.points, i * model.POINT + k)) }
+fn spot(p: model.Part, i: u64) -> math.Vec3 { math.Vec3.new(num(p, i, 0), num(p, i, 4), num(p, i, 8)) }
+fn faces(p: model.Part, i: u64) -> math.Vec3 { math.Vec3.new(num(p, i, 12), num(p, i, 16), num(p, i, 20)) }
+fn uv(p: model.Part, i: u64) -> math.Vec2 { math.Vec2.new(num(p, i, 24), num(p, i, 28)) }
+
+/// Every dot of a sheet: whose triangle covers it, and how much each of its corners counts there.
+pub struct Sheet {
+    pub w: u64
+    pub h: u64
+    /// the triangle at each dot, NONE for nobody
+    pub owner: Vec<u32>
+    pub shares: Vec<math.Vec3>
+    /// the corners of each triangle, three to one, as numbers of points
+    pub tri: Vec<u32>
+    /// where each point is, all parts one after the other; points at one spot have the same number in `same`
+    pub at: Vec<math.Vec3>
+    pub up: Vec<math.Vec3>
+    pub same: Vec<u32>
+    pub spots: u64
+    /// where the points of each part begin
+    pub first: Vec<(u64, u64)>
+}
+
+/// which: the parts that wear this sheet. Where two lie on one dot, as left and right hands do, the first counts.
+pub fn Sheet.of(m: model.Model, which: Vec<u64>, w: u64, h: u64) -> Sheet {
+    let s = Sheet { w, h, owner: Vec.filled(w * h, NONE), shares: Vec.filled(w * h, math.Vec3.ZERO), tri: [], at: [], up: [], same: [], spots: 0, first: [] }
+    let uvs: Vec<math.Vec2> = []
+    let seen: Map<(u32, u32, u32), u32> = Map.new()
+    for k in which {
+        let p: view model.Part = m.parts[k]
+        let first = s.at.len()
+        s.first.push((k, first))
+        for i in 0..p.points.len() / model.POINT {
+            let a = spot(p, i)
+            let key = (a.x.to_bits(), a.y.to_bits(), a.z.to_bits())
+            let id = seen.lookup(key) ?? seen.len().to_u32()
+            seen.insert(key, id)
+            s.same.push(id)
+            s.at.push(a)
+            s.up.push(faces(p, i))
+            let u = uv(p, i)
+            uvs.push(math.Vec2.new(u.x * w.to_f32(), u.y * h.to_f32()))
+        }
+        for t in 0..p.count { s.tri.push((first + corner(p, t)).to_u32()) }
+    }
+    s.spots = seen.len()
+    let (right, low) = (w.to_f32() - 1.0, h.to_f32() - 1.0)
+    for t in 0..s.tri.len() / 3 {
+        let (a, b, c) = (uvs[s.tri[t * 3].to_u64()], uvs[s.tri[t * 3 + 1].to_u64()], uvs[s.tri[t * 3 + 2].to_u64()])
+        let all = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)
+        if all.abs() < 1.0e-9 { continue }
+        let (x0, x1) = ((a.x.min(b.x).min(c.x) - 1.0).max(0.0).min(right).to_u64(), (a.x.max(b.x).max(c.x) + 1.0).max(0.0).min(right).to_u64())
+        let (y0, y1) = ((a.y.min(b.y).min(c.y) - 1.0).max(0.0).min(low).to_u64(), (a.y.max(b.y).max(c.y) + 1.0).max(0.0).min(low).to_u64())
+        for y in y0..=y1 { for x in x0..=x1 {
+            let i = y * w + x
+            if s.owner[i] != NONE { continue }
+            let (px, py) = (x.to_f32() + 0.5, y.to_f32() + 0.5)
+            let wb = ((px - a.x) * (c.y - a.y) - (c.x - a.x) * (py - a.y)) / all
+            let wc = ((b.x - a.x) * (py - a.y) - (px - a.x) * (b.y - a.y)) / all
+            let wa = 1.0 - wb - wc
+            if wa < -0.0001 || wb < -0.0001 || wc < -0.0001 { continue }
+            s.owner[i] = t.to_u32()
+            s.shares[i] = math.Vec3.new(wa, wb, wc)
+        } }
+    }
+    s
+}
+/// A value that every point has, at one dot.
+pub fn Sheet.between(s: Sheet, each: Vec<f32>, i: u64) -> f32 {
+    let t = s.owner[i].to_u64() * 3
+    let w = s.shares[i]
+    each[s.tri[t].to_u64()] * w.x + each[s.tri[t + 1].to_u64()] * w.y + each[s.tri[t + 2].to_u64()] * w.z
+}
+/// The middle of what lies within `far` dots, of the dots that are on.
+pub fn Sheet.soft(s: Sheet, v: Vec<f32>, far: u64) -> Vec<f32> {
+    let (sum, many) = (v.clone(), [if o == NONE { 0.0f32 } else { 1.0f32 } for o in s.owner])
+    for i in 0..sum.len() { if s.owner[i] == NONE { sum[i] = 0.0 } }
+    for down in [false, true] {
+        let (a, b) = (sum.clone(), many.clone())
+        let (lines, n) = if down { (s.w, s.h) } else { (s.h, s.w) }
+        for line in 0..lines {
+            let (x, k) = (0.0f32, 0.0f32)
+            let (base, step) = if down { (line, s.w) } else { (line * s.w, 1u64) }
+            for i in 0..std.num.min(far, n) { x += a[base + i * step]; k += b[base + i * step] }
+            for i in 0..n {
+                if i + far < n { x += a[base + (i + far) * step]; k += b[base + (i + far) * step] }
+                if i > far { x -= a[base + (i - far - 1) * step]; k -= b[base + (i - far - 1) * step] }
+                sum[base + i * step] = x
+                many[base + i * step] = k
+            }
+        }
+    }
+    [if many[i] > 0.5 { sum[i] / many[i] } else { 0.0 } for i in 0..sum.len()]
+}
+
+/// How much of each stuff is at each dot, all of them together 1; nothing where nobody is.
+/// hue: the colour of each dot, as `lab` has it. want: the colour of each stuff, moved a little to what was really painted. off: for each stuff and each point, 0 if it may be there, 1 if not.
+pub fn Sheet.sorted(s: Sheet, hue: Vec<math.Vec3>, mut want: Vec<math.Vec3>, off: Vec<Vec<f32>>) -> Vec<Vec<f32>> {
+    let (kinds, n) = (want.len(), s.owner.len())
+    let told = want.clone()
+    let out: Vec<Vec<f32>> = []
+    let least = ELSEWHERE * 0.5
+    let (x, y, z) = (s.soft([h.x for h in hue], 1), s.soft([h.y for h in hue], 1), s.soft([h.z for h in hue], 1))
+    let own = [math.Vec3.new(x[i], y[i], z[i]) for i in 0..n]
+    let round = s.round(hue)
+    for turn in 0u64..=LAST {
+        out = [s.misses(own, round, want[k], off[k]) for k in 0..kinds]
+        let sums: Vec<math.Vec3> = Vec.filled(kinds, math.Vec3.ZERO)
+        let many: Vec<f32> = Vec.filled(kinds, 0.0)
+        for i in 0..n {
+            if s.owner[i] == NONE { continue }
+            let (best, low) = (0u64, 1.0e9f32)
+            for k in 0..kinds { if out[k][i] < low { low = out[k][i]; best = k } }
+            let next = 1.0e9f32
+            for k in 0..kinds { if k != best { next = next.min(out[k][i]) } }
+            // only what is beyond doubt says how the colour really came out
+            if low < least && next - low > 5.0 { sums[best] = sums[best].add(own[i]); many[best] += 1.0 }
+            if turn < LAST { continue }
+            let all = 0.0f32
+            for k in 0..kinds { out[k][i] = std.f32.exp((low - out[k][i]) / 2.5); all += out[k][i] }
+            for k in 0..kinds { out[k][i] /= all }
+        }
+        if turn == LAST { break }
+        for k in 0..kinds {
+            if many[k] < 50.0 { continue }
+            let by = sums[k].scale(1.0 / many[k]).sub(told[k])
+            want[k] = told[k].add(by.scale((8.0 / by.length().max(1.0e-6)).min(1.0)))
+        }
+    }
+    out
+}
+/// How badly a stuff fits at each dot. A third of it is the dot itself, the rest the skin round it, over the seams of the sheet: a stain or a crack doesn't make another stuff, and a lone spot goes with its neighbours.
+priv fn Sheet.misses(s: Sheet, own: Vec<math.Vec3>, each: Vec<math.Vec3>, want: math.Vec3, off: Vec<f32>) -> Vec<f32> {
+    let sum = [apart(c, want).min(60.0) for c in each]
+    for _go in 0..6 {
+        let (next, k): (Vec<f32>, Vec<f32>) = (Vec.filled(s.spots, 0.0), Vec.filled(s.spots, 0.0))
+        for t in 0..s.tri.len() / 3 { for e in 0u64..3 {
+            let (a, b) = (s.same[s.tri[t * 3 + e].to_u64()].to_u64(), s.same[s.tri[t * 3 + (e + 1) % 3].to_u64()].to_u64())
+            next[a] += sum[b]
+            k[a] += 1.0
+            next[b] += sum[a]
+            k[b] += 1.0
+        } }
+        for q in 0..s.spots { if k[q] > 0.0 { sum[q] = sum[q] * 0.4 + next[q] / k[q] * 0.6 } }
+    }
+    let round = [sum[q.to_u64()] for q in s.same]
+    let out: Vec<f32> = Vec.filled(s.owner.len(), 0.0)
+    for i in 0..out.len() { if s.owner[i] != NONE { out[i] = apart(own[i], want).min(60.0) * 0.4 + s.between(round, i) * 0.6 + ELSEWHERE * s.between(off, i) } }
+    out
+}
+/// How far a painted colour is from one that was told. In shadow or light the same stuff gets darker and greyer together, or brighter, so that much costs little.
+priv fn apart(a: math.Vec3, told: math.Vec3) -> f32 {
+    let s = (a.dot(told) / told.dot(told).max(1.0)).max(0.5).min(1.3)
+    a.sub(told.scale(s)).length() + (1.0 - s).abs() * SHADE
+}
+
+/// The colour of the skin round each spot of the body.
+priv fn Sheet.round(s: Sheet, hue: Vec<math.Vec3>) -> Vec<math.Vec3> {
+    let (sum, many): (Vec<math.Vec3>, Vec<f32>) = (Vec.filled(s.spots, math.Vec3.ZERO), Vec.filled(s.spots, 0.0))
+    for i in 0..hue.len() {
+        if s.owner[i] == NONE { continue }
+        let t = s.owner[i].to_u64() * 3
+        for (e, w) in [(0u64, s.shares[i].x), (1, s.shares[i].y), (2, s.shares[i].z)] { let q = s.same[s.tri[t + e].to_u64()].to_u64(); sum[q] = sum[q].add(hue[i].scale(w)); many[q] += w }
+    }
+    for q in 0..s.spots { if many[q] > 0.0 { sum[q] = sum[q].scale(1.0 / many[q]) } }
+    sum
+}
+
+/// Runs what the dots hold over the edge of every patch, so that no seam shows.
+pub fn Sheet.spread(s: Sheet, mut dots: Vec<u8>) {
+    let on = [o != NONE for o in s.owner]
+    let n = s.w
+    for _go in 0..6 {
+        let (old, had) = (dots.clone(), on.clone())
+        for y in 1..s.h - 1 { for x in 1..n - 1 {
+            let i = y * n + x
+            if had[i] { continue }
+            for j in [i - 1, i + 1, i - n, i + n] { if had[j] { for k in 0u64..4 { dots[i * 4 + k] = old[j * 4 + k] }; on[i] = true; break } }
+        } }
+    }
+}

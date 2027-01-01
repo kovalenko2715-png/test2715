@@ -1,0 +1,250 @@
+/// The law tells a true move from a false one, and mending makes a false one true, on two legs and four, small and large.
+namespace moves
+
+/// Kilos for each bone of the wooden doll, shared out as in a person; `kilos` in all.
+priv fn flesh(m: model.Model, kilos: f64) -> Weight {
+    let w = Weight { mass: [], centre: [], inertia: [] }
+    let tall = resting(m)[4].w_axis.y / 1.56
+    for b in m.bones {
+        let (share, down): (f64, f32) = if b.name == "hips" { (0.14f64, 0.0f32) } else if b.name == "spine" { (0.14f64, 0.06f32) } else if b.name == "chest" { (0.22f64, 0.1f32) } else if b.name == "head" { (0.08f64, 0.09f32) }
+            else if b.name.starts_with("thigh") { (0.10f64, -0.18f32) } else if b.name.starts_with("shin") { (0.045f64, -0.17f32) } else if b.name.starts_with("foot") { (0.015f64, -0.04f32) }
+            else if b.name.starts_with("arm") { (0.027f64, -0.13f32) } else if b.name.starts_with("fore") { (0.016f64, -0.12f32) } else if b.name.starts_with("hand") { (0.006f64, -0.07f32) } else { (0.001f64, 0.0f32) }
+        w.mass.push(share * kilos)
+        w.centre.push(math.Vec3.new(0.0, down * tall, 0.0))
+        w.inertia.push([0.0f64, 0.0, 0.0, 0.0, 0.0, 0.0])
+    }
+    w
+}
+priv fn soles(m: model.Model) -> Vec<Sole> {
+    let rest = resting(m)
+    let out: Vec<Sole> = []
+    for name in ["foot.L", "foot.R"] {
+        let i = m.bone(name) ?? 0
+        let a = rest[i].w_axis.truncate()
+        let k = a.y / 0.085
+        out.push(Sole { bone: i, spots: [math.Vec3.new(a.x - 0.04 * k, 0.0, a.z - 0.06 * k), math.Vec3.new(a.x + 0.04 * k, 0.0, a.z - 0.06 * k), math.Vec3.new(a.x + 0.045 * k, 0.0, a.z + 0.2 * k), math.Vec3.new(a.x - 0.045 * k, 0.0, a.z + 0.2 * k)] })
+    }
+    out
+}
+/// The doll does one thing: its hips go where `path` says, its feet stay planted.
+priv fn doing(tall: f32, seconds: f32, loops: bool, path: (f32) -> model.Stand) -> model.Model fails { Bad } {
+    let m = doll(Build { tall })
+    let feet = soles(m)
+    let l = legs_of(m, feet)?
+    let rest = resting(m)
+    let n = (seconds * 60.0).to_u64()
+    let times: Vec<f32> = [i.to_f32() / 60.0 for i in 0..n + 1]
+    let places: Vec<math.Vec3> = []
+    let turns: Vec<Vec<math.Quat>> = [Vec<math.Quat>.new() for _ in m.bones]
+    for t in times {
+        let now: Vec<model.Stand> = [b.rest for b in m.bones]
+        let s = path(t)
+        now[l.trunk].at = now[l.trunk].at.add(s.at)
+        now[l.trunk].turn = s.turn
+        // knees a little bent, so there is something to give
+        for c in l.chains {
+            now[c[0]].turn = math.Quat.from_rotation_x(-0.3)
+            now[c[1]].turn = math.Quat.from_rotation_x(0.6)
+        }
+        let at: Vec<math.Mat4> = []
+        let skin: Vec<math.Mat4> = []
+        m.stand(now, mut at, mut skin)
+        for k in 0..feet.len() { follow(m, l.chains[k], rest, rest[feet[k].bone], mut now, at) }
+        for b in 0..now.len() { turns[b].push(now[b].turn) }
+        places.push(now[l.trunk].at)
+    }
+    let tracks: Vec<model.Track> = [model.Track { bone: l.trunk, turns: [], places: move places, times: times.clone() }]
+    for b in 0..turns.len() { tracks.push(model.Track { bone: b, turns: turns[b].clone(), places: [], times: times.clone() }) }
+    m.moves.push(model.Move { name: "try", seconds: times[times.len() - 1], loops, hit: -1.0, tracks: move tracks })
+    m
+}
+/// How far the soles stray from where they were, anywhere in the move, in metres.
+priv fn strays(m: model.Model, a: u64, b: u64, feet: Vec<Sole>) -> f32 {
+    let worst: f32 = 0.0
+    for i in 0u64..41 {
+        let t = i.to_f32() / 40.0 * m.moves[a].seconds
+        let spots: Vec<math.Vec3> = []
+        for which in [a, b] {
+            let now: Vec<model.Stand> = []
+            let at: Vec<math.Mat4> = []
+            let skin: Vec<math.Mat4> = []
+            m.pose(which, t, mut now)
+            m.stand(now, mut at, mut skin)
+            for f in feet { for p in f.spots { spots.push(skin[f.bone].transform_point3(p)) } }
+        }
+        let half = spots.len() / 2
+        for k in 0..half { if spots[k].y < 0.02 { worst = worst.max(spots[k].distance(spots[k + half])) } }
+    }
+    worst
+}
+
+test "a rim is the outermost spots, and outside is measured to it" {
+    let spots = [math.Vec2.new(0.0, 0.0), math.Vec2.new(1.0, 0.0), math.Vec2.new(0.5, 0.4), math.Vec2.new(1.0, 1.0), math.Vec2.new(0.0, 1.0)]
+    let r = rim(spots)
+    assert r.len() == 4
+    assert outside(r, 0.5, 0.5) == 0.0
+    assert (outside(r, 1.5, 0.5) - 0.5).abs() < 0.0001
+    assert (outside(rim([math.Vec2.new(1.0, 0.0)]), 1.0, 2.0) - 2.0).abs() < 0.0001
+}
+
+test "standing still is true, and hanging in the air is not" {
+    let m = doing(1.76, 2.0, false, { _t => model.Stand { at: math.Vec3.new(0.0, -0.05, 0.05) } })?
+    let w = flesh(m, 70.0)
+    let v = hear(m, 0, w, soles(m), 30.0).judge()
+    assert (v.least - 1.0).abs() < 0.01 && (v.most - 1.0).abs() < 0.01
+    assert v.nowhere == 0.0 && v.share == 0.0
+    let high = hear(m, 0, w, [Sole { bone: 7, spots: [math.Vec3.new(0.0, 1.0, 0.0)] }], 30.0).judge()
+    assert high.nowhere > 1.8
+}
+
+test "a fall by the book weighs nothing" {
+    let m = doing(1.76, 0.5, false, { t => model.Stand { at: math.Vec3.new(0.0, 1.5 - 4.905 * t * t, 0.0) } })?
+    // the feet were pinned while it was made; let the whole doll fall as one piece
+    m.moves[0].tracks.truncate(1)
+    let v = hear(m, 0, flesh(m, 70.0), soles(m), 60.0).judge()
+    assert v.least.abs() < 0.03 && v.most.abs() < 0.03
+}
+
+test "a sudden lunge on two legs is mended, for a person and for a goblin" {
+    for (tall, kilos) in [(1.76f32, 70.0f64), (1.05, 24.0)] {
+        let k = tall / 1.76
+        let m = doing(tall, 2.4, false, { t =>
+            let u = std.f32.smoothstep(0.5, 0.95, t) - std.f32.smoothstep(1.2, 1.9, t)
+            model.Stand { at: math.Vec3.new(0.05 * k * u, (-0.06 - 0.05 * u) * k, (0.03 + 0.17 * u) * k), turn: math.Quat.from_rotation_x(0.35 * u) }
+        })?
+        let w = flesh(m, kilos)
+        let feet = soles(m)
+        let before = hear(m, 0, w, feet, 30.0).judge()
+        let t = mend(m, 0, w, feet, Leave { room: 0.02 }, 20)?
+        let new = t.into(m.moves[0])
+        m.moves.push(move new)
+        let after = hear(m, 1, w, feet, 30.0).judge()
+        assert before.share > 0.15
+        assert after.share < 0.03 && after.nowhere == 0.0
+        assert t.short < 0.005
+        assert strays(m, 0, 1, feet) < 0.005
+        assert t.moved < 0.3
+    }
+}
+
+test "a round that repeats stays closed when it is mended" {
+    let m = doing(1.76, 1.0, true, { t =>
+        let (s, c) = std.f32.sin_cos(t * std.f32.TAU)
+        model.Stand { at: math.Vec3.new(0.16 * s, -0.09 - 0.02 * c, 0.05 + 0.05 * c) }
+    })?
+    let w = flesh(m, 70.0)
+    let feet = soles(m)
+    let before = hear(m, 0, w, feet, 30.0).judge()
+    let t = mend(m, 0, w, feet, Leave {}, 20)?
+    m.moves.push(t.into(m.moves[0]))
+    let after = hear(m, 1, w, feet, 30.0).judge()
+    assert before.share > 0.2 && after.share < before.share * 0.4
+    let p: view Vec<math.Vec3> = t.tracks[0].places
+    assert p[0].distance(p[p.len() - 1]) < 0.001
+}
+
+@tag("compiled") test "the walk by rule comes nearer to the law, for a person and for a goblin" {
+    for (tall, kilos, speed) in [(1.76f32, 70.0f64, 1.3f32), (1.05, 24.0, 0.9)] {
+        let m = doll(Build { tall })
+        let walker = Walker.new(Frame.of(m, Names {})?, Manner {})
+        m.moves.push(bake(m, mut walker, "walk", speed, 60))
+        let w = flesh(m, kilos)
+        let feet = soles(m)
+        let before = hear(m, 0, w, feet, 60.0).judge()
+        let t = mend(m, 0, w, feet, Leave { room: 0.01 }, 20)?
+        m.moves.push(t.into(m.moves[0]))
+        let after = hear(m, 1, w, feet, 60.0).judge()
+        assert after.share < before.share * 0.6 && after.nowhere <= before.nowhere
+        assert t.short < 0.005
+    }
+}
+
+/// The same body and move on bones that rest turned every which way, as in ready-made rigs.
+priv fn twisted(m: model.Model) -> model.Model {
+    let q: Vec<math.Quat> = [math.Quat.from_rotation_y(0.7 * i.to_f32()).mul(math.Quat.from_rotation_x(1.1 + 0.3 * i.to_f32())) for i in 0..m.bones.len()]
+    let up: Vec<math.Quat> = [match b.up {
+        .Some(u) => q[u].conjugate(),
+        .None => math.Quat.IDENTITY,
+    } for b in m.bones]
+    let out = doll(Build {})
+    for i in 0..m.bones.len() {
+        let r = m.bones[i].rest
+        out.bones[i].rest = model.Stand { at: up[i].mul_vec3(r.at), turn: up[i].mul(r.turn).mul(q[i]) }
+    }
+    for k in m.moves {
+        let tracks: Vec<model.Track> = []
+        for t in k.tracks {
+            tracks.push(model.Track { bone: t.bone, turns: [up[t.bone].mul(x).mul(q[t.bone]) for x in t.turns], places: [up[t.bone].mul_vec3(x) for x in t.places], times: t.times.clone() })
+        }
+        out.moves.push(model.Move { name: k.name.clone(), seconds: k.seconds, loops: k.loops, hit: k.hit, tracks: move tracks })
+    }
+    out
+}
+
+test "how the bones rest makes no difference" {
+    let m = doing(1.76, 2.4, false, { t =>
+        let u = std.f32.smoothstep(0.5, 0.95, t) - std.f32.smoothstep(1.2, 1.9, t)
+        model.Stand { at: math.Vec3.new(0.05 * u, -0.06 - 0.05 * u, 0.03 + 0.17 * u), turn: math.Quat.from_rotation_x(0.35 * u) }
+    })?
+    let w = flesh(m, 70.0)
+    let feet = soles(m)
+    let other = twisted(m)
+    let a = hear(m, 0, w, feet, 30.0).judge()
+    let b = hear(other, 0, w, feet, 30.0).judge()
+    assert (a.least - b.least).abs() < 0.01 && (a.most - b.most).abs() < 0.01 && (a.share - b.share).abs() < 0.03
+    let s = mend(m, 0, w, feet, Leave {}, 12)?
+    let t = mend(other, 0, w, feet, Leave {}, 12)?
+    assert (s.moved - t.moved).abs() < 0.01 && t.short < 0.005
+    other.moves.push(t.into(other.moves[0]))
+    assert hear(other, 1, w, feet, 30.0).judge().share < 0.05
+}
+
+test "a body is weighed from its skin alone" {
+    let m = doll(Build {})
+    let w = weigh(m, 70.0)?
+    assert (w.all() - 70.0).abs() < 0.001
+    // left and right weigh the same, and its middle is between the hips and the chest
+    let l = w.mass[m.bone("thigh.L") ?? 0]
+    let r = w.mass[m.bone("thigh.R") ?? 0]
+    assert l > 1.0 && (l - r).abs() < 0.15 * l
+    let mid = w.middle(resting(m))
+    assert mid.x.abs() < 0.02 && mid.y > 0.8 && mid.y < 1.3
+}
+
+/// The hips go where `path` says, and the whole doll hangs from them, feet and all.
+priv fn hanging(seconds: f32, path: (f32) -> f32) -> model.Model {
+    let m = doll(Build {})
+    let l = m.bone("hips") ?? 0
+    let times: Vec<f32> = [i.to_f32() / 60.0 for i in 0..(seconds * 60.0).to_u64() + 1]
+    let places: Vec<math.Vec3> = [m.bones[l].rest.at.add(math.Vec3.new(0.0, path(t), 0.0)) for t in times]
+    m.moves.push(model.Move { name: "leap", seconds: times[times.len() - 1], loops: false, hit: -1.0, tracks: [model.Track { bone: l, turns: [], places: move places, times: move times }] })
+    m
+}
+
+test "a leap that can't be true is not made worse, and the body doesn't run away" {
+    // far too long in the air for its height, and carried up by nothing
+    let m = hanging(2.4, { t => 0.3 * (std.f32.smoothstep(0.6, 1.2, t) - std.f32.smoothstep(1.3, 1.9, t)) })
+    let w = flesh(m, 70.0)
+    let feet = soles(m)
+    let before = hear(m, 0, w, feet, 60.0)
+    let t = mend(m, 0, w, feet, Leave {}, 40)?
+    m.moves.push(t.into(m.moves[0]))
+    let after = hear(m, 1, w, feet, 60.0)
+    assert before.judge().nowhere > 0.5
+    assert after.fault(Leave {}) <= before.fault(Leave {}) * 1.0001
+    assert t.moved < 0.6 && t.turned < 0.5
+}
+
+test "legs that are nearly straight are not asked for more than they have" {
+    let m = doing(1.76, 2.4, false, { t =>
+        let u = std.f32.smoothstep(0.5, 0.95, t) - std.f32.smoothstep(1.2, 1.9, t)
+        model.Stand { at: math.Vec3.new(0.0, -0.012 - 0.03 * u, 0.02 + 0.14 * u), turn: math.Quat.from_rotation_x(0.3 * u) }
+    })?
+    let w = flesh(m, 70.0)
+    let feet = soles(m)
+    let t = mend(m, 0, w, feet, Leave { room: 0.02 }, 20)?
+    m.moves.push(t.into(m.moves[0]))
+    assert hear(m, 0, w, feet, 30.0).judge().share > 0.2 && hear(m, 1, w, feet, 30.0).judge().share < 0.03
+    assert t.short < 0.02
+    assert strays(m, 0, 1, feet) < 0.02
+}

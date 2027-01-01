@@ -1,0 +1,565 @@
+/// Wings, for any body and any number of them. Nobody draws a beat: a wing is a plate that meets the air it moves through, strip by strip, and everything else follows.
+/// The body says which force and which turning it wants, the wings share that out as feet do, and each wing asks in every moment: how must I be twisted
+/// now to give most of what I owe? So it hits flat on the way down, slips back edge on, glides when the wind alone is enough, and beats harder when it is clipped.
+///
+///     b.wish.high = 3.0        // metres over the ground: it crouches, leaps and flies. 0: it comes down on its feet
+///     b.clip(k, 0.4)           // what is left of wing k. The others make up for it, or it comes down and walks
+///     b.vane(k)                // where wing k is, for drawing
+///
+/// The air's part is measured, not made up: lift and drag of a beating plate after Dickinson, Lehmann and Sane (1999). The muscles are a fairy tale's: no animal of 140 kilos flies.
+namespace limbs
+
+const AIR: f32 = 1.2
+/// The highest beat either way from the middle.
+const WIDEST: f32 = 1.05
+const STRIPS: u64 = 5
+/// So the way down takes 55 of 100 parts of a beat.
+const DOWN_LONGER: f32 = 0.16
+/// How far ahead a bird's or a bat's wing swings for each radian it goes down: 40 degrees over 88 in the measured bat.
+const SWINGS: f32 = 0.42
+/// What a real wing does in the course of a beat, in twentieths, from the arm's highest place on: three whole beats of both wings of a bat (flights/bat-turn.csv), averaged.
+/// How far it is drawn in: 1 is a little over half of its length.
+const DRAWN: [f32; 20] = [0.39, 0.21, 0.13, 0.08, 0.04, 0.01, 0.00, 0.02, 0.10, 0.18, 0.24, 0.32, 0.41, 0.55, 0.73, 0.88, 1.00, 0.95, 0.82, 0.60]
+/// How far the hand hangs below the arm, in radians.
+const DROOPS: [f32; 20] = [0.44, 0.32, 0.21, 0.09, -0.04, -0.14, -0.19, -0.16, -0.03, 0.14, 0.34, 0.52, 0.69, 0.88, 1.11, 1.21, 1.16, 0.98, 0.76, 0.58]
+fn real(all: [f32; 20], stroke: f32) -> f32 {
+    let x = (stroke - stroke.floor()) * 20.0
+    let i = std.num.min(x.to_u64(), 19)
+    let t = x - i.to_f32()
+    all[i] + (all[(i + 1) % 20] - all[i]) * t * t * (3.0 - 2.0 * t)
+}
+/// So many seconds before the beat turns, the wing starts to turn over.
+const AHEAD: f32 = 0.030
+/// Over how long a wing evens out what it gave too much or too little.
+const EVENS: f32 = 0.16
+
+@derive(Copy, Eq)
+pub enum Air { Walks, Squats, Flies, Lands }
+
+@derive(Copy)
+pub struct Wing {
+    /// the segment it grows from, where, and to which side: 1 or -1
+    pub on: u64
+    pub hinge: math.Vec3
+    pub side: f32
+    /// from hinge to tip, and how deep it is at the hinge, in metres
+    pub span: f32
+    pub chord: f32
+    /// beats a second when it gives all
+    pub quick: f32
+    /// how much later than the first pair it beats, in beats, and how much of that is left when all is needed: dragonflies hover out of step and leap in step
+    pub lag: f32 = 0.0
+    /// how far it is drawn in on its way up: 0 for an insect's stiff wing, 1 for a bird's
+    pub draws: f32 = 0.0
+    /// how far it leans back from the side, and up, when it glides
+    pub sweep: f32 = 0.0
+    pub vee: f32 = 0.12
+    /// how far its beat is laid over: 0 up and down like a bird's, 1.5 to and fro like a fly's
+    pub slant: f32 = 0.0
+    /// how much of its length is still there
+    pub left: f32 = 1.0
+    /// 0 at rest, 1 gives all it has
+    pub works: f32 = 0.0
+    /// where it is: up from the side, how fast, twist, forward from the side, and 1 when it lies folded on the back
+    pub beat: f32 = 0.0
+    pub goes: f32 = 0.0
+    pub twist: f32 = 0.0
+    pub ahead: f32 = 0.0
+    /// the middle of its beat
+    pub mid: f32 = 0.0
+    pub fold: f32 = 1.0
+    /// which way it lies when folded, and which way its upper side looks then, both for the left one and seen from the segment
+    pub folds: math.Vec3 = math.Vec3 { x: 0.20, y: 0.16, z: -1.0 }
+    pub shows: math.Vec3 = math.Vec3 { x: 0.25, y: 1.0, z: 0.1 }
+    /// how far it is drawn in now
+    pub drawn: f32 = 0.0
+    /// where it is in its beat: 0 the arm is highest, about 0.55 lowest, 1 highest again
+    pub stroke: f32 = 0.0
+    /// how it gives way: flex.blood
+    pub flex: Flex = Flex {}
+    soon: f32 = 0.0
+    aims: f32 = 0.0
+    /// the way that is up for its beat, seen from the segment
+    up: math.Vec3 = math.Vec3.Y
+    /// newtons it gives now, those it should give now, and how much that is on average
+    pub load: math.Vec3 = math.Vec3.ZERO
+    wants: math.Vec3 = math.Vec3.ZERO
+    even: f32 = 0.0
+}
+/// A wing for whoever draws it: hinge, the way to the tip, the way to its front edge, both of length 1, its face, the way it beats upward, and how long it is now.
+@derive(Copy)
+pub struct Vane { pub hinge: math.Vec3, pub out: math.Vec3, pub front: math.Vec3, pub face: math.Vec3, pub long: f32, pub bent: f32, pub rise: math.Vec3 }
+/// A piece of wing that came off and flutters down. from: where it was cut, as a share of the whole length
+/// lively: how much it still flutters, nothing once it lies.
+@derive(Copy)
+pub struct Scrap { pub wing: u64, pub from: f32, pub to: f32, pub at: math.Vec3, pub turn: math.Quat, speed: math.Vec3, spin: math.Vec3, pub age: f32 = 0.0, pub lively: f32 = 1.0 }
+
+/// How deep a wing is, u of the way to its tip, as a share of its depth at the hinge.
+fn deep(u: f32) -> f32 { 1.0 - 0.5 * u * u * u }
+
+/// The way out, the way it beats upward, and its front, seen from the segment, when it is not twisted.
+fn Wing.frame(w: Wing) -> (math.Vec3, math.Vec3, math.Vec3) {
+    let ahead = v(0.0, -w.up.z, w.up.y)
+    let (sb, cb) = std.f32.sin_cos(w.beat)
+    let (sa, ca) = std.f32.sin_cos(w.ahead - w.sweep)
+    let level = v(w.side * ca, 0.0, 0.0).add(ahead.scale(sa))
+    let out = level.scale(cb).add(w.up.scale(sb))
+    let rise = w.up.scale(cb).sub(level.scale(sb))
+    (out, rise, out.cross(rise).scale(w.side))
+}
+fn Wing.long(w: Wing) -> f32 { w.span * w.left * (1.0 - 0.45 * w.drawn) }
+/// The most it gives on average, in newtons, beating as wide and as fast as it can.
+pub fn Wing.can(w: Wing) -> f32 {
+    let sum = 0.0f32
+    let one = w.span * w.left / STRIPS.to_f32()
+    for i in 0..STRIPS { let r = one * (i.to_f32() + 0.5); sum += r * r * one * w.chord * deep(r / w.span) }
+    let fast = WIDEST * 2.0 * std.f32.PI * w.quick
+    0.5 * AIR * sum * fast * fast * 0.5 * (1.5 - 0.2 * w.draws)
+}
+/// What the air does to a plate of this area that goes `goes` through it and faces `face`.
+/// Lift grows with sin 2a and drag with sin² a, a being the angle it meets the air at: the same sum for a hover, a glide and a brake.
+fn plate(goes: math.Vec3, face: math.Vec3, area: f32) -> math.Vec3 {
+    let fast = goes.length()
+    if fast < 0.001 { return math.Vec3.ZERO }
+    let way = goes.scale(1.0 / fast)
+    let s = way.dot(face)
+    let q = 0.5 * AIR * fast * fast * area
+    face.sub(way.scale(s)).scale(-3.6 * s * q).sub(way.scale((0.05 + 2.4 * s * s) * q))
+}
+
+pub fn Beast.vane(b: Beast, k: u64) -> Vane {
+    let w = b.wings[k]
+    let s: view Segment = b.segments[w.on]
+    // for the eye: as the bat's, it swings ahead on its way down and back on its way up. The push of the air stays that of a beat straight up and down
+    w.ahead += SWINGS * w.draws * (w.mid - w.beat) * (1.0 - w.fold)
+    // close to the ground one sees it stop short of it
+    let room = (s.out(w.hinge).y - s.floor) / (w.span * w.left.max(0.1) * (1.0 - 0.45 * w.drawn))
+    if w.draws > 0.0 && w.fold < 0.5 { w.beat = w.beat.max(-(room * 0.9).max(0.0).min(1.0).asin()) }
+    let (out, rise, front) = w.frame()
+    let (st, ct) = std.f32.sin_cos(w.twist)
+    let beats = rise
+    let edge = front.scale(ct).add(rise.scale(st))
+    let face = rise.scale(ct).sub(front.scale(st))
+    // folded it lies along the back
+    let f = soft(0.0, 1.0, w.fold)
+    let back = v(w.side * w.folds.x, w.folds.y, w.folds.z).normalize_or_zero()
+    out = out.lerp(back, f).normalize_or_zero()
+    face = face.lerp(v(w.side * w.shows.x, w.shows.y, w.shows.z), f)
+    face = face.sub(out.scale(face.dot(out))).normalize_or_zero()
+    edge = face.cross(out).scale(-w.side)
+    Vane { hinge: s.out(w.hinge), out: s.turn.mul_vec3(out), front: s.turn.mul_vec3(edge), face: s.turn.mul_vec3(face), long: w.long(), bent: w.load.dot(s.turn.mul_vec3(face)) / (w.can() * 3.0 + 1.0), rise: s.turn.mul_vec3(beats.lerp(face, f)).normalize_or_zero() }
+}
+
+/// Takes the outer part of a wing off. left: how much of its whole length stays.
+pub fn Beast.clip(mut b: Beast, k: u64, left: f32) {
+    if k >= b.wings.len() || b.wings[k].left <= left + 0.02 { return }
+    let n = b.vane(k)
+    let w = b.wings[k]
+    let s = b.segments[w.on]
+    let keeps = if left < 0.08 { 0.0f32 } else { left }
+    let cut = n.hinge.add(n.out.scale(n.long * keeps / w.left))
+    let at = n.hinge.add(n.out.scale(n.long * (keeps + w.left) * 0.5 / w.left))
+    // x to the tip, y its face
+    let turn = math.Quat.from_rotation_arc(math.Vec3.X, n.out)
+    let y = turn.mul_vec3(math.Vec3.Y)
+    turn = math.Quat.from_axis_angle(n.out, std.f32.atan2(y.cross(n.face).dot(n.out), y.dot(n.face))).mul(turn)
+    b.scraps.push(Scrap { wing: k, from: keeps, to: w.left, at, turn, speed: s.goes(at).add(n.face.scale(w.goes.max(-6.0).min(6.0) * 0.3)), spin: n.front.scale(2.0).add(n.out.scale(3.0)) })
+    b.news.push(News { what: .Clip, at: cut, hard: w.chord })
+    b.wings[k].left = keeps
+}
+/// Wings that still push air.
+pub fn Beast.winged(b: Beast) -> u64 { let n = 0u64; for w in b.wings { if w.left > 0.0 { n += 1 } }; n }
+
+/// Shares a force and a turning about segment k's middle out over its wings: the strongest gives most, none more than `most` times what it can on average. Hands back how much is missing, as a share of the force.
+fn Beast.shares(mut b: Beast, k: u64, force: math.Vec3, turning: math.Vec3, most: f32) -> f32 {
+    let mine: Vec<u64> = [i for i in 0..b.wings.len() if b.wings[i].on == k && b.wings[i].left > 0.0]
+    if mine.is_empty() { return 1.0 }
+    let s = b.segments[k]
+    let wide = 0.01f32
+    let strongest = 0.01f32
+    for i in mine { wide = wide.max(b.wings[i].span); strongest = strongest.max(b.wings[i].can()) }
+    let arms = [math.Vec3.ZERO for _ in mine]
+    let can = [0.0f32 for _ in mine]
+    let fixed = [false for _ in mine]
+    let gives = [math.Vec3.ZERO for _ in mine]
+    for q in 0..mine.len() {
+        let w = b.wings[mine[q]]
+        // where the air pushes on average: level with the middle of its beat
+        w.beat = w.mid
+        let (out, _, _) = w.frame()
+        arms[q] = s.turn.mul_vec3(w.hinge.add(out.scale(w.span * w.left * 0.68))).scale(1.0 / wide)
+        can[q] = w.can() * most
+    }
+    for _k in 0u64..5 {
+        let (missing, missing_turn) = (force, turning.scale(1.0 / wide))
+        let sum = Six.new()
+        let free = false
+        for q in 0..mine.len() {
+            if fixed[q] { missing = missing.sub(gives[q]); missing_turn = missing_turn.sub(arms[q].cross(gives[q])) } else { sum.weighs(arms[q], can[q] / (strongest * most)); free = true }
+        }
+        if !free { break }
+        let (pull, wring) = sum.solves(missing, missing_turn)
+        let again = false
+        for q in 0..mine.len() {
+            if fixed[q] { continue }
+            let f = pull.add(wring.cross(arms[q])).scale(can[q] / (strongest * most))
+            let much = f.length()
+            if much > can[q] { f = f.scale(can[q] / much); fixed[q] = true; again = true }
+            gives[q] = f
+        }
+        if !again { break }
+    }
+    let (got, got_turn) = (math.Vec3.ZERO, math.Vec3.ZERO)
+    for q in 0..mine.len() { b.wings[mine[q]].wants = gives[q]; got = got.add(gives[q]); got_turn = got_turn.add(arms[q].cross(gives[q])) }
+    // pitching is left out: a wing does that by beating farther ahead or behind
+    let off = s.turn.conjugate().mul_vec3(turning.scale(1.0 / wide).sub(got_turn))
+    (force.sub(got).length() + v(0.0, off.y, off.z).length() * 0.7) / force.length().max(1.0)
+}
+
+/// Could it hang in the air with the wings it has?
+pub fn Beast.flies(b: Beast) -> bool {
+    if b.winged() == 0 || b.spent { return false }
+    let t = b.clone()
+    for w in mut t.wings { w.ahead = 0.0; w.mid = w.vee; w.up = math.Vec3.Y }
+    let missing = 0.0f32
+    for k in 0..t.segments.len() {
+        t.segments[k].turn = math.Quat.IDENTITY
+        let mine = false
+        for w in t.wings { if w.on == k { mine = true } }
+        if !mine { missing += t.segments[k].kilos; continue }
+        missing += (t.shares(k, v(0.0, t.segments[k].kilos * DOWN * 1.05, 0.0), math.Vec3.ZERO, 1.0) - 0.08).max(0.0) * t.segments[k].kilos
+    }
+    missing < 0.12 * b.kilos()
+}
+
+/// When it leaves the ground and when it comes back.
+fn Beast.decides(mut b: Beast) {
+    b.aloft += TICK
+    let up = b.wish.high > 0.3
+    match b.air {
+        .Walks => { if up && b.aloft > 0.4 && b.dazed <= 0.0 && b.standing() * 2 >= b.has() && b.flies() { b.air = .Squats; b.aloft = 0.0 } }
+        .Squats => { if !up { b.air = .Walks; b.aloft = 0.0 } else if b.aloft > 0.42 { b.air = .Flies; b.aloft = 0.0 } }
+        // beating with all it has and still on the ground: it gives up, until its wings are whole again
+        .Flies => {
+            b.grounded = if b.aloft > 0.8 && (b.segments[0].lies || b.segments[0].at.y - b.segments[0].floor < b.stand * 0.8) { b.grounded + TICK } else { 0.0 }
+            if b.grounded > 0.6 { b.spent = true }
+            if b.aloft > 0.5 && (!up || (b.ticks % 24 == 0 && !b.flies())) { b.air = .Lands; b.aloft = 0.0 } }
+        .Lands => {
+            if up && b.aloft > 0.5 && b.ticks % 24 == 0 && b.flies() { b.air = .Flies; b.aloft = 0.0 }
+            else if b.standing() * 2 >= b.has() && b.standing() > 0 && b.segments[0].speed.y.abs() < 1.0 { b.air = .Walks; b.aloft = 0.0 }
+            else if b.has() == 0 && b.segments[0].lies { b.air = .Walks; b.aloft = 0.0 }
+        }
+    }
+}
+/// Are its feet off duty?
+fn Beast.floats(b: Beast) -> bool { b.air == .Flies && b.aloft > LEAP }
+/// Seconds the legs push for a leap.
+const LEAP: f32 = 0.2
+
+fn Beast.flap(mut b: Beast, ground: (f32, f32) -> f32) {
+    if b.wings.is_empty() { return }
+    b.ticks += 1
+    b.decides()
+    let open = b.air != .Walks
+    let hardest = 0.0f32
+    for w in b.wings { if w.left > 0.0 { hardest = hardest.max(w.works) } }
+    b.phase += TICK * 2.0 * std.f32.PI * (0.72 + 0.28 * hardest)
+    if b.air == .Squats || b.air == .Walks { b.phase = 0.0 }
+    for k in 0..b.segments.len() {
+        let s = b.segments[k]
+        // wings held out make it slow to turn: their own weight, and the air that has to go with them
+        let far = v(0.0, 0.0, 0.0)
+        for w in b.wings { if w.on == k && w.left > 0.0 {
+            let long = w.span * w.left
+            let kilos = 0.04 * s.kilos * w.left + 0.8 * AIR * w.chord * w.chord * long
+            let r = long * 0.5 * (1.0 - w.fold)
+            far = far.add(v(w.hinge.z * w.hinge.z + 0.1 * r * r, w.hinge.z * w.hinge.z + r * r, r * r).scale(kilos))
+        } }
+        let q = s.half.mul(s.half).scale(1.3 * s.kilos / 5.0)
+        b.segments[k].ease = v(1.0 / (q.y + q.z + far.x), 1.0 / (q.x + q.z + far.y), 1.0 / (q.x + q.y + far.z))
+        // wind of its own speed
+        b.segments[k].speed = s.speed.sub(s.speed.scale(s.speed.length() * 0.5 * AIR * 1.6 * s.half.x * s.half.y * TICK / s.kilos))
+        if b.air != .Flies && b.air != .Lands { continue }
+        let any = false
+        for w in b.wings { if w.on == k && w.left > 0.0 { any = true } }
+        if any { b.steers(k, ground) }
+        b.segments[k].lifts = math.Vec3.ZERO
+        b.segments[k].turned = math.Vec3.ZERO
+    }
+    for k in 0..b.wings.len() {
+        let w = b.wings[k]
+        if w.left <= 0.0 { continue }
+        let s = b.segments[w.on]
+        // how far behind they are, and how much of it is this one's to make up
+        let short = s.owes.dot(s.wanted) / (s.wanted.dot(s.wanted) * EVENS + 1.0)
+        w.moves(b.air, b.phase * w.quick, s, open, hardest, short)
+        b.wings[k] = w
+    }
+    if b.air == .Flies || b.air == .Lands { for k in 0..b.segments.len() { b.turns_over(k) } }
+    for k in 0..b.wings.len() {
+        let w = b.wings[k]
+        if w.left <= 0.0 { continue }
+        let n = b.vane(k)
+        w.flex.steps(w, n, b.segments[w.on])
+        b.wings[k] = w
+    }
+    for k in 0..b.wings.len() {
+        let w = b.wings[k]
+        if w.left <= 0.0 { continue }
+        let s = b.segments[w.on]
+        for (p, f) in w.meets(s) { b.segments[w.on].takes(p, f.scale(TICK)); b.segments[w.on].turned = b.segments[w.on].turned.add(p.sub(s.at).cross(f)) }
+        b.segments[w.on].lifts = b.segments[w.on].lifts.add(w.load)
+        b.wings[k] = w
+    }
+}
+
+/// The air on each strip of it: where, and how many newtons.
+fn Wing.meets(mut w: Wing, s: Segment) -> Vec<(math.Vec3, math.Vec3)> {
+    w.load = math.Vec3.ZERO
+    let all: Vec<(math.Vec3, math.Vec3)> = []
+    if w.fold > 0.5 { return all }
+    let (out, rise, front) = w.frame()
+    let (st, ct) = std.f32.sin_cos(w.twist)
+    let face = s.turn.mul_vec3(rise.scale(ct).sub(front.scale(st)))
+    let (way, up) = (s.turn.mul_vec3(out), s.turn.mul_vec3(rise))
+    let hinge = s.out(w.hinge)
+    let one = w.long() / STRIPS.to_f32()
+    for i in 0..STRIPS {
+        let r = one * (i.to_f32() + 0.5)
+        let p = hinge.add(way.scale(r))
+        let goes = s.goes(p).add(up.scale(w.goes * r))
+        // along the wing the air slips by
+        goes = goes.sub(way.scale(goes.dot(way)))
+        let f = plate(goes, face, one * w.chord * deep(r / w.span))
+        // no more in one tick than would stop it
+        let most = goes.length() * s.kilos * 0.25 / TICK
+        if f.length() > most { f = f.normalize_or_zero().scale(most) }
+        w.load = w.load.add(f)
+        all.push((p, f))
+    }
+    all
+}
+/// What a wing would give with this twist: the push, and how it would turn the body.
+fn Wing.would(w: Wing, s: Segment, twist: f32) -> (math.Vec3, math.Vec3) {
+    let (out, rise, front) = w.frame()
+    let (st, ct) = std.f32.sin_cos(twist)
+    let arm = s.turn.mul_vec3(w.hinge.add(out.scale(w.long() * 0.68)))
+    let way = s.turn.mul_vec3(out)
+    let goes = s.goes(s.at.add(arm)).add(s.turn.mul_vec3(rise).scale(w.soon * w.long() * 0.68))
+    goes = goes.sub(way.scale(goes.dot(way)))
+    let f = plate(goes, s.turn.mul_vec3(rise.scale(ct).sub(front.scale(st))), w.long() * w.chord * 0.85)
+    (f, arm.cross(f))
+}
+struct Goal { s: Segment, asks: math.Vec3, much: f32, whole: f32, round_: f32 }
+/// How far a push and a turning are from what is wanted.
+fn Goal.price(g: Goal, f: math.Vec3, t: math.Vec3) -> f32 {
+    let along = f.dot(g.asks)
+    let over = along - g.much
+    let off = g.s.turn.conjugate().mul_vec3(t.sub(g.s.twisted)).mul(g.s.ease).length() * g.round_
+    ((if over > 0.0 { over * 0.12 } else { -over }) + f.sub(g.asks.scale(along)).length() * 0.4 + off * 0.7) / g.whole
+}
+/// How each wing of a segment is twisted now. One after the other they look what the others are about to give, and take the twist that brings push and turning together
+/// nearest to what the body wants in this moment.
+fn Beast.turns_over(mut b: Beast, k: u64) {
+    let s = b.segments[k]
+    let whole = s.kilos * DOWN
+    let want = s.wanted.add(s.owes.scale(1.0 / EVENS))
+    let much = want.length()
+    let asks = want.normalize_or_zero()
+    let round_ = (3.0 / (s.kilos * (s.ease.x + s.ease.y + s.ease.z))).sqrt()
+    // turning too far counts as the speed it would give this body at its rim. Too much push now can be spared later, and what goes astray on the way down comes back
+    // on the way up: both count less than giving too little
+    let goal = Goal { s, asks, much, whole, round_: s.kilos * round_ }
+    let mine: Vec<u64> = [i for i in 0..b.wings.len() if b.wings[i].on == k && b.wings[i].left > 0.0]
+    if mine.is_empty() { return }
+    let (sum, turns) = (math.Vec3.ZERO, math.Vec3.ZERO)
+    for i in mine { let (f, t) = b.wings[i].would(s, b.wings[i].aims); sum = sum.add(f); turns = turns.add(t) }
+    // first all alike, for one wing alone that strikes would only tip the body
+    let best = goal.price(sum, turns)
+    let alike = 9.0f32
+    for i in 0u64..25 {
+        let a = -1.45 + i.to_f32() * 0.1208
+        let (f, t) = (math.Vec3.ZERO, math.Vec3.ZERO)
+        for j in mine { let (g, u) = b.wings[j].would(s, a); f = f.add(g); t = t.add(u) }
+        let cost = goal.price(f, t) + 0.01
+        if cost < best { best = cost; alike = a; sum = f; turns = t }
+    }
+    if alike < 9.0 { for j in mine { b.wings[j].aims = alike } }
+    for j in mine {
+        let w = b.wings[j]
+        let (f0, t0) = w.would(s, w.aims)
+        let (rest, others) = (sum.sub(f0), turns.sub(t0))
+        let least = goal.price(sum, turns)
+        for i in 0u64..25 {
+            let a = -1.45 + i.to_f32() * 0.1208
+            let (f, t) = w.would(s, a)
+            let cost = goal.price(rest.add(f), others.add(t)) + (a - w.twist).abs() * 0.02
+            if cost < least { least = cost; w.aims = a; sum = rest.add(f); turns = others.add(t) }
+        }
+        let near = w.aims
+        for i in 0u64..9 {
+            let a = near - 0.1 + i.to_f32() * 0.025
+            let (f, t) = w.would(s, a)
+            let cost = goal.price(rest.add(f), others.add(t)) + (a - w.twist).abs() * 0.02
+            if cost < least { least = cost; w.aims = a; sum = rest.add(f); turns = others.add(t) }
+        }
+        let turn = (w.aims - w.twist) * (1.0 - std.f32.exp(-40.0 * TICK))
+        w.twist += turn.max(-45.0 * TICK).min(45.0 * TICK)
+        b.wings[j] = w
+    }
+}
+
+/// What a segment wants from its wings: to hang at its height, go where it is told, lean into the turn and look ahead.
+fn Beast.steers(mut b: Beast, k: u64, ground: (f32, f32) -> f32) {
+    let s = b.segments[k]
+    let whole = s.kilos * DOWN
+    let floor = ground(s.at.x, s.at.z).max(ground(s.at.x + s.speed.x * 0.7, s.at.z + s.speed.z * 0.7))
+    let high = s.at.y - floor
+    let go = flat(b.wish.go)
+    let climb = 0.0f32
+    let face = b.wish.face
+    if k == 0 {
+        climb = if b.air == .Lands { -((high - b.stand * 0.8) * 1.1).max(0.7).min(2.6) } else { ((b.wish.high.max(b.stand * 1.5) - high) * 1.6).max(-2.5).min(3.2) }
+        // it doesn't race over the ground while it comes down
+        if b.air == .Lands { go = go.scale(soft(b.stand, b.stand * 3.0 + 1.0, high)) }
+    } else {
+        // a long body follows its head through the air
+        let before = b.segments[k - 1]
+        let d = before.at.sub(s.at)
+        go = flat(before.speed)
+        climb = before.speed.y + d.y * 2.0
+        face = std.f32.atan2(d.x, d.z)
+    }
+    let a = go.sub(flat(s.speed)).scale(1.8)
+    if a.length() > 6.0 { a = a.normalize_or_zero().scale(6.0) }
+    let rises = ((climb - s.speed.y) * 4.0).max(-6.0).min(6.0)
+    let force = v(a.x, rises + DOWN, a.z).scale(s.kilos).sub(s.bears)
+    // it leans the way it wants to go; how far it lies down when it is fast is its own habit
+    let turn = round(s.face())
+    let nose = turn.mul_vec3(math.Vec3.Z)
+    let fast = (flat(s.speed).dot(nose) / b.airspeed).max(0.0).min(1.0)
+    let up = v(a.x * 0.6, DOWN, a.z * 0.6).normalize_or_zero()
+    let (sl, cl) = std.f32.sin_cos(b.leans_in * fast)
+    let right = nose.cross(up).normalize_or_zero()
+    up = up.scale(cl).add(up.cross(right).scale(-sl)).normalize_or_zero()
+    let is = s.turn.mul_vec3(math.Vec3.Y)
+    let left = half_turn(face - s.face()).max(-0.8).min(0.8)
+    let twist = is.cross(up).scale(16.0).add(up.scale(left * 7.0)).sub(s.spin.scale(6.0))
+    let own = s.turn.conjugate().mul_vec3(twist)
+    // in a long body the back keeps it straight, its wings only keep it level from side to side
+    if b.segments.len() > 1 { own.y = 0.0 }
+    let turning = s.turn.mul_vec3(v(own.x / s.ease.x, own.y / s.ease.y, own.z / s.ease.z)).sub(s.bears_turn)
+    // nose up or down: all wings beat farther ahead or behind
+    let nods = s.turn.conjugate().mul_vec3(turning).x
+    let way = s.turn.conjugate().mul_vec3(force).normalize_or_zero()
+    let settle = 1.0 - std.f32.exp(-10.0 * TICK)
+    for w in mut b.wings {
+        if w.on != k { continue }
+        let goal = (-nods / force.length().max(whole * 0.3) - w.hinge.z) / (w.span * w.left.max(0.3) * 0.68) + w.sweep
+        // it beats against the way it wants to go, as far as its shoulder lets it
+        let tilt = std.f32.atan2(way.z, way.y).max(-0.9).min(0.9) - w.slant
+        w.up = w.up.lerp(v(0.0, std.f32.cos(tilt), std.f32.sin(tilt)), settle * 0.6).normalize_or_zero()
+        // the middle of the beat moves so that the push moves ahead or back, whichever way the beat is laid
+        goal = goal.max(-0.7).min(0.7)
+        w.ahead += (goal * w.up.y - w.ahead) * settle
+        w.mid += (w.vee * w.up.y + goal * w.up.z - w.mid) * settle
+    }
+    // what the beat before gave too little, this one gives more
+    let owes = s.owes.add(force.sub(s.lifts).scale(TICK)).scale(1.0 - 0.5 * TICK)
+    if owes.length() > whole * EVENS * 2.5 { owes = owes.normalize_or_zero().scale(whole * EVENS * 2.5) }
+    b.segments[k].owes = owes
+    b.segments[k].wanted = force
+    // on average: that says how wide each has to beat
+    let _ = b.shares(k, force, turning.scale(0.5), 1.0)
+    for w in mut b.wings { if w.on == k { w.even += (w.wants.length() / (w.can() + 0.001) - w.even) * 6.0 * TICK } }
+    // the same for turning: a lean that is only a little off would else never be worth a wing's while
+    let behind = s.turn_owes.add(turning.sub(s.turned).scale(TICK)).scale(1.0 - 3.0 * TICK)
+    let limit = whole * EVENS * 0.5 * (s.half.x + s.half.z)
+    if behind.length() > limit { behind = behind.normalize_or_zero().scale(limit) }
+    b.segments[k].turn_owes = behind
+    b.segments[k].twisted = turning.add(behind.scale(1.0 / EVENS))
+    // the balance cheat, as on its feet: a little turning from nowhere
+    let help = twist
+    let most = b.steady * whole * b.stand * 1.3 * ((s.ease.x + s.ease.z) * 0.5)
+    if help.length() > most { help = help.normalize_or_zero().scale(most) }
+    b.segments[k].spin = b.segments[k].spin.add(help.scale(TICK))
+}
+
+/// Where a wing goes next.
+fn Wing.moves(mut w: Wing, air: Air, phase: f32, s: Segment, open: bool, hardest: f32, short: f32) {
+    w.fold += ((if open { 0.0f32 } else { 1.0 }) - w.fold) * (1.0 - std.f32.exp(-(if open { 12.0f32 } else { 5.0 }) * TICK))
+    if !open || air == .Squats {
+        // high over the back, ready to strike
+        let goal = if open { 1.0f32 } else { 0.2 }
+        w.goes = (goal - w.beat) * 9.0
+        w.beat += w.goes * TICK
+        w.twist *= 1.0 - 8.0 * TICK
+        w.drawn *= 1.0 - 8.0 * TICK
+        w.works = if open { 0.9 } else { 0.0 }
+        w.wants = math.Vec3.ZERO
+        w.ahead *= 1.0 - 8.0 * TICK
+        w.mid = w.vee
+        w.up = w.up.lerp(v(0.0, std.f32.cos(w.slant), -std.f32.sin(w.slant)), 8.0 * TICK).normalize_or_zero()
+        return
+    }
+    // it works harder as long as the body gets too little, and the one that is asked for more than it is used to works hardest
+    // what the wind of its own speed carries, it needn't beat for: fast enough, it sails
+    let wind = s.speed.length()
+    let sails = 0.8 * 0.5 * AIR * wind * wind * w.span * w.left * w.chord * 0.85 / w.can()
+    let needs = (w.even - sails).max(0.03)
+    w.works += ((std.f32.pow(needs, 0.75) + 0.15 * short.max(-1.0).min(2.0)).max(0.02).min(1.0) - w.works) * 10.0 * TICK
+    let wide = WIDEST * w.works.sqrt()
+    let t = phase - w.lag * 2.0 * std.f32.PI * (1.0 - 0.7 * soft(0.6, 1.0, hardest))
+    // a real wing takes longer over its way down than up
+    let slow = DOWN_LONGER * w.draws
+    let round_ = t - slow * (1.0 - std.f32.cos(t))
+    let goal = w.mid + wide * std.f32.cos(round_)
+    let was = w.beat
+    w.beat += (goal - w.beat) * (1.0 - std.f32.exp(-110.0 * TICK))
+    w.goes = (w.beat - was) / TICK
+    // it turns over a little before the beat does, as flies do: the wing it will be in a moment is what counts
+    let turns = 2.0 * std.f32.PI * w.quick * (0.72 + 0.28 * hardest)
+    let then = t + turns * AHEAD
+    w.soon = -wide * turns * std.f32.sin(then - slow * (1.0 - std.f32.cos(then))) * (1.0 - slow * std.f32.sin(then))
+    if w.soon * w.goes > 0.0 { w.soon = w.goes }
+    // on its way up it makes itself small, if it can
+    w.stroke = t / (2.0 * std.f32.PI)
+    let small = w.draws * soft(0.15, 0.6, w.works) * real(DRAWN, w.stroke)
+    w.drawn += (small - w.drawn) * (1.0 - std.f32.exp(-60.0 * TICK))
+}
+
+/// Pieces of wing on their way down: plates in the air like the rest, so they tumble and sail by themselves.
+fn Beast.flutter(mut b: Beast, ground: (f32, f32) -> f32) {
+    for c in mut b.scraps {
+        c.age += TICK
+        let w = b.wings[c.wing]
+        let half = w.span * (c.to - c.from) * 0.5
+        let kilos = 0.9 * half * 2.0 * w.chord
+        let floor = ground(c.at.x, c.at.z) + 0.03
+        if c.at.y <= floor {
+            c.at.y = floor
+            c.lively *= 1.0 - 5.0 * TICK
+            c.speed = math.Vec3.ZERO
+            // it lies down flat
+            let y = c.turn.mul_vec3(math.Vec3.Y)
+            let flat_ = math.Quat.from_rotation_arc(y, if y.y >= 0.0 { math.Vec3.Y } else { math.Vec3.NEG_Y })
+            c.turn = c.turn.slerp(flat_.mul(c.turn), 6.0 * TICK).normalize_or_identity()
+            continue
+        }
+        let x = c.turn.mul_vec3(math.Vec3.X)
+        let y = c.turn.mul_vec3(math.Vec3.Y)
+        c.speed.y -= DOWN * TICK
+        for side in [1.0f32, -1.0] {
+            let arm = x.scale(side * half * 0.55)
+            let f = plate(c.speed.add(c.spin.cross(arm)), y, half * w.chord * 0.8).scale(TICK / kilos)
+            if f.length() > 0.5 * c.speed.length() + 0.05 { f = f.normalize_or_zero().scale(0.5 * c.speed.length() + 0.05) }
+            c.speed = c.speed.add(f)
+            c.spin = c.spin.add(arm.cross(f).scale(2.0 / (half * half + 0.02)))
+        }
+        // the front edge likes to dip
+        c.spin = c.spin.add(x.scale(c.speed.dot(y) * 5.0 * TICK)).scale(1.0 - 1.5 * TICK)
+        let fast = c.spin.length().min(12.0)
+        c.at = c.at.add(c.speed.scale(TICK))
+        if fast > 0.001 { c.turn = math.Quat.from_axis_angle(c.spin.normalize_or_zero(), fast * TICK).mul(c.turn).normalize_or_identity() }
+    }
+}

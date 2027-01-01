@@ -1,0 +1,379 @@
+/// A body with fewer triangles that keeps its outline: edges go one after the other, the least missed first (after Garland and Heckbert). What stays are places of the model's own, so its bones still hold them.
+namespace thin
+
+/// How far a spot is off the planes it lay on: the squares of the distances, times their area.
+@derive(Copy)
+priv struct Planes { a: f64 = 0.0, b: f64 = 0.0, c: f64 = 0.0, d: f64 = 0.0, e: f64 = 0.0, f: f64 = 0.0, g: f64 = 0.0, h: f64 = 0.0, i: f64 = 0.0, j: f64 = 0.0 }
+priv fn Planes.and(p: Planes, q: Planes) -> Planes { Planes { a: p.a + q.a, b: p.b + q.b, c: p.c + q.c, d: p.d + q.d, e: p.e + q.e, f: p.f + q.f, g: p.g + q.g, h: p.h + q.h, i: p.i + q.i, j: p.j + q.j } }
+/// The plane through p that faces n.
+priv fn plane(n: math.Vec3, p: math.Vec3, much: f32) -> Planes {
+    let (x, y, z, w) = (n.x.to_f64(), n.y.to_f64(), n.z.to_f64(), much.to_f64())
+    let k = -(x * p.x.to_f64() + y * p.y.to_f64() + z * p.z.to_f64())
+    Planes { a: x * x * w, b: x * y * w, c: x * z * w, d: x * k * w, e: y * y * w, f: y * z * w, g: y * k * w, h: z * z * w, i: z * k * w, j: k * k * w }
+}
+priv fn Planes.off(q: Planes, p: math.Vec3) -> f64 {
+    let (x, y, z) = (p.x.to_f64(), p.y.to_f64(), p.z.to_f64())
+    (q.a * x * x + 2.0 * q.b * x * y + 2.0 * q.c * x * z + 2.0 * q.d * x + q.e * y * y + 2.0 * q.f * y * z + 2.0 * q.g * y + q.h * z * z + 2.0 * q.i * z + q.j).max(0.0)
+}
+
+/// How much an edge of the paint counts, and one where the skin ends, as at a sleeve: next to nothing else holds an arm that ends there.
+const SEAM: f32 = 1.0
+const END: f32 = 30.0
+/// A figure on its way to fewer triangles: all its parts together, so that each gives up what is missed least.
+///
+///     let t = thin.thinning()
+///     for p in m.parts { t.adds(p.points, p.order) }
+///     t.to(5000)
+///     let one = t.body(0)          its first part, as it is now; `to` can go on from there
+///
+/// A corner of a triangle is two things: the place it stands at, shared by all paint that meets there, and the point of the model whose paint and facing it shows.
+pub struct Thinning {
+    points: Vec<u8>
+    /// each place: one of the points there, where it is, what it lay on
+    of: Vec<u32>
+    at: Vec<math.Vec3>
+    lay: Vec<Planes>
+    /// three to a triangle
+    place: Vec<u32>
+    paint: Vec<u32>
+    /// which piece of paint each point of the model is on, and which lies in each cell of the picture, 0 none
+    piece: Vec<u32>
+    painted: Vec<Vec<u32>>
+    /// which part each triangle is of, and each point of the model
+    part: Vec<u32>
+    parts: Vec<u32>
+}
+/// The picture is looked at in so many cells each way.
+const CELL: u64 = 512
+/// Which cell of the picture this is, `x` and `y` cells further on.
+priv fn cell(u: f32, v: f32, x: i64, y: i64) -> u64 {
+    let (a, b) = (((u - u.floor()) * CELL.to_f32()).to_i64() + x, ((v - v.floor()) * CELL.to_f32()).to_i64() + y)
+    (std.num.clamp(b, 0, CELL.to_i64() - 1) * CELL.to_i64() + std.num.clamp(a, 0, CELL.to_i64() - 1)).to_u64()
+}
+priv fn Thinning.shows(t: Thinning, p: u32) -> (f32, f32) { (float(t.points, p.to_u64() * POINT + 24), float(t.points, p.to_u64() * POINT + 28)) }
+/// Which pieces the paint of a part comes in, and where they lie. Its triangles begin at the corner `from`, its points at `first`.
+priv fn Thinning.pieces(mut t: Thinning, from: u64, first: u64) {
+    for i in first..t.points.len() / POINT { t.piece.push(i.to_u32()) }
+    for k in from..t.paint.len() {
+        let (a, b) = (t.top(t.paint[k]), t.top(t.paint[k - k % 3]))
+        if a != b { t.piece[std.num.max(a, b).to_u64()] = std.num.min(a, b) }
+    }
+    for i in first..t.piece.len() { let one = t.top(i.to_u32()); t.piece[i] = one }
+    let cells = Vec.filled<u32>(CELL * CELL, 0)
+    for k in from / 3..t.paint.len() / 3 {
+        let c = [t.shows(t.paint[k * 3]), t.shows(t.paint[k * 3 + 1]), t.shows(t.paint[k * 3 + 2])]
+        let own = t.piece[t.paint[k * 3].to_u64()] + 1
+        let far = (c[0].0 - c[1].0).abs().max((c[0].1 - c[1].1).abs()).max((c[1].0 - c[2].0).abs()).max((c[1].1 - c[2].1).abs()).max((c[2].0 - c[0].0).abs()).max((c[2].1 - c[0].1).abs())
+        let steps = (far * CELL.to_f32() * 1.5).ceil().max(1.0).min(200.0).to_u64()
+        for i in 0..steps + 1 { for j in 0..steps + 1 - i {
+            let (x, y) = (i.to_f32() / steps.to_f32(), j.to_f32() / steps.to_f32())
+            let z = 1.0 - x - y
+            cells[cell(c[0].0 * x + c[1].0 * y + c[2].0 * z, c[0].1 * x + c[1].1 * y + c[2].1 * z, 0, 0)] = own
+        } }
+    }
+    t.painted.push(move cells)
+}
+priv fn Thinning.top(t: Thinning, i: u32) -> u32 {
+    let k = i
+    while t.piece[k.to_u64()] != k { k = t.piece[k.to_u64()] }
+    k
+}
+/// Does a triangle with these three points of paint show nothing but its own piece?
+priv fn Thinning.covered(t: Thinning, p: [u32; 3]) -> bool {
+    let own = t.piece[p[0].to_u64()]
+    let part = t.parts[p[0].to_u64()].to_u64()
+    if t.piece[p[1].to_u64()] != own || t.piece[p[2].to_u64()] != own { return false }
+    let c = [t.shows(p[0]), t.shows(p[1]), t.shows(p[2])]
+    for w in [[0.5f32, 0.5, 0.0], [0.0, 0.5, 0.5], [0.5, 0.0, 0.5], [0.34, 0.33, 0.33]] {
+        let (u, v) = (c[0].0 * w[0] + c[1].0 * w[1] + c[2].0 * w[2], c[0].1 * w[0] + c[1].1 * w[1] + c[2].1 * w[2])
+        let there = false
+        for (x, y) in [(0i64, 0i64), (1, 0), (-1, 0), (0, 1), (0, -1)] { if t.painted[part][cell(u, v, x, y)] == own + 1 { there = true; break } }
+        if !there { return false }
+    }
+    true
+}
+pub fn Thinning.triangles(t: Thinning) -> u64 { t.place.len() / 3 }
+
+pub fn thinning() -> Thinning { Thinning { points: [], of: [], at: [], lay: [], place: [], paint: [], piece: [], painted: [], part: [], parts: [] } }
+pub fn Thinning.adds(mut t: Thinning, points: [u8], order: [u8]) {
+    let part = t.painted.len().to_u32()
+    let first = t.points.len() / POINT
+    let from = t.place.len()
+    let own = points.to_vec()
+    t.points.append_move(move own)
+    // points less than a tenth of a millimetre apart are one place
+    let known: Map<u64, u32> = Map.new()
+    let stands: Vec<u32> = Vec.with_capacity(points.len() / POINT)
+    for i in 0..points.len() / POINT {
+        let p = math.Vec3.new(float(points, i * POINT), float(points, i * POINT + 4), float(points, i * POINT + 8))
+        let key = ((((p.x + 64.0) * 10000.0 + 0.5).to_u64() << 21) | ((p.y + 64.0) * 10000.0 + 0.5).to_u64()) << 21 | ((p.z + 64.0) * 10000.0 + 0.5).to_u64()
+        let new = t.of.len().to_u32()
+        let one = known.lookup(key) ?? new
+        if one == new {
+            known.insert(key, new)
+            t.of.push((first + i).to_u32())
+            t.at.push(p)
+            t.lay.push(Planes {})
+        }
+        stands.push(one)
+        t.parts.push(part)
+    }
+    for k in 0..order.len() / 12 {
+        let c = [whole(order, k * 12), whole(order, k * 12 + 4), whole(order, k * 12 + 8)]
+        let s = [stands[c[0].to_u64()], stands[c[1].to_u64()], stands[c[2].to_u64()]]
+        if s[0] == s[1] || s[1] == s[2] || s[0] == s[2] { continue }
+        for e in 0u64..3 { t.place.push(s[e]); t.paint.push(first.to_u32() + c[e]) }
+        t.part.push(part)
+    }
+    t.pieces(from, first)
+    // small parts count for more than their size: an eye is little skin, and missed at once
+    let skin = 0.0f32
+    for k in from / 3..t.place.len() / 3 {
+        let o = t.at[t.place[k * 3].to_u64()]
+        skin += t.at[t.place[k * 3 + 1].to_u64()].sub(o).cross(t.at[t.place[k * 3 + 2].to_u64()].sub(o)).length() * 0.5
+    }
+    let counts = 1.0 / skin.max(0.000001).sqrt()
+    // every place knows the planes of the triangles about it, and every edge which paint it has on either side
+    let sides: Map<u64, u64> = Map.new()
+    for k in from / 3..t.place.len() / 3 {
+        let s = [t.place[k * 3].to_u64(), t.place[k * 3 + 1].to_u64(), t.place[k * 3 + 2].to_u64()]
+        let x = t.at[s[1]].sub(t.at[s[0]]).cross(t.at[s[2]].sub(t.at[s[0]]))
+        let q = plane(x.normalize_or_zero(), t.at[s[0]], x.length() * counts)
+        for e in 0u64..3 {
+            t.lay[s[e]] = t.lay[s[e]].and(q)
+            let (a, b, c, d) = (s[e], s[(e + 1) % 3], t.paint[k * 3 + e].to_u64(), t.paint[k * 3 + (e + 1) % 3].to_u64())
+            let key = std.num.min(a, b) << 32 | std.num.max(a, b)
+            let paint = if a < b { c << 32 | d } else { d << 32 | c }
+            match sides.lookup(key) {
+                .None => sides.insert(key, paint),
+                .Some(p) => sides.insert(key, if p == paint { SMOOTH } else { TWO }),
+            }
+        }
+    }
+    // where the skin or a piece of its paint ends, a wall stands on the edge
+    for k in from / 3..t.place.len() / 3 {
+        let s = [t.place[k * 3].to_u64(), t.place[k * 3 + 1].to_u64(), t.place[k * 3 + 2].to_u64()]
+        let n = t.at[s[1]].sub(t.at[s[0]]).cross(t.at[s[2]].sub(t.at[s[0]])).normalize_or_zero()
+        for e in 0u64..3 {
+            let (a, b) = (s[e], s[(e + 1) % 3])
+            let side = sides.lookup(std.num.min(a, b) << 32 | std.num.max(a, b)) ?? SMOOTH
+            if side == SMOOTH { continue }
+            let long = t.at[b].sub(t.at[a])
+            let q = plane(long.cross(n).normalize_or_zero(), t.at[a], long.length_sq() * counts * if side == TWO { SEAM } else { END })
+            for i in [a, b] { t.lay[i] = t.lay[i].and(q) }
+        }
+    }
+}
+const SMOOTH: u64 = std.u64.MAX
+const TWO: u64 = std.u64.MAX - 1
+
+/// Down to `most` triangles, or as few as go without a fold.
+pub fn Thinning.to(mut t: Thinning, most: u64) {
+    let n = t.at.len()
+    let first: Vec<u32> = Vec.filled(n + 1, 0)
+    let list: Vec<u32> = []
+    let seen: Vec<u32> = Vec.filled(n, 0)
+    let stamp = 0u32
+    let busy: Vec<bool> = Vec.filled(n, false)
+    let round = 0u64
+    // some skins have edges on which three triangles hang: they go last
+    let last = false
+    // no dearer edge than this share of them goes in one round
+    let share = 0.33f32
+    while t.place.len() / 3 > most && round < 200 {
+        round += 1
+        let many = t.place.len() / 3
+        // which triangles hang on which place
+        for i in 0..n + 1 { first[i] = 0 }
+        for i in t.place { first[i.to_u64() + 1] += 1 }
+        for i in 0..n { first[i + 1] += first[i] }
+        list.clear()
+        for _i in 0..t.place.len() { list.push(0) }
+        let fill = first.clone()
+        for k in 0..t.place.len() {
+            let i = t.place[k].to_u64()
+            list[fill[i].to_u64()] = (k / 3).to_u32()
+            fill[i] += 1
+        }
+        // what it costs to pull one end of an edge onto the other, cheapest first; the price stands in the upper half of the number, the way in its last bit
+        let edges: Vec<u64> = Vec.with_capacity(many * 2)
+        for k in 0..t.place.len() {
+            let a = t.place[k].to_u64()
+            let b = t.place[k - k % 3 + (k + 1) % 3].to_u64()
+            if a > b { continue }
+            let q = t.lay[a].and(t.lay[b])
+            let long = t.at[a].distance_sq(t.at[b]).to_f64()
+            let (onto_b, onto_a) = (q.off(t.at[b]), q.off(t.at[a]))
+            let price = (onto_b.min(onto_a) + long * long * 0.0004).to_f32()
+            edges.push(price.to_bits().to_u64() << 32 | k << 1 | if onto_a < onto_b { 1 } else { 0 })
+        }
+        edges.sort()
+        for i in 0..n { busy[i] = false }
+        let gone = 0u64
+        let want = many - most
+        let upto = (edges.len().to_f32() * share).to_u64() + 8
+        let tried = 0u64
+        for key in edges {
+            tried += 1
+            if gone >= want || tried > upto { break }
+            let k = (key & 4294967295) >> 1
+            let a = t.place[k].to_u64()
+            let b = t.place[k - k % 3 + (k + 1) % 3].to_u64()
+            if key & 1 == 1 { let c = a; a = b; b = c }
+            if a == b || busy[a] || busy[b] { continue }
+            // no more than two neighbours in common, or the skin would grow together
+            stamp += 2
+            for s in first[a]..first[a + 1] { for e in 0u64..3 { seen[t.place[list[s.to_u64()].to_u64() * 3 + e].to_u64()] = stamp } }
+            let shared = 0u64
+            for s in first[b]..first[b + 1] { for e in 0u64..3 {
+                let i = t.place[list[s.to_u64()].to_u64() * 3 + e].to_u64()
+                if seen[i] == stamp && i != a && i != b { shared += 1; seen[i] = stamp + 1 }
+            } }
+            if shared > 2 && !last { continue }
+            // paint that a and b have in common moves with it; other paint is pulled along
+            let was: [u32; 6] = [0; 6]
+            let now: [u32; 6] = [0; 6]
+            let have = 0u64
+            for s in first[a]..first[a + 1] {
+                let c = list[s.to_u64()].to_u64() * 3
+                let from = 3u64
+                let to = 3u64
+                for e in 0u64..3 { if t.place[c + e].to_u64() == a { from = e } else if t.place[c + e].to_u64() == b { to = e } }
+                if from < 3 && to < 3 && have < 6 { was[have] = t.paint[c + from]; now[have] = t.paint[c + to]; have += 1 }
+            }
+            if !t.keeps(list, first, a, b, was, now, have, last) { continue }
+            for s in first[a]..first[a + 1] {
+                let c = list[s.to_u64()].to_u64() * 3
+                for e in 0u64..3 {
+                    busy[t.place[c + e].to_u64()] = true
+                    if t.place[c + e].to_u64() != a { continue }
+                    t.place[c + e] = b.to_u32()
+                    for h in 0..have { if was[h] == t.paint[c + e] { t.paint[c + e] = now[h]; break } }
+                }
+            }
+            for s in first[b]..first[b + 1] { for e in 0u64..3 { busy[t.place[list[s.to_u64()].to_u64() * 3 + e].to_u64()] = true } }
+            t.lay[b] = t.lay[b].and(t.lay[a])
+            gone += 2
+        }
+        let place: Vec<u32> = Vec.with_capacity(t.place.len())
+        let paint: Vec<u32> = Vec.with_capacity(t.place.len())
+        let part: Vec<u32> = Vec.with_capacity(many)
+        for k in 0..many {
+            let c = [t.place[k * 3], t.place[k * 3 + 1], t.place[k * 3 + 2]]
+            if c[0] == c[1] || c[1] == c[2] || c[0] == c[2] { continue }
+            for e in 0u64..3 { place.push(c[e]); paint.push(t.paint[k * 3 + e]) }
+            part.push(t.part[k])
+        }
+        t.place = move place
+        t.paint = move paint
+        t.part = move part
+        if gone * 40 > want { continue }
+        if !last { last = true } else if share < 1.0 { share *= 1.5 } else if gone == 0 { break }
+    }
+}
+/// Does every triangle about `a` still face its way and show its own paint, and none become a splinter, once `a` is where `b` is? `was` and `now`: the paint that changes. `last`: the paint doesn't matter any more.
+priv fn Thinning.keeps(t: Thinning, list: Vec<u32>, first: Vec<u32>, a: u64, b: u64, was: [u32; 6], now: [u32; 6], have: u64, last: bool) -> bool {
+    for s in first[a]..first[a + 1] {
+        let c = list[s.to_u64()].to_u64() * 3
+        let i = [t.place[c].to_u64(), t.place[c + 1].to_u64(), t.place[c + 2].to_u64()]
+        if i[0] == b || i[1] == b || i[2] == b { continue }
+        let old = [t.at[i[0]], t.at[i[1]], t.at[i[2]]]
+        let new = [if i[0] == a { t.at[b] } else { old[0] }, if i[1] == a { t.at[b] } else { old[1] }, if i[2] == a { t.at[b] } else { old[2] }]
+        let faced = old[1].sub(old[0]).cross(old[2].sub(old[0]))
+        let faces = new[1].sub(new[0]).cross(new[2].sub(new[0]))
+        if faced.dot(faces) < 0.3 * faced.length() * faces.length() { return false }
+        let longest = new[1].distance_sq(new[0]).max(new[2].distance_sq(new[1])).max(new[0].distance_sq(new[2]))
+        if faces.length() < 0.04 * longest && faces.length() < faced.length() { return false }
+        if last { continue }
+        let paint = [t.paint[c], t.paint[c + 1], t.paint[c + 2]]
+        for e in 0u64..3 { if i[e] == a { for h in 0..have { if was[h] == paint[e] { paint[e] = now[h]; break } } } }
+        if !t.covered(paint) { return false }
+    }
+    true
+}
+/// One of its parts as it is now, with no more points than it needs, in the order that costs the chip least.
+pub fn Thinning.body(t: Thinning, part: u64) -> Lighter {
+    let known: Map<u64, u32> = Map.new()
+    let out = Lighter { points: [], order: [] }
+    for k in 0..t.place.len() {
+        if t.part[k / 3].to_u64() != part { continue }
+        let key = t.place[k].to_u64() << 32 | t.paint[k].to_u64()
+        let new = known.len().to_u32()
+        let one = known.lookup(key) ?? new
+        if one == new {
+            known.insert(key, new)
+            // where it is and which bones move it come from the place, the rest from the paint
+            let (from, own) = (t.of[t.place[k].to_u64()].to_u64() * POINT, t.paint[k].to_u64() * POINT)
+            for i in 0..POINT { out.points.push(t.points[if i < 12 || i >= 32 && i < 40 { from + i } else { own + i }]) }
+        }
+        out.order.push_u32_le(one)
+    }
+    out.ordered()
+}
+
+/// Which dots of a picture of `wide` x `high` a part shows: added to those in `out`, row by row.
+pub fn covers(points: [u8], order: [u8], wide: u64, high: u64, mut out: Vec<bool>) {
+    for k in 0..order.len() / 12 {
+        let (x, y) = ([0.0f32; 3], [0.0f32; 3])
+        for e in 0u64..3 {
+            let at = whole(order, k * 12 + e * 4).to_u64() * POINT
+            x[e] = float(points, at + 24) * wide.to_f32() - 0.5
+            y[e] = float(points, at + 28) * high.to_f32() - 0.5
+        }
+        // paint that repeats has no dots of its own
+        let (low, top) = (y[0].min(y[1]).min(y[2]).ceil().max(0.0), y[0].max(y[1]).max(y[2]).floor().min(high.to_f32() - 1.0))
+        let row = low
+        while row <= top {
+            // between the sides this row crosses
+            let (from, to) = (wide.to_f32(), -1.0f32)
+            for e in 0u64..3 {
+                let (a, b) = (e, (e + 1) % 3)
+                if y[a].min(y[b]) > row || y[a].max(y[b]) < row { continue }
+                if y[a] == y[b] { from = from.min(x[a]).min(x[b]); to = to.max(x[a]).max(x[b]); continue }
+                let at = x[a] + (x[b] - x[a]) * (row - y[a]) / (y[b] - y[a])
+                from = from.min(at)
+                to = to.max(at)
+            }
+            let n = from.ceil().max(0.0)
+            while n <= to && n < wide.to_f32() { out[row.to_u64() * wide + n.to_u64()] = true; n += 1.0 }
+            row += 1.0
+        }
+    }
+}
+/// A picture and its smaller copies, each half as wide and high, down to one dot. What nobody painted takes the colour of what is next to it: a triangle that cuts a corner, and the small copies, show paint and not the black in between.
+pub fn copies(dots: Vec<u8>, wide: u64, high: u64, painted: Vec<bool>) -> Vec<(Vec<u8>, u64, u64)> {
+    let all: Vec<(Vec<u8>, u64, u64)> = [(dots.clone(), wide, high)]
+    let known: Vec<Vec<bool>> = [painted.clone()]
+    while all[all.len() - 1].1 > 1 || all[all.len() - 1].2 > 1 {
+        let k = all.len() - 1
+        let (w, h) = (all[k].1, all[k].2)
+        let (nw, nh) = (std.num.max(w / 2, 1), std.num.max(h / 2, 1))
+        let next: Vec<u8> = Vec.filled(nw * nh * 4, 0)
+        let has: Vec<bool> = Vec.filled(nw * nh, false)
+        for y in 0..nh { for x in 0..nw {
+            let sum: [u32; 4] = [0; 4]
+            let n = 0u32
+            for j in 0..std.num.min(h, 2) { for i in 0..std.num.min(w, 2) {
+                let at = (y * 2 + j) * w + x * 2 + i
+                if !known[k][at] { continue }
+                n += 1
+                for c in 0u64..4 { sum[c] += all[k].0[at * 4 + c].to_u32() }
+            } }
+            if n == 0 { continue }
+            has[y * nw + x] = true
+            for c in 0u64..4 { next[(y * nw + x) * 4 + c] = ((sum[c] + n / 2) / n).to_u8() }
+        } }
+        all.push((move next, nw, nh))
+        known.push(move has)
+    }
+    for up in 1..all.len() {
+        let k = all.len() - 1 - up
+        let (w, h, nw, nh) = (all[k].1, all[k].2, all[k + 1].1, all[k + 1].2)
+        for y in 0..h { for x in 0..w {
+            if known[k][y * w + x] { continue }
+            let from = std.num.min(y / 2, nh - 1) * nw + std.num.min(x / 2, nw - 1)
+            for c in 0u64..4 { all[k].0[(y * w + x) * 4 + c] = all[k + 1].0[from * 4 + c] }
+        } }
+    }
+    all
+}

@@ -1,0 +1,62 @@
+/// One solid shape round thousands of fine strands that lie close: a beard, a head of hair.
+/// The strands themselves come back in its pictures.
+namespace light
+
+/// How full of strands the space is, on a grid, 0 to 1, softened. Between the dots it is mixed.
+pub struct Full { lo: math.Vec3, step: f32, nx: u64, ny: u64, nz: u64, dots: Vec<f32> }
+
+/// step: how wide a dot is. Gaps narrower than about two of them close.
+pub fn Full.of(h: Heavy, step: f32) -> Full {
+    let lo = math.Vec3.splat(1.0e30)
+    let hi = math.Vec3.splat(-1.0e30)
+    for p in h.at {
+        lo = lo.min(p)
+        hi = hi.max(p)
+    }
+    lo = lo.sub(math.Vec3.splat(step * 5.0))
+    let far = hi.sub(lo).scale(1.0 / step)
+    let g = Full { lo: lo, step: step, nx: far.x.to_u64() + 6, ny: far.y.to_u64() + 6, nz: far.z.to_u64() + 6, dots: [] }
+    let dots: Vec<f32> = Vec.filled(g.nx * g.ny * g.nz, 0.0)
+    for p in h.at {
+        let q = p.sub(lo).scale(1.0 / step)
+        dots[((q.z + 0.5).to_u64() * g.ny + (q.y + 0.5).to_u64()) * g.nx + (q.x + 0.5).to_u64()] = 1.0
+    }
+    for _r in 0..2 { for skip in [1u64, g.nx, g.nx * g.ny] { dots = soft(dots, skip) } }
+    g.dots = move dots
+    g
+}
+
+/// Each dot with its neighbours on both sides along one direction. The rim of the grid is empty, so it stays as it is.
+priv fn soft(d: Vec<f32>, skip: u64) -> Vec<f32> {
+    let out = d.clone()
+    for i in skip..d.len() - skip { out[i] = (d[i - skip] + d[i] * 2.0 + d[i + skip]) * 0.25 }
+    out
+}
+
+pub fn Full.much(g: Full, p: math.Vec3) -> f32 {
+    let q = p.sub(g.lo).scale(1.0 / g.step)
+    if q.x < 0.0 || q.y < 0.0 || q.z < 0.0 { return 0.0 }
+    let (x, y, z) = (q.x.to_u64(), q.y.to_u64(), q.z.to_u64())
+    if x + 1 >= g.nx || y + 1 >= g.ny || z + 1 >= g.nz { return 0.0 }
+    let (u, v, w) = (q.x - x.to_f32(), q.y - y.to_f32(), q.z - z.to_f32())
+    let i = (z * g.ny + y) * g.nx + x
+    let sum: f32 = 0.0
+    for c in 0u64..8 {
+        let part = (if c % 2 == 1 { u } else { 1.0 - u }) * (if c / 2 % 2 == 1 { v } else { 1.0 - v }) * (if c / 4 == 1 { w } else { 1.0 - w })
+        sum += g.dots[i + c % 2 + c / 2 % 2 * g.nx + c / 4 * g.nx * g.ny] * part
+    }
+    sum
+}
+
+impl shapes.Field for Full {
+    fn dist(f: Full, p: math.Vec3) -> f32 { (0.22 - f.much(p)) * f.step * 3.0 }
+    fn form(f: Full, p: math.Vec3) -> f32 { f.dist(p) }
+    fn paint(_f: Full, _p: math.Vec3, _n: math.Vec3) -> shapes.Paint { shapes.Paint { c: math.Vec3.splat(0.5) } }
+}
+
+/// The shape round all strands, without loose crumbs.
+pub fn shell(h: Heavy, step: f32) -> shapes.Mesh needs { std.tasks.Tasks } {
+    let g = Full.of(h, step)
+    let hi = g.lo.add(shapes.v3(g.nx.to_f32(), g.ny.to_f32(), g.nz.to_f32()).scale(step))
+    shapes.mesh_of(g, g.lo, hi, step).without_crumbs(0.004)
+}

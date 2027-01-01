@@ -1,0 +1,158 @@
+/// The simplest body to try moves on: a jointed wooden doll, made by numbers. Not a character, and not meant to become one.
+namespace moves
+
+@derive(Copy)
+pub struct Build { pub tall: f32 = 1.76, pub broad: f32 = 1.0, pub legs: f32 = 1.0 }
+
+/// Shapes piled up into one part of a model.
+pub struct Clay { points: Vec<u8>, order: Vec<u8>, count: u64, low: math.Vec3, high: math.Vec3 }
+pub fn clay() -> Clay { Clay { points: [], order: [], count: 0, low: math.Vec3.splat(1.0e9), high: math.Vec3.splat(-1.0e9) } }
+/// Done: a stiff part, for things.
+pub fn Clay.part(move c: Clay, name: str, material: u64) -> model.Part { model.Part { name: name.clone(), points: move c.points, order: move c.order, count: c.count, material, bends: false, on: .None, lies: math.Mat4.IDENTITY, low: c.low, high: c.high } }
+pub fn stuff(name: str, rough: f32, metal: f32) -> model.Material { model.Material { name: name.clone(), colour: [1.0, 1.0, 1.0, 1.0], rough, metal, picture: .None, painted: [], normal: .None, bumps: 1.0, surface: .None, shuts: false, glow: [0.0, 0.0, 0.0], glow_picture: .None, skin: 0.0, thin: 0.0, thin_colour: [1.0, 1.0, 1.0], cut: 0.0 } }
+
+/// A round piece from one end to the other. rings: how far along, how wide, how deep.
+pub fn Clay.turn(mut c: Clay, bone: u64, from: math.Vec3, to: math.Vec3, rings: [(f32, f32, f32)], colour: math.Vec3) {
+    let axis = to.sub(from)
+    let long = axis.length()
+    let q = math.Quat.from_rotation_arc(math.Vec3.Y, axis.normalize_or_zero())
+    let first = (c.points.len() / model.POINT).to_u32()
+    let around = 28u64
+    for i in 0..rings.len() {
+        let (h, w, d) = rings[i]
+        let (h0, w0, _) = rings[if i > 0 { i - 1 } else { 0 }]
+        let (h1, w1, _) = rings[if i + 1 < rings.len() { i + 1 } else { i }]
+        for k in 0u64..around + 1 {
+            let (s, co) = std.f32.sin_cos(k.to_f32() / around.to_f32() * std.f32.TAU)
+            let p = from.add(q.mul_vec3(math.Vec3.new(co * w, h * long, s * d)))
+            let slope = -(w1 - w0)
+            let rise = ((h1 - h0) * long).max(0.00001)
+            let n = q.mul_vec3(math.Vec3.new(co * rise * d.max(0.001), slope * (w * d).max(0.0000001).sqrt(), s * rise * w.max(0.001)).normalize_or_zero())
+            c.low = c.low.min(p)
+            c.high = c.high.max(p)
+            for v in [p.x, p.y, p.z, n.x, n.y, n.z, 0.0, 0.0] { c.points.push_u32_le(v.to_bits()) }
+            for b in [bone.to_u8(), 0u8, 0, 0, 255, 0, 0, 0] { c.points.push(b) }
+            for v in [colour.x, colour.y, colour.z] { c.points.push_u32_le(v.to_bits()) }
+            for b in [0u8, 0, 0, 1] { c.points.push(b) }
+        }
+    }
+    let row = (around + 1).to_u32()
+    for i in 0u32..(rings.len() - 1).to_u32() {
+        for k in 0u32..around.to_u32() {
+            let a = first + i * row + k
+            for v in [a, a + row, a + 1, a + 1, a + row, a + row + 1] { c.order.push_u32_le(v) }
+            c.count += 6
+        }
+    }
+}
+/// A limb: round at both ends, thickest where the muscle sits.
+priv fn Clay.limb(mut c: Clay, bone: u64, from: math.Vec3, to: math.Vec3, top: f32, thick: f32, end: f32, colour: math.Vec3) {
+    let long = from.distance(to)
+    let rings: Vec<(f32, f32, f32)> = []
+    for i in 0u64..7 { let (s, co) = std.f32.sin_cos(i.to_f32() / 6.0 * (std.f32.PI / 2.0)); rings.push((-co * top / long, s * top, s * top)) }
+    for i in 1u64..10 {
+        let u = i.to_f32() / 10.0
+        let r = mix(top, end, soft(0.0, 1.0, u)) + (thick - (top + end) * 0.5) * std.f32.sin(std.f32.PI * std.f32.pow(u, 0.8))
+        rings.push((u, r, r))
+    }
+    for i in 0u64..7 { let (s, co) = std.f32.sin_cos(i.to_f32() / 6.0 * (std.f32.PI / 2.0)); rings.push((1.0 + s * end / long, co * end, co * end)) }
+    c.turn(bone, from, to, rings, colour)
+}
+/// An egg: middle, and how far it reaches each way.
+priv fn Clay.egg(mut c: Clay, bone: u64, at: math.Vec3, size: math.Vec3, colour: math.Vec3) {
+    let rings: Vec<(f32, f32, f32)> = []
+    for i in 0u64..17 { let (s, co) = std.f32.sin_cos(i.to_f32() / 16.0 * std.f32.PI); rings.push(((1.0 - co) * 0.5, s * size.x, s * size.z)) }
+    c.turn(bone, at.sub(math.Vec3.new(0.0, size.y, 0.0)), at.add(math.Vec3.new(0.0, size.y, 0.0)), rings, colour)
+}
+
+priv fn Build.at(b: Build, x: f32, y: f32, z: f32) -> math.Vec3 {
+    let k = b.tall / 1.76
+    math.Vec3.new(x * b.broad * k, (if y < 0.93 { y * b.legs } else { y - 0.93 + 0.93 * b.legs }) * k, z * k)
+}
+priv fn level_ground(_x: f32, _z: f32) -> f32 { 0.0 }
+
+pub fn doll(b: Build) -> model.Model {
+    let k = b.tall / 1.76
+    let places: Vec<(str, Option<u64>, math.Vec3)> = [("hips", .None, b.at(0.0, 0.96, 0.0)), ("spine", .Some(0), b.at(0.0, 1.07, -0.012)), ("chest", .Some(1), b.at(0.0, 1.21, -0.012)), ("neck", .Some(2), b.at(0.0, 1.47, -0.018)), ("head", .Some(3), b.at(0.0, 1.56, 0.0))]
+    for (tag, s) in [("L", 1.0f32), ("R", -1.0f32)] {
+        let i = places.len()
+        places.push(("thigh.$tag", .Some(0), b.at(0.092 * s, 0.915, 0.0)))
+        places.push(("shin.$tag", .Some(i), b.at(0.094 * s, 0.495, 0.012)))
+        places.push(("foot.$tag", .Some(i + 1), b.at(0.096 * s, 0.085, -0.012)))
+        places.push(("toes.$tag", .Some(i + 2), b.at(0.098 * s, 0.024, 0.128)))
+        places.push(("arm.$tag", .Some(2), b.at(0.188 * s, 1.425, -0.018)))
+        places.push(("fore.$tag", .Some(i + 4), b.at(0.206 * s, 1.135, -0.022)))
+        places.push(("hand.$tag", .Some(i + 5), b.at(0.214 * s, 0.875, 0.0)))
+    }
+    let bones: Vec<model.Bone> = []
+    for (name, up, at) in places {
+        let from = match up {
+            .Some(u) => places[u].2,
+            .None => math.Vec3.ZERO,
+        }
+        bones.push(model.Bone { name: name.clone(), up, rest: model.Stand { at: at.sub(from) }, undo: math.Mat4.from_translation(at.neg()) })
+    }
+    let c = Clay { points: [], order: [], count: 0, low: math.Vec3.splat(1.0e9), high: math.Vec3.splat(-1.0e9) }
+    let wood = math.Vec3.new(0.62, 0.43, 0.25)
+    let pale = math.Vec3.new(0.74, 0.57, 0.37)
+    let dark = math.Vec3.new(0.21, 0.115, 0.06)
+    let left = math.Vec3.new(0.50, 0.12, 0.07)
+    c.egg(0, places[0].2, math.Vec3.new(0.150 * b.broad, 0.098, 0.105).scale(k), wood)
+    c.egg(1, places[1].2.add(math.Vec3.new(0.0, 0.05 * k, 0.0)), math.Vec3.new(0.112 * b.broad, 0.100, 0.082).scale(k), dark)
+    c.egg(2, places[2].2.add(math.Vec3.new(0.0, 0.105 * k, 0.008 * k)), math.Vec3.new(0.166 * b.broad, 0.172, 0.112).scale(k), wood)
+    c.limb(3, places[3].2.sub(math.Vec3.new(0.0, 0.02 * k, 0.0)), places[4].2, 0.052 * k, 0.046 * k, 0.043 * k, dark)
+    c.egg(4, places[4].2.add(math.Vec3.new(0.0, 0.098 * k, 0.012 * k)), math.Vec3.new(0.074, 0.112, 0.092).scale(k), pale)
+    c.egg(4, places[4].2.add(math.Vec3.new(0.0, 0.082 * k, 0.104 * k)), math.Vec3.new(0.012, 0.022, 0.016).scale(k), pale)
+    for s in 0u64..2 {
+        let i = 5 + s * 7
+        // the left side wears red bands, or nobody can tell the legs apart
+        let band = if s == 0 { left } else { dark }
+        c.limb(i, places[i].2.sub(math.Vec3.new(0.0, 0.03 * k, 0.0)), places[i + 1].2, 0.080 * k, 0.074 * k, 0.047 * k, wood)
+        c.egg(i + 1, places[i + 1].2, math.Vec3.new(0.052, 0.054, 0.054).scale(k), band)
+        c.limb(i + 1, places[i + 1].2.sub(math.Vec3.new(0.0, 0.03 * k, 0.0)), places[i + 2].2, 0.045 * k, 0.054 * k, 0.031 * k, pale)
+        c.egg(i + 2, places[i + 2].2, math.Vec3.new(0.038, 0.040, 0.040).scale(k), band)
+        let heel = places[i + 2].2
+        // the foot, from heel to ball, flat below
+        c.turn(i + 2, math.Vec3.new(heel.x, 0.036 * k, heel.z - 0.062 * k), math.Vec3.new(places[i + 3].2.x, 0.028 * k, places[i + 3].2.z + 0.008 * k), [(0.0, 0.0, 0.0), (0.03, 0.020 * k, 0.020 * k), (0.12, 0.033 * k, 0.033 * k), (0.3, 0.037 * k, 0.036 * k), (0.6, 0.040 * k, 0.033 * k), (0.85, 0.046 * k, 0.029 * k), (0.97, 0.044 * k, 0.027 * k), (1.0, 0.0, 0.0)], wood)
+        c.turn(i + 3, places[i + 3].2.add(math.Vec3.new(0.0, 0.002 * k, -0.014 * k)), places[i + 3].2.add(math.Vec3.new(0.0, -0.004 * k, 0.082 * k)), [(0.0, 0.0, 0.0), (0.04, 0.036 * k, 0.020 * k), (0.2, 0.046 * k, 0.025 * k), (0.6, 0.043 * k, 0.021 * k), (0.88, 0.027 * k, 0.014 * k), (1.0, 0.0, 0.0)], band)
+        c.egg(i + 4, places[i + 4].2, math.Vec3.new(0.056, 0.058, 0.056).scale(k), band)
+        c.limb(i + 4, places[i + 4].2.sub(math.Vec3.new(0.0, 0.03 * k, 0.0)), places[i + 5].2, 0.043 * k, 0.045 * k, 0.034 * k, wood)
+        c.egg(i + 5, places[i + 5].2, math.Vec3.new(0.037, 0.038, 0.037).scale(k), band)
+        c.limb(i + 5, places[i + 5].2.sub(math.Vec3.new(0.0, 0.02 * k, 0.0)), places[i + 6].2, 0.034 * k, 0.037 * k, 0.024 * k, pale)
+        c.egg(i + 6, places[i + 6].2.sub(math.Vec3.new(0.0, 0.075 * k, 0.0)), math.Vec3.new(0.021, 0.082, 0.040).scale(k), wood)
+    }
+    let part = model.Part { name: "doll", points: move c.points, order: move c.order, count: c.count, material: 0, bends: true, on: .None, lies: math.Mat4.IDENTITY, low: c.low, high: c.high }
+    let stuff = model.Material { name: "wood", colour: [1.0, 1.0, 1.0, 1.0], rough: 0.55, metal: 0.0, picture: .None, painted: [], normal: .None, bumps: 1.0, surface: .None, shuts: false, glow: [0.0, 0.0, 0.0], glow_picture: .None, skin: 0.0, thin: 0.0, thin_colour: [1.0, 1.0, 1.0], cut: 0.0 }
+    model.Model { bones: move bones, parts: [move part], materials: [move stuff], pictures: [], moves: [] }
+}
+
+/// One round of a walk or run at this speed, written down as an ordinary move: for the viewer, for Bloodshot, for a crowd far away.
+pub fn bake(m: model.Model, mut w: Walker, name: str, speed: f32, keys: u64) -> model.Move {
+    w.put(math.Vec3.ZERO, 0.0)
+    let wish = Wish { go: math.Vec3.new(0.0, 0.0, speed) }
+    if speed <= 0.0 {
+        return record(m, mut w, wish, name, keys, 4.0537)
+    }
+    // until it has found its rhythm
+    for _ in 0u64..900 { w.step(wish, 1.0 / 120.0, { x, z => level_ground(x, z) }) }
+    let round = w.beat()
+    let dt = round / keys.to_f32()
+    for _ in 0..keys * 6 { w.step(wish, dt, { x, z => level_ground(x, z) }) }
+    record(m, mut w, wish, name, keys, round)
+}
+priv fn record(m: model.Model, mut w: Walker, wish: Wish, name: str, keys: u64, seconds: f32) -> model.Move {
+    let dt = seconds / keys.to_f32()
+    let now: Vec<model.Stand> = []
+    let times: Vec<f32> = [i.to_f32() * dt for i in 0..keys + 1]
+    let turns: Vec<Vec<math.Quat>> = [Vec<math.Quat>.new() for _ in 0..m.bones.len()]
+    let hips: Vec<math.Vec3> = []
+    for i in 0..keys + 1 {
+        w.pose(mut now)
+        for b in 0..m.bones.len() { turns[b].push(if i == keys { turns[b][0] } else { now[b].turn }) }
+        hips.push(if i == keys { hips[0] } else { now[w.frame.hips].at })
+        w.step(wish, dt, { x, z => level_ground(x, z) })
+    }
+    let tracks: Vec<model.Track> = [model.Track { bone: w.frame.hips, turns: [], places: move hips, times: times.clone() }]
+    for b in 0..m.bones.len() { tracks.push(model.Track { bone: b, turns: turns[b].clone(), places: [], times: times.clone() }) }
+    model.Move { name: name.clone(), seconds, loops: true, hit: 0.0, tracks: move tracks }
+}

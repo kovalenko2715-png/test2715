@@ -1,0 +1,39 @@
+/// Things that stand in the way of somebody who has been pushed: a log, a crate, a wall, somebody lying there. Not for walking round them; that is a game's own matter.
+/// A foot that swings against one stays there, and the body goes on over it.
+namespace moves
+
+/// An upright box. half: half as wide, high and deep; face: how it is turned about the upright, in radians.
+@derive(Copy)
+pub struct Block { pub at: math.Vec3, pub half: math.Vec3, pub face: f32 = 0.0 }
+
+fn Block.top(b: Block) -> f32 { b.at.y + b.half.y }
+/// The same block seen by somebody who stands at `at` and looks along `face`.
+fn Block.seen(b: Block, at: math.Vec3, face: f32) -> Block { Block { at: turned(-face).mul_vec3(b.at.sub(at)), half: b.half, face: wrap(b.face - face) } }
+
+/// Does a point come nearer to it than `room`, sideways? Heights don't count.
+fn Block.over(b: Block, p: math.Vec3, room: f32) -> bool {
+    let q = turned(-b.face).mul_vec3(p.sub(b.at))
+    q.x.abs() < b.half.x + room && q.z.abs() < b.half.z + room
+}
+/// The shortest level way out for something of that size. Zero if it isn't in it.
+fn Block.aside(b: Block, p: math.Vec3, room: f32) -> math.Vec3 {
+    let q = turned(-b.face).mul_vec3(p.sub(b.at))
+    let (x, z) = (b.half.x + room - q.x.abs(), b.half.z + room - q.z.abs())
+    if x <= 0.0 || z <= 0.0 { return math.Vec3.ZERO }
+    turned(b.face).mul_vec3(if x < z { math.Vec3.new(x * (if q.x < 0.0 { -1.0f32 } else { 1.0 }), 0.0, 0.0) } else { math.Vec3.new(0.0, 0.0, z * (if q.z < 0.0 { -1.0f32 } else { 1.0 })) })
+}
+/// How deep a point is in it, and the plane of the side it is nearest to: the top, or one of four walls. Never the bottom.
+fn Block.meets(b: Block, p: math.Vec3) -> Option<(f32, Plane)> {
+    // most are nowhere near: that takes no turning
+    let d = p.sub(b.at)
+    if d.y.abs() > b.half.y || d.x * d.x + d.z * d.z > b.half.x * b.half.x + b.half.z * b.half.z { return .None }
+    let q = turned(-b.face).mul_vec3(p.sub(b.at))
+    let (x, y, z) = (b.half.x - q.x.abs(), b.half.y - q.y, b.half.z - q.z.abs())
+    if x <= 0.0 || y <= 0.0 || z <= 0.0 || q.y < -b.half.y { return .None }
+    let round = turned(b.face)
+    let (deep, out) = if y <= x && y <= z { (y, math.Vec3.Y) }
+        else if x <= z { (x, math.Vec3.X.scale(if q.x < 0.0 { -1.0 } else { 1.0 })) }
+        else { (z, math.Vec3.Z.scale(if q.z < 0.0 { -1.0 } else { 1.0 })) }
+    let up = round.mul_vec3(out)
+    .Some((deep, Plane { at: p.add(up.scale(deep)), up }))
+}

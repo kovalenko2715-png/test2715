@@ -1,0 +1,43 @@
+/// Ragged locks, rooted where the skin is painted with hair.
+namespace loose
+
+priv fn chance(seed: u64) -> f32 {
+    let h = seed.wrapping_mul(0x9E3779B97F4A7C15)
+    h = (h ^ (h >> 29)).wrapping_mul(0xBF58476D1CE4E5B9)
+    ((h ^ (h >> 32)) & 0xFFFFFF).to_f32() / 16777216.0
+}
+
+pub fn hair(p: Told, at: [math.Vec3], ups: [math.Vec3], tint: [math.Vec3]) -> Piece {
+    let roots: Vec<u64> = []
+    for i in 0..at.len() {
+        // a face is dark too, in its sockets and creases: nothing grows forward
+        if ups[i].z > 0.2 || tint[i].x >= p.darker || tint[i].y >= p.darker { continue }
+        let q = at[i]
+        if (p.roots.any { b => q.x >= b[0] && q.y >= b[1] && q.z >= b[2] && q.x <= b[3] && q.y <= b[4] && q.z <= b[5] }) { roots.push(i) }
+    }
+    let all = p.made([], [], [])
+    if roots.is_empty() { return all }
+    for k in 0..p.many {
+        let i = roots[(chance(k * 7 + 1) * roots.len().to_f32()).to_u64() % roots.len()]
+        let q = at[i]
+        let n = v3(ups[i].x, ups[i].y * 0.3, ups[i].z).normalize_or_zero()
+        let side = v3(n.z, 0.0, -n.x)
+        let long = p.long[0] + (p.long[1] - p.long[0]) * chance(k * 7 + 2)
+        // the other measures were found on a head 0.3 m high, in steps of 5 mm
+        let s = p.lift / 2.8
+        let out = (1.2 + 3.2 * chance(k * 7 + 3)) * s
+        let sway = (chance(k * 7 + 4) - 0.5) * 7.0 * s
+        let wide = (0.7 + 0.8 * chance(k * 7 + 5)) * s
+        let path: [Spot; 4] = [
+            Spot { at: q.sub(n.scale(0.6 * s)), wide: wide * 1.2, thick: 0.45 * s },
+            Spot { at: q.add(n.scale(out * 0.75)).add(v3(0.0, -long * 0.22, 0.0)).add(side.scale(sway * 0.15)), wide: wide * 1.3, thick: 0.4 * s },
+            Spot { at: q.add(n.scale(out)).add(v3(0.0, -long * 0.62, 0.0)).add(side.scale(sway * 0.5)), wide: wide, thick: 0.3 * s },
+            Spot { at: q.add(n.scale(out * 1.25)).add(v3(0.0, -long, 0.0)).add(side.scale(sway)), wide: 0.08 * s, thick: 0.08 * s },
+        ]
+        let lock = tube(Told { name: "lock", kind: "tube", on: "", side: [side.x, side.y, side.z] }, path, Brush { p: .None, how: Paint {} }, 10, 6)
+        let c = 0.36 + chance(k * 7 + 6)
+        for j in 0..lock.tint.len() { lock.tint[j] = three(p.paint.colour).scale(c * (0.7 + 0.6 * (j / 6).to_f32() / 10.0)) }
+        all.with(lock)
+    }
+    all
+}

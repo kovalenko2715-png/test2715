@@ -1,0 +1,83 @@
+/// Tried on the mannequin the moves were recorded on: even there the feet slide by a foot's length and more.
+namespace loose
+
+/// How far the soles slide at worst while they bear on the floor, if the body goes along its path.
+priv fn slides(m: model.Model, v: u64, goes: model.Track) -> f32 fails { Wrong } {
+    let worst = 0.0f32
+    let now = at_rest(m)
+    let (at, skin): (Vec<math.Mat4>, Vec<math.Mat4>) = ([], [])
+    let many = (m.moves[v].seconds * 120.0).round().to_u64()
+    for side in ["l", "r"] {
+        let dots = dotted(m, there(m, "foot_$side")?, there(m, "ball_$side")?)
+        let was: Vec<math.Vec3> = []
+        let run = 0.0f32
+        for i in 0..many {
+            let t = i.to_f32() / 120.0
+            m.pose(v, t, mut now)
+            m.stand(now, mut at, mut skin)
+            let (a, b, u) = goes.when(t)
+            let here: Vec<math.Vec3> = [d.now(skin).add(goes.places[a].lerp(goes.places[b], u)) for d in dots]
+            let (sum, near) = (0.0f32, 0.0f32)
+            for k in 0..was.len() { if here[k].y < 0.012 && was[k].y < 0.012 { sum += level(here[k].sub(was[k])).length(); near += 1.0 } }
+            run = if near > 2.0 { run + sum / near } else { 0.0 }
+            worst = worst.max(run)
+            was = here
+        }
+    }
+    worst
+}
+
+test "a foot that stands in an attack stays where it is, and the path is in the file" {
+    provide { std.sys.Host } {
+        let m = model.read(std.sys.Fs.read(moves.MANNEQUINS[0])?)?
+        let book = moves.library(std.sys.Fs.read(moves.HUMAN_MOVES)?, m)?
+        let names = ["Idle_Loop", "Sword_Attack", "Sword_Heavy_Combo"]
+        for name in names { m.moves.push(book.all[book.find(name) ?? fail Wrong { why: name.clone() }].act.clone()) }
+        let f = moves.Frame.of(m, moves.Names.rig())?
+        let rest = [b.rest for b in m.bones]
+        let still = m.moves[0].clone()
+        let before = [slides(m, v, book.all[book.find(names[v]) ?? 0].goes)? for v in 1u64..3]
+        for (_, many, down) in stepped(mut m, book, names[1..])? { assert many >= 3 && down < 0.05 }
+        for v in 1u64..3 {
+            assert before[v - 1] > 0.2
+            assert slides(m, v, book.all[book.find(names[v]) ?? 0].goes)? < 0.02
+            if f.worst(rest, m.moves[v], true) is .Some((b, _)) { assert b.name.contains("elbow") }
+        }
+        // what stands anyway isn't touched
+        assert m.moves[0].path.is_empty()
+        for i in 0..still.tracks.len() { assert still.tracks[i].turns == m.moves[0].tracks[i].turns }
+        let again = model.read(m.write()?)?
+        assert again.moves[1].path.len() > 10 && again.moves[1].path[again.moves[1].path.len() - 1].1.z > 0.5
+    }
+}
+
+test "the skin of a sole doesn't hang on the shin" {
+    provide { std.sys.Host } {
+        let m = model.read(std.sys.Fs.read(moves.MANNEQUINS[0])?)?
+        // as a build finds the weights by itself: a third of it on the shin
+        let (foot, shin) = (there(m, "foot_l")?, there(m, "calf_l")?)
+        for p in mut m.parts {
+            if !p.bends { continue }
+            for k in 0..p.points.len() / model.POINT {
+                let from = k * model.POINT
+                if spot(p, k).y > 0.05 || p.points[from + 32].to_u64() != foot { continue }
+                for h in 0u64..4 { p.points[from + 32 + h] = if h == 1 { shin.to_u8() } else { foot.to_u8() }; p.points[from + 36 + h] = if h == 0 { 170 } else if h == 1 { 85 } else { 0 } }
+            }
+        }
+        assert firm(mut m)? > 20
+        for p in m.parts {
+            if !p.bends { continue }
+            for k in 0..p.points.len() / model.POINT {
+                let from = k * model.POINT
+                let sum = 0u64
+                for h in 0u64..4 {
+                    sum += p.points[from + 36 + h].to_u64()
+                    if spot(p, k).y < 0.03 && p.points[from + 32].to_u64() == foot && p.points[from + 32 + h].to_u64() == shin { assert p.points[from + 36 + h] == 0 }
+                }
+                assert sum == 255
+            }
+        }
+        // and once is enough
+        assert firm(mut m)? == 0
+    }
+}

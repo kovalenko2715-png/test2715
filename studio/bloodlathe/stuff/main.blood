@@ -1,0 +1,101 @@
+/// stuff MATERIALS.json IN.glb OUT.glb [PICTURE.png] [bare=arms,feet]
+///     says what each spot of a finished creature is made of, so that steel, cloth, leather and skin each shine in their own way, and light goes into the skin.
+///     MATERIALS.json: told.blood. It is found by colour and by place, on the model itself: no drawing and no graphics chip needed, some seconds.
+///     OUT.glb: the same model. Its surface pictures say how rough and how metallic each spot is. What light goes into is a part of its own, NAME-skin, and has a skin map: docs/in-your-game.md.
+///     Grain, seams and cracks that are only painted on are raised in its normal map as well: relief.blood. MATERIALS.json -: only that.
+///     IN.glb is the model as it was built, never one that has been through here: materials.sh keeps it as NAME-plain.glb, so that it can be told better and laid on again.
+///     PICTURE.png: from four sides, above as it is painted, below each material in a colour of its own. Look at it: nothing else shows whether the right spots were found.
+///     bare: parts that are ready-made bare skin.
+namespace stuff
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        try { command()? } catch {
+            Wrong { why } => { std.sys.Stdio.eprintln(why); 1u8 },
+            model.Bad { why } => { std.sys.Stdio.eprintln(why); 1u8 },
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("can't read or write $path"); 1u8 },
+            std.json.Bad { .. } => { std.sys.Stdio.eprintln("materials.json isn't as it should be: {\"materials\": [{\"name\": \"the breastplate\", \"made_of\": \"bare metal\", \"colour\": \"#8a8f99\", \"on\": [\"chest\"]}]}"); 1u8 },
+            _ => { std.sys.Stdio.eprintln("a picture or a text can't be read"); 1u8 },
+        }
+    }
+}
+priv fn command() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { Wrong, model.Bad, image.Error, std.sys.IoError, std.json.Bad, std.Malformed } {
+    let a = std.os.args()
+    if a.len() < 3 { fail Wrong { why: "stuff MATERIALS.json IN.glb OUT.glb [PICTURE.png] [bare=arms,feet]" } }
+    let (shows, bare): (str, Vec<str>) = ("", [])
+    for w in a[3..] { if w.starts_with("bare=") { let list = w[5..].clone(); for b in list.split(",") { bare.push(b.clone()) } } else { shows = w.clone() } }
+    let told = if a[0] == "-" { Told { materials: [] } } else { std.json.decode<Told>(std.sys.Fs.read_text(a[0])?)? }
+    let m = model.read(std.sys.Fs.read(a[1])?)?
+    let done = laid(mut m, told, bare)?
+    if shows.len() > 0 { std.sys.Fs.write(shows, seen(m, done)?)? }
+    let file = m.write()?
+    std.sys.Fs.write(a[2], file)?
+    let missed = false
+    for k in 0..told.materials.len() {
+        let e: view Entry = told.materials[k]
+        let lost = done.share[k] < 0.002
+        if lost { missed = true }
+        std.sys.Stdio.write_out("${COLOURS[k % 12].0}: ${if e.name.len() > 0 { e.name } else { e.colour }}, ${e.made_of}, ${tenth(done.share[k] * 100.0)} %${if lost { ". Found nowhere: look at its colour and its places" } else { "" }}\n")?
+    }
+    for (name, before, after) in done.relief { std.sys.Stdio.write_out("relief of $name: it leaned ${tenth(before)} degrees on average, now ${tenth(after)}\n")? }
+    std.sys.Stdio.write_out("light goes into ${tenth(done.glows * 100.0)} % of it. ${file.len() / 1024} kB\n")?
+    if missed { 2 } else { 0 }
+}
+fn tenth(x: f32) -> f32 { (x * 10.0).round() / 10.0 }
+
+const COLOURS: [(str, u8, u8, u8); 12] = [("orange", 240, 140, 30), ("blue", 50, 110, 230), ("green", 60, 180, 75), ("pink", 245, 130, 190), ("yellow", 245, 225, 60), ("violet", 145, 60, 200), ("cyan", 70, 215, 225), ("red", 215, 40, 45), ("brown", 140, 90, 45), ("white", 245, 245, 245), ("dark green", 20, 90, 60), ("grey", 130, 130, 135)]
+const WIDE: u64 = 480
+
+/// From the front, its left, behind and its right: as it is painted, and each stuff in its colour.
+fn seen(m: model.Model, done: Done) -> Vec<u8> fails { image.Error } {
+    let all = shapes.Mesh { at: [], tri: [] }
+    let (on, ups): (Vec<math.Vec3>, Vec<math.Vec3>) = ([], [])
+    let (lo, hi) = (math.Vec3.splat(1.0e9), math.Vec3.splat(-1.0e9))
+    let (at, bent): (Vec<math.Mat4>, Vec<math.Mat4>) = ([], [])
+    m.stand([b.rest for b in m.bones], mut at, mut bent)
+    for p in m.parts {
+        let first = all.at.len().to_u32()
+        for i in 0..p.points.len() / model.POINT {
+            let q = spot(p, i)
+            let way = faces(p, i)
+            if !p.bends { let to = if p.on is .Some(b) { at[b].mul(p.lies) } else { p.lies }; q = to.transform_point3(q); way = to.transform_vector3(way) }
+            lo = lo.min(q)
+            hi = hi.max(q)
+            all.at.push(q)
+            ups.push(way)
+            let u = uv(p, i)
+            on.push(math.Vec3.new(u.x, u.y, p.material.to_f32()))
+        }
+        for t in 0..p.count { all.tri.push(first + corner(p, t).to_u32()) }
+    }
+    let paints: Vec<Option<image.Image>> = []
+    for s in m.materials { paints.push(if s.picture is .Some(k) { .Some(image.decode(m.pictures[k], image.Caps.default())?) } else { .None }) }
+    let mid = lo.add(hi).scale(0.5)
+    let far = ((hi.x - lo.x).max(hi.z - lo.z) / WIDE.to_f32()).max((hi.y - lo.y) / 560.0) * 1.04
+    let tall = ((hi.y - lo.y) / far * 1.04).to_u64() + 8
+    let (w, h) = (WIDE * 4, tall * 2)
+    let out: Vec<u8> = []
+    for _i in 0..w * h { for v in [38u8, 42, 48, 255] { out.push(v) } }
+    for k in 0u64..4 {
+        let c = spin.Cam { yaw: k.to_f32() * 90.0 * spin.DEGREE, cx: 0.0, cy: 0.0, s: 1.0 / far }
+        let p = c.see(mid)
+        c.cx = WIDE.to_f32() * 0.5 - p.x
+        c.cy = tall.to_f32() * 0.5 - p.y
+        // it turns what it is given with the view, as it does the way a face looks: so turned back before
+        let (sn, cs) = std.f32.sin_cos(c.yaw)
+        let what = spin.shot(all, [math.Vec3.new(cs * o.x + sn * o.z, o.y, cs * o.z - sn * o.x) for o in on], c, WIDE, tall)
+        let way = spin.shot(all, ups, c, WIDE, tall)
+        for i in 0..what.near.len() {
+            if what.near[i] <= spin.EMPTY { continue }
+            let f = what.face[i]
+            let s = std.num.min(f.z.round().max(0.0).to_u64(), m.materials.len() - 1)
+            let bright = 0.45 + 0.55 * way.face[i].normalize_or_zero().dot(math.Vec3.new(-0.35, 0.5, 0.79)).max(0.0)
+            let (own, stuff) = ([150u8, 150, 150], [70u8, 72, 76])
+            if paints[s] is .Some(pic) { let d = dot_at(f.x, f.y, pic.w.to_u64(), pic.h.to_u64()); if d * 4 + 2 < pic.pixels.len() { own = [pic.pixels[d * 4], pic.pixels[d * 4 + 1], pic.pixels[d * 4 + 2]] } }
+            let wears = m.materials[s].picture
+            for q in done.sheets { if wears is .Some(_) && q.picture == wears { let t = q.kind[dot_at(f.x, f.y, q.w, q.h)]; if t != 255 { let (_n, r, g, b) = COLOURS[t.to_u64() % 12]; stuff = [r, g, b] } } }
+            for (row, v, much) in [(0u64, own, 1.0f32), (1, stuff, bright)] { for e in 0u64..3 { out[((row * tall + i / WIDE) * w + k * WIDE + i % WIDE) * 4 + e] = (v[e].to_f32() * much).to_u8() } }
+        }
+    }
+    image.png_encode(image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move out })?
+}

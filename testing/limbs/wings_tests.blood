@@ -1,0 +1,87 @@
+namespace limbs
+
+fn plain(x: f32, z: f32) -> f32 { let _ = x + z; 0.0 }
+fn flyers() -> Vec<(str, Beast)> { [("bird spider", spider(8).with_wings(1, 1.0, 1.0)), ("dragonfly", spider(6).with_wings(2, 1.0, 0.0)), ("six wings", spider(8).with_wings(3, 1.0, 0.0)), ("strider", strider().with_wings(1, 1.0, 1.0)), ("angel", angel()), ("dragon", dragon())] }
+struct Flown { least: f32, most: f32, mean: f32, tipped: f32, far: math.Vec3, works: f32, beats: f32 }
+fn flown(mut b: Beast, wish: Wish, seconds: f32) -> Flown {
+    let r = Flown { least: 99.0, most: 0.0, mean: 0.0, tipped: 0.0, far: math.Vec3.ZERO, works: 0.0, beats: 0.0 }
+    let from = b.middle()
+    let ticks = (seconds / TICK).to_u64()
+    for _t in 0..ticks {
+        b.wish = wish
+        b.step(TICK * 1.0001, { x, z => plain(x, z) })
+        let h = b.segments[0].at.y
+        r.least = r.least.min(h)
+        r.most = r.most.max(h)
+        r.mean += h / ticks.to_f32()
+        for s in b.segments { r.tipped = r.tipped.max(1.0 - s.turn.mul_vec3(math.Vec3.Y).y) }
+        for w in b.wings { r.works += w.works / (ticks * b.wings.len()).to_f32() }
+    }
+    r.far = b.middle().sub(from)
+    r
+}
+test "leaps up, hangs in the air, flies where it is told and lands on its feet" {
+    for (name, kind) in flyers() {
+        let b = kind.clone()
+        b.put(math.Vec3.ZERO, 0.0, { x, z => plain(x, z) })
+        let up = flown(mut b, Wish { high: 4.0 }, 4.0)
+        sure(up.most > 3.0 && up.tipped < 0.5, "$name doesn't get up")
+        let hangs = flown(mut b, Wish { high: 4.0 }, 5.0)
+        sure(hangs.least > 3.0 && hangs.most < 5.0 && hangs.far.length() < 5.0, "$name doesn't hang: ${hangs.least} ${hangs.most} ${hangs.far.length()} works ${hangs.works}")
+        let goes = flown(mut b, Wish { go: v(0.0, 0.0, 6.0), high: 4.0 }, 5.0)
+        sure(goes.far.z > 18.0 && goes.least > 2.5 && goes.tipped < 0.5, "$name doesn't go: ${goes.far.z} ${goes.least} ${goes.tipped}")
+        let turns = flown(mut b, Wish { go: v(6.0, 0.0, 0.0), face: 1.57, high: 4.0 }, 4.0)
+        sure(turns.far.x > 10.0 && turns.least > 2.5 && turns.tipped < 0.6, "$name doesn't turn")
+        let lands = flown(mut b, Wish { face: 1.57 }, 6.0)
+        sure(b.air == .Walks && b.standing() * 2 >= b.has() && (b.segments[0].at.y - b.stand).abs() < 0.15 * b.stand, "$name doesn't land")
+    }
+}
+test "clipped, the others make up for it, or it comes down on its feet" {
+    let stays = 0u64
+    for (name, kind) in flyers() {
+        for (what, one, two) in [("a third off one", 0.67f32, 1.0f32), ("half off one", 0.5, 1.0), ("half off both", 0.5, 0.5), ("one gone", 0.0, 1.0), ("both in front gone", 0.0, 0.0)] {
+            let b = kind.clone()
+            b.put(math.Vec3.ZERO, 0.0, { x, z => plain(x, z) })
+            let _ = flown(mut b, Wish { high: 4.0 }, 5.0)
+            b.clip(0, one)
+            b.clip(1, two)
+            let r = flown(mut b, Wish { go: v(0.0, 0.0, 3.0), high: 4.0 }, 6.0)
+            if b.air != .Walks && r.mean > 3.0 { stays += 1; sure(r.far.z > 8.0, "$name with $what flies nowhere") }
+            // whoever comes down stands again
+            else { let _ = flown(mut b, Wish {}, 5.0); sure(b.air == .Walks && b.standing() * 2 >= b.has() && b.segments[0].turn.mul_vec3(math.Vec3.Y).y > 0.9, "$name with $what lies there") }
+        }
+    }
+    sure(stays >= 2, "nobody flies on with a clipped wing")
+}
+test "a wing gives way in a beat, the tip after the shoulder, and comes to rest" {
+    for (name, kind) in flyers() {
+        let b = kind.clone()
+        b.put(math.Vec3.ZERO, 0.0, { x, z => plain(x, z) })
+        let _ = flown(mut b, Wish { high: 4.0 }, 5.0)
+        let (up, down, hind, jumps) = (0.0f32, 0.0f32, 0.0f32, 0.0f32)
+        for _t in 0u64..480 {
+            let was = b.wings[0].flex.off[7]
+            b.wish = Wish { high: 4.0 }
+            b.step(TICK * 1.0001, { x, z => plain(x, z) })
+            let w = b.wings[0]
+            up = up.max(w.flex.off[7] / w.span)
+            down = down.min(w.flex.off[7] / w.span)
+            hind = hind.max(w.flex.hangs[5].abs())
+            jumps = jumps.max((w.flex.off[7] - was).abs() / w.span)
+        }
+        let _ = dbg("$name tip $down to $up of its span, hind edge $hind, most in a tick $jumps")
+        sure(up - down > 0.05 && up < 0.33 && down > -0.33 && hind > 0.08 && hind < 0.74 && jumps < 0.05, "$name flexes wrong")
+        let _ = flown(mut b, Wish {}, 8.0)
+        sure(b.wings[0].flex.off[7].abs() < 0.03 * b.wings[0].span, "$name trembles on the ground")
+    }
+}
+test "a clipped off half flutters down and then lies still" {
+    let b = angel()
+    b.put(math.Vec3.ZERO, 0.0, { x, z => plain(x, z) })
+    let _ = flown(mut b, Wish { high: 3.0 }, 4.0)
+    b.clip(0, 0.5)
+    let _ = flown(mut b, Wish {}, 0.2)
+    sure(b.scraps[0].lively > 0.9, "it is stiff in the air")
+    let _ = flown(mut b, Wish {}, 9.0)
+    sure(b.scraps[0].lively < 0.05, "it still waves on the ground")
+}

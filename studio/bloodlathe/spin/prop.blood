@@ -1,0 +1,175 @@
+/// One measured piece of a rigid prop. A depth pair extrudes a front
+/// outline. An empty depth list uses the two radii measured at each level.
+/// turn: degrees about x, then y, then z, round the point `about`. paint: the view of prop.png that is laid on it.
+namespace spin
+
+@derive(std.Json)
+priv struct Stock { name: str, swatch: u64, colour: Vec<f32>, depth: Vec<f32>, rows: Vec<Vec<f32>>, turn: Vec<f32> = [], about: Vec<f32> = [], paint: str = "" }
+
+/// views.json, only if prop.png isn't found well enough by itself: for each view, the column and row of the
+/// prop's origin in its quarter of the sheet, and dots to the metre.
+@derive(std.Json)
+priv struct Views { front: Vec<f32> = [], side: Vec<f32> = [], back: Vec<f32> = [], top: Vec<f32> = [], gilded: bool = false }
+
+priv fn turned(mut e: shapes.Extra, p: Stock) {
+    if p.turn.is_empty() { return }
+    let r = math.Quat.from_rotation_z(p.turn[2] * DEGREE).mul(math.Quat.from_rotation_y(p.turn[1] * DEGREE)).mul(math.Quat.from_rotation_x(p.turn[0] * DEGREE))
+    let about = if p.about.is_empty() { math.Vec3.ZERO } else { math.Vec3.new(p.about[0], p.about[1], p.about[2]) }
+    for i in 0..e.at.len() { e.at[i] = r.mul_vec3(e.at[i].sub(about)).add(about); e.face[i] = r.mul_vec3(e.face[i]) }
+}
+
+priv fn valid(p: Stock) -> bool {
+    if p.swatch>=4 || p.name.is_empty() || p.colour.len()!=3 { return false }
+    for c in p.colour { if c<0.0 || c>1.0 { return false } }
+    if !(p.turn.is_empty() || p.turn.len()==3) || !(p.about.is_empty() || p.about.len()==3) { return false }
+    if !p.paint.is_empty() && SIDES.find_index({ s => s==p.paint }) is .None { return false }
+    if p.depth.is_empty() {
+        if p.rows.len()<2 { return false }
+        for i in 0..p.rows.len() {
+            let r: view Vec<f32> = p.rows[i]
+            if r.len()!=5 || r[3]<=0.0 || r[4]<=0.0 || (i>0 && r[1]>=p.rows[i-1][1]) { return false }
+        }
+    } else {
+        if p.depth.len()!=2 || p.depth[0]>=p.depth[1] || p.rows.len()<3 { return false }
+        for r in p.rows { if r.len()!=2 { return false } }
+        for i in 0..p.rows.len() {
+            let a: view Vec<f32> = p.rows[i]
+            let b: view Vec<f32> = p.rows[(i+1)%p.rows.len()]
+            let c: view Vec<f32> = p.rows[(i+2)%p.rows.len()]
+            if (b[0]-a[0])*(c[1]-b[1]) <= (b[1]-a[1])*(c[0]-b[0]) { return false }
+        }
+    }
+    true
+}
+
+priv fn piece(p: Stock, sides: u64) -> shapes.Extra {
+    let m = if p.depth.is_empty() {
+        section_mesh([[r[0],r[1],r[2],r[3],r[4]] for r in p.rows],.Level,3,sides)
+    } else {
+        panel_mesh([[r[0],r[1]] for r in p.rows],p.depth[0],p.depth[1])
+    }
+    let face = m.ups()
+    let tint = Vec.filled(m.at.len(),math.Vec3.new(p.colour[0],p.colour[1],p.colour[2]))
+    let uv: Vec<math.Vec2> = []
+    if p.depth.is_empty() {
+        let bands = (p.rows.len()-1)*3
+        let top = p.rows[0][1]
+        let span = top-p.rows[p.rows.len()-1][1]
+        for i in 0..m.at.len() {
+            let u = (2.0*(i%sides).to_f32()/sides.to_f32()-1.0).abs()
+            let v = (top-m.at[i].y)/span
+            uv.push(tile(p.swatch,u,v))
+        }
+        // The caps have their own planar UVs and normals, away from the staves.
+        let cap = m.at.len()-2
+        let n = (bands+1)*sides
+        for which in 0..2u64 {
+            let mid = m.at[cap+which]
+            let sign = if which==0 { 1.0f32 } else { -1.0f32 }
+            let row: view Vec<f32> = p.rows[which*(p.rows.len()-1)]
+            face[cap+which] = math.Vec3.Y.scale(sign)
+            uv[cap+which] = tile(p.swatch,0.5,0.5)
+            for j in 0..sides {
+                let k = which*bands*sides+j
+                let a = m.at[k]
+                m.at.push(a)
+                tint.push(math.Vec3.new(p.colour[0],p.colour[1],p.colour[2]))
+                face.push(math.Vec3.Y.scale(sign))
+                uv.push(tile(p.swatch,0.5+0.5*(a.x-mid.x)/row[3],0.5+0.5*(a.z-mid.z)/row[4]))
+            }
+        }
+        for t in 0..m.tri.len()/3 {
+            let k = m.tri[3*t].to_u64()
+            if k<n { continue }
+            for i in 1..3 {
+                let j = 3*t+i
+                m.tri[j] = (n+2+(k-n)*sides+m.tri[j].to_u64()%sides).to_u32()
+            }
+        }
+    } else {
+        let lo = m.at[0]
+        let hi = lo
+        for a in m.at { lo=lo.min(a); hi=hi.max(a) }
+        let span = hi.sub(lo)
+        for i in 0..m.at.len() {
+            let a = m.at[i].sub(lo)
+            let n = face[i]
+            let rim = n.z.abs()<0.5
+            let side = rim && n.x.abs()>=n.y.abs()
+            let u = if side { a.z/span.z } else { a.x/span.x }
+            let v = if rim && !side { a.z/span.z } else { 1.0-a.y/span.y }
+            uv.push(tile(p.swatch,u,v))
+        }
+    }
+    shapes.Extra { name:p.name.clone(),at:move m.at,tri:move m.tri,face:move face,tint:move tint,uv:move uv }
+}
+
+priv fn write_prop(dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad, std.Malformed, image.Error, model.Bad, Unreadable } {
+    let parts = std.json.decode<Vec<Stock>>(std.sys.Fs.read_text("$dir/prop.json")?)?
+    if parts.is_empty() { std.sys.Stdio.eprintln("prop.json needs a measured piece"); return 1 }
+    for p in parts {
+        if !valid(p) { std.sys.Stdio.eprintln("Check ${p.name} in prop.json. Use descending oval rows or a counterclockwise convex panel and two depths, with a swatch from 0 to 3 and linear RGB. turn and about take three numbers, paint is front, side, back or top."); return 1 }
+    }
+    let maps = surface_maps("$dir/surface.png",[0.91,0.89,0.81,0.68],[0.0,0.0,0.68,0.81])?
+    let builds: Vec<Vec<shapes.Extra>> = []
+    for n in [32u64,16] { let all = [piece(p,n) for p in parts]; for i in 0..parts.len() { turned(mut all[i],parts[i]) }; builds.push(move all) }
+    for name in adrift(builds[0]) { std.sys.Stdio.write_out("$name touches nothing: it hangs in the air   NOT GOOD\n")? }
+    let painted = false
+    for p in parts { if !p.paint.is_empty() { painted = true } }
+    let sheet = "$dir/prop.png"
+    if std.sys.Fs.exists(sheet)? {
+        let p = image.decode(std.sys.Fs.read(sheet)?,image.Caps.default())?
+        let d = drawn(p)?
+        let known = if std.sys.Fs.exists("$dir/views.json")? { std.json.decode<Views>(std.sys.Fs.read_text("$dir/views.json")?)? } else { Views {} }
+        let game = together(builds[1])
+        let board = Board.new(d.w*3,d.h*4)
+        let frames: Vec<Frame> = Vec.filled(4,Frame { x:0.0,y:0.0,s:0.0 })
+        // the profile first: it is the longest, and gives the others their scale
+        for k in [1u64,0,2,3] {
+            let g: view Vec<f32> = if k==0 { known.front } else if k==1 { known.side } else if k==2 { known.back } else { known.top }
+            let f = if g.len()==3 { Frame { x:g[0],y:g[1],s:g[2] } } else { placed_in(game,k,d.views[k],frames[1].s) }
+            frames[k] = f
+            let now = shown(game,k,f,d.w,d.h)
+            board.drawing(0,k*d.h,d.views[k])
+            board.clay(d.w,k*d.h,now)
+            board.differs(d.w*2,k*d.h,now,d.views[k])
+            std.sys.Stdio.write_out("${SIDES[k]}: ${share(match_of(now,d.views[k]))} of the drawing and the prop agree, at [${tenth(f.x)}, ${tenth(f.y)}, ${tenth(f.s)}]${if match_of(now,d.views[k])<0.6 { "   NOT GOOD" } else { "" }}\n")?
+        }
+        std.sys.Fs.write("$dir/fit.png",board.file()?)?
+        if painted {
+            let cloth = image.decode(maps[0],image.Caps.default())?
+            let own = [plain_colour(cloth,k) for k in 0u64..4]
+            let spots: Vec<([u64;4],u64,[u8;3])> = []
+            for i in 0..parts.len() {
+                let .Some(side) = SIDES.find_index({ s => s==parts[i].paint }) else { continue }
+                spots.push((covers(builds[0][i],side,frames[side],d),side,own[parts[i].swatch]))
+                let f = frames[side]
+                for all in mut builds { for j in 0..all[i].at.len() {
+                    let q = seen(all[i].at[j],side)
+                    all[i].uv[j] = math.Vec2.new((0.5*(side%2).to_f32()+(f.x+q.x*f.s+0.5)/p.w.to_f32()).max(0.0).min(1.0),(0.5*(side/2).to_f32()+(f.y-q.y*f.s+0.5)/p.h.to_f32()).max(0.0).min(1.0))
+                } }
+            }
+            for m in sheet_maps(p,d,spots,known.gilded)? { maps.push(m.clone()) }
+        }
+    } else if painted { std.sys.Stdio.eprintln("A piece asks for paint, and $sheet is missing"); return 1 }
+    for (k,name) in [(0u64,"prop-full"),(1,"prop")] {
+        let m = model.read(shapes.glb_with([],builds[k])?)?
+        m.pictures = maps.clone()
+        for i in 0..parts.len() {
+            let own = parts[i].paint.is_empty()
+            let at = if own { 0u64 } else { 3 }
+            m.materials[i].picture = .Some(at)
+            m.materials[i].normal = .Some(at+1)
+            m.materials[i].surface = .Some(at+2)
+            m.materials[i].metal = 1.0
+            m.materials[i].rough = 1.0
+            m.materials[i].bumps = if own { 0.74 } else { 0.38 }
+        }
+        let file = m.write()?
+        check_skin(model.read(file)?)?
+        std.sys.Fs.write("$dir/$name.glb",file)?
+    }
+    0
+}
+
+priv fn tenth(x: f32) -> f32 { (x*10.0).round()/10.0 }

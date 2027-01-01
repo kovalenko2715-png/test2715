@@ -1,0 +1,23 @@
+/// fight BEAST.glb     half a minute against six who stand in front of it. Ends with 2 if the brain can't use it.
+namespace fightry
+
+pub fn main() -> u8 {
+    // whatever goes wrong is said in words: uncaught, only the name of the failure is printed
+    provide { std.sys.Host } {
+        try { command()? } catch {
+            model.Bad { why } => { std.sys.Stdio.eprintln("fight: $why"); 1u8 },
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("fight: can't read or write $path"); 1u8 },
+        }
+    }
+}
+priv fn command() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, model.Bad } {
+    let a = std.os.args()
+    if a.len() != 1 { std.sys.Stdio.eprintln("fight BEAST.glb"); return 1 }
+    let m = model.read(std.sys.Fs.read(a[0])?)?
+    let b = heads.body(m) catch { e => { std.sys.Stdio.write_out("fight: ${e.why}   NOT GOOD\n")?; return 2 } }
+    let is = b.is.clone()
+    let f = heads.fought(move b, 1.0, 30)
+    let fault = f.fault(is)
+    std.sys.Stdio.write_out("fight: ${is.necks.len()} heads, ${f.bitten} bites, ${f.spat} balls of fire in half a minute${if fault.is_empty() { "" } else { ": $fault   NOT GOOD" }}\n")?
+    if fault.is_empty() { 0 } else { 2 }
+}

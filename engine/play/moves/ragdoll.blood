@@ -1,0 +1,650 @@
+/// Eleven linked pieces fitted to the current pose. A broken joint releases a whole branch.
+namespace moves
+
+pub const PIECES: [str; 11] = ["Pelvis", "Chest", "Head", "Left arm", "Left forearm", "Right arm", "Right forearm", "Left thigh", "Left shin", "Right thigh", "Right shin"]
+priv const PARENT: [u64; 11] = [0, 0, 1, 1, 3, 1, 5, 0, 7, 0, 9]
+priv const TICK: f32 = 1.0 / 120.0
+
+fn Frame.seams(f: Frame) -> [u64; 11] {
+    [f.hips, f.spine, f.head, f.arm[0], f.fore[0], f.arm[1], f.fore[1], f.thigh[0], f.shin[0], f.thigh[1], f.shin[1]]
+}
+
+/// Which of the eleven pieces carries each bone.
+fn Frame.owners(f: Frame) -> [u64; 96] {
+    let seams = f.seams()
+    let owner = [0u64; 96]
+    for i in 0..f.bones {
+        owner[i] = owner[f.up[i]]
+        for j in 0u64..11 { if seams[j] == i { owner[i] = j } }
+    }
+    owner
+}
+
+/// Give each triangle to one piece. No skin weight may cross an open seam.
+/// The original model is unchanged outside the impact stage.
+pub fn Frame.segment(f: Frame, mut m: model.Model) {
+    let seams = f.seams()
+    let owner = f.owners()
+    for part in mut m.parts {
+        let points: Vec<u8> = Vec.with_capacity(part.count * model.POINT)
+        let order: Vec<u8> = Vec.with_capacity(part.count * 4)
+        for tri in 0..part.count / 3 {
+            let votes = [0u32; 11]
+            let corners = [0u64; 3]
+            for k in 0u64..3 {
+                let at = std.bytes.load_u32_le(part.order, (tri * 3 + k) * 4).to_u64() * model.POINT
+                corners[k] = at
+                for h in 0u64..4 {
+                    let id = owner[part.points[at + 32 + h].to_u64()]
+                    votes[id] += part.points[at + 36 + h].to_u32()
+                }
+            }
+            let group = 0u64
+            for j in 1u64..11 { if votes[j] > votes[group] { group = j } }
+            for at in corners {
+                let start = points.len()
+                order.push_u32_le((start / model.POINT).to_u32())
+                for k in 0..model.POINT { points.push(part.points[at + k]) }
+                let best = 0u64
+                for h in 0u64..4 {
+                    let bone = part.points[at + 32 + h].to_u64()
+                    if owner[bone] == group && part.points[at + 36 + h].to_u64() > best {
+                        best = part.points[at + 36 + h].to_u64()
+                        points[start + 32] = bone.to_u8()
+                    }
+                    points[start + 36 + h] = 0
+                }
+                if best == 0 { points[start + 32] = seams[group].to_u8() }
+                points[start + 36] = 255
+            }
+        }
+        part.points = move points
+        part.order = move order
+    }
+}
+
+priv struct Link {
+    bone: u64
+    bind: math.Quat
+    pivot: math.Vec3
+    axis: math.Vec3
+    radius: f32
+    mass: f32
+    p: math.Vec3
+    q: math.Vec3
+    old_p: math.Vec3
+    old_q: math.Vec3
+    turn: math.Quat = math.Quat.IDENTITY
+    /// how the body stood here when it let go, turned from its pose at rest: below it what the piece hangs from, and what hangs from it
+    stood: math.Quat = math.Quat.IDENTITY
+    /// from its joint to the next one: the same as `axis`, but for the shin of somebody who walks on their toes
+    aims: math.Vec3 = math.Vec3.ZERO
+    /// the same way, seen from the piece itself as it is at rest
+    runs: math.Vec3 = math.Vec3.ZERO
+    free: bool = false
+    /// skin that sticks out, from `p`, as it was when the joints let go. With none the piece is as thick as `radius` all round.
+    knobs: Vec<math.Vec3> = []
+    /// the ground under each end during this tick
+    under_p: Plane = Plane {}
+    under_q: Plane = Plane {}
+    /// those of the knobs that lie lowest, chosen twice a tick: two towards each end
+    low: [math.Vec3; 4] = [math.Vec3.ZERO; 4]
+    lows: [f32; 4] = [1.0e9; 4]
+    /// how far its skin reaches from the middle of the piece, and which blocks are that near during this tick
+    reach: f32 = 0.0
+    close: u32 = 0
+    /// how many degrees its joint was past its limit when the last tick was solved, and the hardest it has been driven there since `strained`
+    over: f32 = 0.0
+    /// how it was turned when the last tick ended
+    was: math.Quat = math.Quat.IDENTITY
+    strain: f32 = 0.0
+    /// its joint was well within its limit when it was last looked at
+    fine: bool = false
+}
+
+/// The ground close to one point, as a plane.
+@derive(Copy)
+struct Plane {
+    at: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    up: math.Vec3 = math.Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+}
+priv fn plane_at(p: math.Vec3, ground: (f32, f32) -> f32) -> Plane {
+    let e = 0.06f32
+    let high = ground(p.x, p.z)
+    let x = ground(p.x + e, p.z) - ground(p.x - e, p.z)
+    let z = ground(p.x, p.z + e) - ground(p.x, p.z - e)
+    Plane { at: math.Vec3.new(p.x, high, p.z), up: math.Vec3.new(-x, 2.0 * e, -z).normalize_or_zero() }
+}
+
+/// Which way the ground faces there.
+pub fn slope_at(p: math.Vec3, ground: (f32, f32) -> f32) -> math.Vec3 { plane_at(p, ground).up }
+
+pub struct Ragdoll {
+    links: Vec<Link> = []
+    rest: f32 = 0.0
+    /// seconds since the trunk last moved
+    quiet: f32 = 0.0
+    /// seconds since it was last really on the move: then the limbs settle too
+    slow: f32 = 0.0
+    /// what they fall over, in the body's own space
+    blocks: Vec<Block> = []
+    /// How often each tick goes over all joints. Half as often is enough for somebody too far off to look at closely: the joints give a little more. Never fewer than 6.
+    pub passes: u64 = PASSES
+    /// how long a body that lies still hasn't been looked at
+    nap: f32 = 0.0
+}
+
+pub fn Ragdoll.active(d: Ragdoll) -> bool { d.links.len() > 0 }
+
+/// Has a joint come apart? Until then the whole skin fits; from then on draw a `Frame.segment` body.
+pub fn Ragdoll.broken(d: Ragdoll) -> bool { d.links.any { l => l.free } }
+
+/// Capture body-space joint positions and orientations before the first impulse.
+pub fn Ragdoll.capture(mut d: Ragdoll, f: Frame, now: Vec<model.Stand>) {
+    d.links.clear()
+    d.rest = 0.0
+    d.quiet = 0.0
+    d.slow = 0.0
+    let bones = f.seams()
+    // Somebody who walks on their toes has the ankle high up: the piece below the knee reaches to the toes.
+    let ends = if f.at[f.foot[0]].y > 0.2 * f.leg { f.toes } else { f.foot }
+    let tips = [f.spine, f.neck, f.neck, f.fore[0], f.hand[0], f.fore[1], f.hand[1], f.shin[0], ends[0], f.shin[1], ends[1]]
+    let next = [f.spine, f.neck, f.neck, f.fore[0], f.hand[0], f.fore[1], f.hand[1], f.shin[0], f.foot[0], f.shin[1], f.foot[1]]
+    let radius = [0.14f32, 0.14, 0.115, 0.06, 0.057, 0.06, 0.057, 0.094, 0.09, 0.094, 0.09]
+    let mass = [10.0f32, 22.0, 5.0, 2.0, 1.7, 2.0, 1.7, 7.0, 4.0, 7.0, 4.0]
+    for i in 0u64..11 {
+        let start = f.joint(now, bones[i])
+        let p = start.at
+        let q = f.joint(now, tips[i]).at
+        if i == 2 { q = p.add(p.sub(q).normalize_or_zero().scale(0.17 * f.leg)) }
+        let pivot = if i == 0 { math.Vec3.ZERO } else { p.sub(d.links[PARENT[i]].p) }
+        d.links.push(Link { bone: bones[i], bind: start.turn, stood: f.turned_by(now, if i == 1 { f.chest } else { bones[i] }), pivot, axis: q.sub(p), aims: f.joint(now, next[i]).at.sub(p), radius: radius[i] * f.leg / RIG_LEG, mass: mass[i], p, q, old_p: p, old_q: q })
+    }
+    for a in mut d.links { a.runs = a.stood.conjugate().mul_vec3(a.aims).normalize_or_zero() }
+    // a pose that starts past a limit was not driven there
+    for i in 1u64..11 { let over = angle(d.back_in(i, PARENT[i])); d.links[i].over = over }
+}
+/// How hard each joint was driven past its limit at most since this was last asked, in degrees a second, in the order of `PIECES`:
+/// how far one tick took it, less what was left over from the tick before. Whoever only lies there gets nearly nothing. 0 for the pelvis and for a joint that is open.
+pub fn Ragdoll.strained(mut d: Ragdoll) -> [f32; 11] {
+    let all = [0.0f32; 11]
+    for i in 0..d.links.len() { all[i] = d.links[i].strain; d.links[i].strain = 0.0 }
+    all
+}
+priv fn angle(q: math.Quat) -> f32 { degrees_of(2.0 * std.f32.atan2(math.Vec3.new(q.x, q.y, q.z).length(), q.w.abs())) }
+
+/// From here on the skin itself meets the ground. Call it right after `capture`, with the same pose.
+pub fn Ragdoll.wear(mut d: Ragdoll, h: Hide, f: Frame, now: Vec<model.Stand>) {
+    let owner = f.owners()
+    for a in mut d.links { a.knobs.clear() }
+    for k in h.knobs {
+        let i = owner[k.bone]
+        d.links[i].knobs.push(k.place(f, now).sub(d.links[i].p))
+    }
+    for a in mut d.links {
+        let far = 0.0f32
+        for k in a.knobs { far = far.max(k.sub(a.axis.scale(0.5)).length()) }
+        a.reach = far
+    }
+}
+
+/// How many spots along a piece feel for blocks.
+priv const FEELS: u64 = 5
+// The spot that is deepest in a block takes the piece out of it, the nearer end more.
+priv fn Link.block(mut a: Link, b: Block) {
+    let way = a.q.sub(a.p)
+    let (deep, lever, side) = (0.0f32, 0.5f32, Plane {})
+    // the bones with some flesh on them, and wherever the skin sticks out further
+    let flesh = if a.knobs.is_empty() { a.radius } else { 0.6 * a.radius }
+    let wide = Block { at: b.at, half: b.half.add(math.Vec3.splat(flesh)), face: b.face }
+    for i in 0..FEELS {
+        let u = i.to_f32() / (FEELS - 1).to_f32()
+        if wide.meets(a.p.add(way.scale(u))) is .Some((d, g)) { if d > deep { deep = d; lever = u; side = g } }
+    }
+    let long = a.axis.dot(a.axis).max(0.0001)
+    for k in a.knobs {
+        if b.meets(a.p.add(a.turn.mul_vec3(k))) is .Some((d, g)) { if d > deep { deep = d; lever = (k.dot(a.axis) / long).max(0.0).min(1.0); side = g } }
+    }
+    if deep <= 0.0 { return }
+    let (s, t) = (1.0 - lever, lever)
+    let lift = deep.min(0.10 + a.radius) / (s * s + t * t)
+    let (p, q) = (a.p, a.q)
+    if s > 0.0 { floor_hit(mut p, mut a.old_p, 0.0, Plane { at: p.add(side.up.scale(lift * s)), up: side.up }) }
+    if t > 0.0 { floor_hit(mut q, mut a.old_q, 0.0, Plane { at: q.add(side.up.scale(lift * t)), up: side.up }) }
+    a.p = p
+    a.q = q
+}
+
+// The deepest spot of skin under the ground lifts the piece: the end nearer to it more.
+priv fn Link.floor_skin(mut a: Link, choose: bool) {
+    let (deep, lever, end) = (0.0f32, 0.5f32, 0u64)
+    let long = a.axis.dot(a.axis).max(0.0001)
+    if choose {
+        // a piece turns little within half a tick: those that lie lowest now are the only ones that can touch
+        a.lows = [1.0e9; 4]
+        for k in a.knobs {
+            let u = k.dot(a.axis) / long
+            let g = if u < 0.5 { a.under_p } else { a.under_q }
+            let gap = a.p.add(a.turn.mul_vec3(k)).sub(g.at).dot(g.up)
+            let slot = if u < 0.5 { 0u64 } else { 2 }
+            if gap < a.lows[slot] {
+                a.lows[slot + 1] = a.lows[slot]
+                a.low[slot + 1] = a.low[slot]
+                a.lows[slot] = gap
+                a.low[slot] = k
+            } else if gap < a.lows[slot + 1] { a.lows[slot + 1] = gap; a.low[slot + 1] = k }
+        }
+    }
+    for i in 0u64..4 {
+        if a.lows[i] > 0.15 { continue }
+        let k = a.low[i]
+        let p = a.p.add(a.turn.mul_vec3(k))
+        let u = (k.dot(a.axis) / long).max(-0.4).min(1.4)
+        let g = if u < 0.5 { a.under_p } else { a.under_q }
+        let gap = p.sub(g.at).dot(g.up)
+        if gap < deep { deep = gap; lever = u; end = if u < 0.5 { 0 } else { 1 } }
+    }
+    if deep >= 0.0 { return }
+    let g = if end == 0 { a.under_p } else { a.under_q }
+    let (s, t) = (1.0 - lever, lever)
+    let lift = -deep.max(-0.30) / (s * s + t * t)
+    let (p, q) = (a.p, a.q)
+    // each end as if it lay on the ground by itself, as far as it carries the spot
+    floor_hit(mut p, mut a.old_p, p.sub(g.at).dot(g.up) + lift * s.max(0.0), g)
+    floor_hit(mut q, mut a.old_q, q.sub(g.at).dot(g.up) + lift * t.max(0.0), g)
+    a.p = p
+    a.q = q
+}
+
+/// Hit a selected link, optionally disconnecting it first. Connected pieces follow through their joints.
+pub fn Ragdoll.hit(mut d: Ragdoll, which: u64, speed: math.Vec3, cut: bool) {
+    d.quiet = 0.0
+    let id = if cut && which == 0 { 1u64 } else { which }
+    if cut { d.links[id].free = true }
+    let dv = speed.scale(TICK)
+    d.links[id].old_p = d.links[id].old_p.sub(dv.scale(0.55))
+    d.links[id].old_q = d.links[id].old_q.sub(dv.scale(1.45))
+}
+
+/// Open all joints and throw the pieces radially away from the trunk.
+pub fn Ragdoll.burst(mut d: Ragdoll, speed: f32) {
+    let core = d.links[1].p
+    for i in 0u64..11 {
+        let off = d.links[i].p.lerp(d.links[i].q, 0.5).sub(core)
+        let way = off.add(math.Vec3.new(0.0, 0.0, if i % 2 == 0 { 0.16 } else { -0.16 })).normalize_or_zero()
+        if i > 0 { d.links[i].free = true }
+        d.hit(i, way.scale(speed * 0.54).add(math.Vec3.Y.scale(speed * 0.48)), false)
+    }
+}
+
+// Grass holds a body on gentle ground and lets go of it as the ground steepens.
+priv fn floor_hit(mut p: math.Vec3, mut old: math.Vec3, radius: f32, g: Plane) {
+    let gap = p.sub(g.at).dot(g.up) - radius
+    if gap >= 0.0 { return }
+    let v = p.sub(old)
+    let into = v.dot(g.up)
+    let along = v.sub(g.up.scale(into))
+    let slow = along.length() < 0.15 * TICK && g.up.y > 0.77
+    let keep = if slow { 0.5f32 } else { mix(0.998, 0.79, soft(0.60, 0.96, g.up.y)) }
+    p = p.sub(g.up.scale(gap.max(-0.30)))
+    old = p.sub(along.scale(keep)).sub(g.up.scale((-into * 0.24).max(0.0)))
+}
+
+priv fn Link.limit(mut a: Link) {
+    let mid = a.p.lerp(a.q, 0.5)
+    let was = a.turn.mul_vec3(a.axis).normalize_or_zero()
+    let dir = a.q.sub(a.p).normalize_or_zero()
+    a.turn = math.Quat.from_rotation_arc(was, dir).mul(a.turn).normalize_or_identity()
+    let half = dir.scale(a.axis.length() * 0.5)
+    a.p = mid.sub(half)
+    a.q = mid.add(half)
+}
+
+// Equal mass at each end of a link. Both energies are scaled by 4 * dt²
+// so the Verlet differences can be measured directly, without division.
+priv fn Ragdoll.energy(d: Ragdoll) -> (f32, f32) {
+    let (motion, height) = (0.0f32, 0.0f32)
+    for a in d.links {
+        let p = a.p.sub(a.old_p)
+        let q = a.q.sub(a.old_q)
+        motion += a.mass * (p.dot(p) + q.dot(q))
+        height += a.mass * (a.p.y + a.q.y)
+    }
+    (motion, height * 2.0 * PULL * TICK * TICK)
+}
+
+/// The turn that brings a piece back within what its joint allows, seen from the piece it hangs from. Knees and elbows look at the thigh or upper arm, and from the hips or the chest.
+priv fn Ragdoll.back_in(d: Ragdoll, i: u64, j: u64) -> math.Quat {
+    if i <= 2 {
+        let below = d.links[j].turn.mul(d.links[j].stood)
+        return below.mul(unlean(below.conjugate().mul(d.links[i].turn).mul(d.links[i].stood), i == 2)).mul(below.conjugate())
+    }
+    // the upper part has come off: nothing is left to look from
+    if j > 2 && d.links[j].free { return math.Quat.IDENTITY }
+    let root = if i <= 6 { 1u64 } else { 0 }
+    let sees = d.links[root].turn.mul(d.links[root].stood)
+    let back = sees.conjugate()
+    let left = if i == 3 || i == 4 || i == 7 || i == 8 { 1.0f32 } else { -1.0 }
+    let aims = d.links[i].turn.mul_vec3(d.links[i].aims).normalize_or_zero()
+    let way = back.mul_vec3(aims)
+    let (to, off) = if j == root { if i <= 6 { shoulder(way, left) } else { hip(way, left) } }
+        else { hinge(back.mul_vec3(d.links[j].turn.mul_vec3(d.links[j].aims)).normalize_or_zero(), way, i > 6, left) }
+    if off <= 0.0 { return math.Quat.IDENTITY }
+    math.Quat.from_rotation_arc(aims, sees.mul_vec3(to).normalize_or_zero())
+}
+/// How a joint lies, or lay before this tick, seen from the body: two directions that stay as they are while the whole body tumbles.
+priv fn Ragdoll.lies(d: Ragdoll, i: u64, j: u64, before: bool) -> (math.Vec3, math.Vec3) {
+    let turn = [if before { a.was } else { a.turn } for a in d.links]
+    let root = if i <= 2 { j } else if i <= 6 { 1 } else { 0 }
+    let back = turn[root].mul(d.links[root].stood).conjugate()
+    if i <= 2 {
+        let on = back.mul(turn[i]).mul(d.links[i].stood)
+        return (on.mul_vec3(math.Vec3.X), on.mul_vec3(math.Vec3.Y))
+    }
+    (back.mul_vec3(turn[i].mul_vec3(d.links[i].aims)), back.mul_vec3(turn[j].mul_vec3(d.links[j].aims)))
+}
+/// The joint pushes both: the lighter piece gives way, but the heavier one a little too, or a head pressed to the ground could never settle.
+priv fn Ragdoll.hold(mut d: Ragdoll, i: u64, j: u64, pass: u64) {
+    // Most joints are well most of the time: those are looked at again every fourth time only, which is most of what limits cost.
+    // Not beside something that can shove them.
+    if d.links[i].fine && pass % 4 != 0 && pass + 1 != d.passes && d.links[i].close == 0 && d.links[j].close == 0 { return }
+    let by = d.back_in(i, j)
+    d.links[i].fine = by.w.abs() > 0.9999999
+    if pass + 1 == d.passes { d.links[i].over = if d.links[i].fine { 0.0 } else { angle(by) } }
+    if pass == 0 && !d.links[i].fine {
+        let forced = angle(by) - d.links[i].over
+        if forced > d.links[i].strain * TICK {
+            // a limit can jump where a limb is nearly straight: nobody was forced further than they moved
+            let (is, was) = (d.lies(i, j, false), d.lies(i, j, true))
+            d.links[i].strain = d.links[i].strain.max(forced.min(spread(is.0, was.0) + spread(is.1, was.1)) / TICK)
+        }
+    }
+    if d.links[i].fine { return }
+    // a neck gives way softly, or the body could stand on its head
+    if i == 2 { by = part_of(by, 0.3) }
+    let axis = d.links[i].q.sub(d.links[i].p)
+    let (a, b) = (d.links[i].mass * axis.dot(axis), d.links[j].mass * d.links[j].axis.dot(d.links[j].axis))
+    let gives = (a / (a + b)).max(0.12).min(0.6)
+    d.links[i].swing(part_of(by, 1.0 - gives))
+    d.links[j].swing(part_of(by.conjugate(), gives))
+}
+priv const PASSES: u64 = 16
+/// Whose trunk hasn't moved for so long is looked at every so often only, until something moves it.
+priv const DOZES: f32 = 0.5
+priv const PEEKS: f32 = 0.125
+/// A rod may spin about its own length and nobody would see it, but a thigh has a front and a back: it turns with its shin, and the shin with it. The same for the arms.
+/// Recorded moves keep the bend within 50 degrees of the back of the thigh, and within 75 of the inside of the arm.
+priv fn Ragdoll.untwist(mut d: Ragdoll) {
+    for i in [4u64, 6, 8, 10] {
+        if d.links[i].free { continue }
+        let j = PARENT[i]
+        let knee = i > 6
+        let (along, on) = (d.links[j].runs, d.links[i].runs)
+        let (upper, lower) = (d.links[j].turn.mul(d.links[j].stood), d.links[i].turn.mul(d.links[i].stood))
+        let most = if knee { 50.0f32 } else { 75.0 }
+        let e = upper.conjugate().mul_vec3(lower.mul_vec3(on))
+        // Nearly always all is well: both questions are asked without working out an angle first.
+        let (ahead, beside) = if knee { (-e.z, e.x) } else { (e.z * COS_15 + e.y * SIN_15, e.y * COS_15 - e.z * SIN_15) }
+        let edge = if knee { COS_50 } else { COS_75 }
+        if ahead < 0.0 || ahead * ahead < edge * edge * (ahead * ahead + beside * beside) {
+            let sure = soft(10.0, 30.0, spread(along, e)) * 0.2
+            let goes = degrees_of(std.f32.atan2(beside, ahead))
+            let over = (goes - goes.max(-most).min(most)) * (if i == 4 { -1.0f32 } else { 1.0 })
+            d.links[j].turn = math.Quat.from_axis_angle(upper.mul_vec3(along), angle_of(over * sure)).mul(d.links[j].turn).normalize_or_identity()
+        }
+        let rolls = math.Quat.from_rotation_arc(on, e).conjugate().mul(upper.conjugate()).mul(lower)
+        if math.Vec3.new(rolls.x, rolls.y, rolls.z).dot(on).abs() <= (if knee { TAN_25 } else { TAN_37 }) * rolls.w.abs() { continue }
+        let spun = about(rolls, on)
+        let much = spun - spun.max(-most).min(most)
+        d.links[i].turn = math.Quat.from_axis_angle(lower.mul_vec3(on), angle_of(-much * 0.2)).mul(d.links[i].turn).normalize_or_identity()
+    }
+}
+// Of 15, 50 and 75 degrees, and of half of 50 and 75.
+priv const COS_15: f32 = 0.9659258
+priv const SIN_15: f32 = 0.2588190
+priv const COS_50: f32 = 0.6427876
+priv const COS_75: f32 = 0.2588190
+priv const TAN_25: f32 = 0.4663077
+priv const TAN_37: f32 = 0.7673270
+/// How much of what a joint's limit moves is not taken for speed.
+priv const KEPT: f32 = 0.4
+/// So much of a turn.
+priv fn part_of(q: math.Quat, much: f32) -> math.Quat { math.Quat.IDENTITY.slerp(q, much) }
+/// About its own middle.
+priv fn Link.swing(mut a: Link, by: math.Quat) {
+    let half = by.mul_vec3(a.q.sub(a.p)).scale(0.5)
+    let mid = a.p.lerp(a.q, 0.5)
+    let (p, q) = (mid.sub(half), mid.add(half))
+    a.old_p = a.old_p.add(p.sub(a.p).scale(KEPT))
+    a.old_q = a.old_q.add(q.sub(a.q).scale(KEPT))
+    a.p = p
+    a.q = q
+    a.turn = by.mul(a.turn).normalize_or_identity()
+}
+
+priv fn Ragdoll.tick(mut d: Ragdoll, stiffness: f32, ground: (f32, f32) -> f32) {
+    let (initial, potential) = d.energy()
+    let gravity = math.Vec3.Y.scale(-PULL * TICK * TICK)
+    let keeps = mix(0.996, 0.90, soft(0.25, 1.0, d.slow))
+    for a in mut d.links {
+        let (p, q) = (a.p, a.q)
+        a.p = p.add(p.sub(a.old_p).scale(keeps)).add(gravity)
+        a.q = q.add(q.sub(a.old_q).scale(keeps)).add(gravity)
+        a.old_p = p
+        a.old_q = q
+        a.was = a.turn
+        a.limit()
+        a.under_p = plane_at(a.p, ground)
+        a.under_q = plane_at(a.q, ground)
+        a.close = 0
+        let mid = a.p.lerp(a.q, 0.5)
+        let reach = a.reach.max(0.5 * a.axis.length() + a.radius) + 0.1
+        for i in 0..std.num.min(d.blocks.len(), 32) { if d.blocks[i].over(mid, reach) { a.close = a.close | 1u32 << i.to_u32() } }
+    }
+    for pass in 0..d.passes {
+        for n in 1u64..11 {
+            let i = if pass % 2 == 0 { n } else { 11 - n }
+            if d.links[i].free { continue }
+            let j = PARENT[i]
+            let turn = d.links[j].turn
+            let socket = d.links[j].p.add(turn.mul_vec3(d.links[i].pivot))
+            let shift = socket.sub(d.links[i].p)
+            let share = d.links[i].mass / (d.links[j].mass + d.links[i].mass)
+            let along = d.links[i].pivot.dot(d.links[j].axis) / d.links[j].axis.dot(d.links[j].axis)
+            let u = along.max(0.0).min(1.0)
+            d.links[j].p = d.links[j].p.sub(shift.scale(share * (1.0 - u)))
+            d.links[j].q = d.links[j].q.sub(shift.scale(share * u))
+            d.links[i].p = d.links[i].p.add(shift.scale(1.0 - share))
+            // Stiffness pulls towards the captured angle.
+            if pass < 5 && stiffness > 0.0 {
+                let pull = turn.mul_vec3(d.links[i].axis).sub(d.links[i].q.sub(d.links[i].p)).scale(0.0175 * stiffness * stiffness)
+                d.links[i].q = d.links[i].q.add(pull)
+                d.links[i].p = d.links[i].p.sub(pull)
+            }
+            // However limp, no joint goes where a joint can't.
+            d.hold(i, j, pass)
+        }
+        for a in mut d.links {
+            a.limit()
+            if a.close != 0 { for i in 0..std.num.min(d.blocks.len(), 32) { if a.close >> i.to_u32() & 1 == 1 { a.block(d.blocks[i]) } } }
+            if a.knobs.len() > 0 { a.floor_skin(pass % 8 == 0); continue }
+            let (p, q) = (a.p, a.q)
+            let radius = a.radius
+            floor_hit(mut p, mut a.old_p, radius, a.under_p)
+            floor_hit(mut q, mut a.old_q, radius, a.under_q)
+            a.p = p
+            a.q = q
+        }
+    }
+    d.untwist()
+    // Attachment projections can masquerade as a kick on the next tick.
+    // Keep the solved contacts and remove only excess velocity.
+    let (motion, height) = d.energy()
+    let available = (initial + potential - height).max(0.0)
+    if motion > available {
+        let keep = (available / motion).sqrt()
+        for a in mut d.links {
+            a.old_p = a.p.lerp(a.old_p, keep)
+            a.old_q = a.q.lerp(a.old_q, keep)
+        }
+    }
+}
+
+/// Fixed substeps make slow motion and a single frame use the same solver. A level floor at zero.
+pub fn Ragdoll.step(mut d: Ragdoll, dt: f32, stiffness: f32) { d.step_on(dt, stiffness) { _x, _z => 0.0 } }
+
+/// The same on any ground: its height at x and z, in the body's own space.
+pub fn Ragdoll.step_on(mut d: Ragdoll, dt: f32, stiffness: f32, ground: (f32, f32) -> f32) {
+    d.rest += dt
+    while d.rest >= TICK {
+        d.tick(stiffness, ground)
+        d.rest -= TICK
+        let moved = 0.0f32
+        for i in 0u64..2 { moved = moved.max(d.links[i].p.distance(d.links[i].old_p)) }
+        d.slow = if moved < 0.8 * TICK { d.slow + TICK } else { 0.0 }
+        d.quiet = if moved < 0.15 * TICK { d.quiet + TICK } else { 0.0 }
+    }
+}
+/// `dt` more for whoever lies still, and true if that is all: nothing about them has to be worked out this time.
+fn Ragdoll.dozes(mut d: Ragdoll, dt: f32) -> bool {
+    if d.quiet < DOZES { return false }
+    d.nap += dt
+    if d.nap >= PEEKS { d.nap = 0.0; return false }
+    d.quiet += dt
+    d.slow += dt
+    true
+}
+/// How long the trunk has lain still, in seconds.
+pub fn Ragdoll.still(d: Ragdoll) -> f32 { d.quiet }
+/// The middle of the hips, in the body's own space.
+pub fn Ragdoll.hips(d: Ragdoll) -> math.Vec3 { d.links[0].p }
+/// How fast it goes as a whole, metres a second.
+pub fn Ragdoll.speed(d: Ragdoll) -> math.Vec3 {
+    let (sum, all) = (math.Vec3.ZERO, 0.0f32)
+    for a in d.links {
+        sum = sum.add(a.p.sub(a.old_p).add(a.q.sub(a.old_q)).scale(0.5 * a.mass))
+        all += a.mass
+    }
+    sum.scale(1.0 / (all.max(0.001) * TICK))
+}
+
+/// Give the space around the body another origin. Nothing moves in the world.
+pub fn Ragdoll.shift(mut d: Ragdoll, by: math.Vec3) {
+    for a in mut d.links {
+        a.p = a.p.sub(by)
+        a.q = a.q.sub(by)
+        a.old_p = a.old_p.sub(by)
+        a.old_q = a.old_q.sub(by)
+    }
+}
+
+/// The whole body is moved along, and gains no speed by it. It doesn't count as lying still.
+fn Ragdoll.slide(mut d: Ragdoll, by: math.Vec3) {
+    d.shift(by.scale(-1.0))
+    d.quiet = 0.0
+}
+
+/// Something round and heavy pushes the pieces out of its way.
+pub fn Ragdoll.ball(mut d: Ragdoll, at: math.Vec3, radius: f32) {
+    for a in mut d.links {
+        let p = a.p.sub(at)
+        let q = a.q.sub(at)
+        let room = radius + a.radius
+        if p.length() < room { a.p = at.add(p.normalize_or_zero().scale(room)); d.quiet = 0.0 }
+        if q.length() < room { a.q = at.add(q.normalize_or_zero().scale(room)); d.quiet = 0.0 }
+    }
+}
+
+/// Somebody else lies there: what is inside that ball is eased out of it, `most` metres at a time, and gains no speed by it.
+pub fn Ragdoll.beside(mut d: Ragdoll, at: math.Vec3, radius: f32, most: f32) {
+    for a in mut d.links {
+        let room = radius + a.radius
+        let p = a.p.sub(at)
+        let q = a.q.sub(at)
+        let by = p.normalize_or_zero().scale((room - p.length()).max(0.0).min(most))
+        a.p = a.p.add(by)
+        a.old_p = a.old_p.add(by)
+        by = q.normalize_or_zero().scale((room - q.length()).max(0.0).min(most))
+        a.q = a.q.add(by)
+        a.old_q = a.old_q.add(by)
+    }
+}
+
+/// Resolve the independent world transforms back into the original local hierarchy.
+pub fn Ragdoll.pose(d: Ragdoll, f: Frame, mut now: Vec<model.Stand>) {
+    for a in d.links {
+        let parent = f.joint(now, f.up[a.bone])
+        let back = parent.turn.conjugate()
+        now[a.bone].at = back.mul_vec3(a.p.sub(parent.at))
+        now[a.bone].turn = back.mul(a.turn).mul(a.bind).normalize_or_identity()
+    }
+}
+
+/// Bounding centre and camera distance for a 42 degree vertical lens.
+pub fn Ragdoll.framing(d: Ragdoll) -> (math.Vec3, f32) {
+    if !d.active() { return (math.Vec3.new(0.0, 0.95, 0.0), 3.4) }
+    let lo = d.links[0].p
+    let hi = lo
+    for a in d.links {
+        lo = lo.min(a.p).min(a.q)
+        hi = hi.max(a.p).max(a.q)
+    }
+    let mid = lo.lerp(hi, 0.5)
+    mid.y = mid.y.max(0.48)
+    let span = hi.sub(lo)
+    (mid, (span.y * 1.65 + span.z * 0.68 + 1.0).max(span.x * 1.2 + span.z * 0.8 + 1.0).max(3.4))
+}
+
+/// Inherit the moving body's velocity when a failed recovery releases the joints.
+pub fn Ragdoll.carry(mut d: Ragdoll, speed: math.Vec3) {
+    d.quiet = 0.0
+    let travel = speed.scale(TICK)
+    for a in mut d.links {
+        a.old_p = a.old_p.sub(travel)
+        a.old_q = a.old_q.sub(travel)
+    }
+}
+
+/// Somebody who lands on their head or shoulders with the hips above tips over: a real body never balances there. change: how much faster hips and legs get, in metres a second.
+fn Ragdoll.tips(mut d: Ragdoll, change: f32) {
+    let off = d.links[0].p.sub(d.links[1].q)
+    let flat = math.Vec3.new(off.x, 0.0, off.z)
+    // straight above: over onto the back
+    if flat.length() < 0.01 { flat = d.links[1].turn.mul(d.links[1].stood).mul_vec3(math.Vec3.Z).scale(-1.0); flat.y = 0.0 }
+    let dv = flat.normalize_or_zero().scale(change * TICK)
+    for i in [0u64, 7, 8, 9, 10] {
+        if d.links[i].free { continue }
+        d.links[i].old_p = d.links[i].old_p.sub(dv)
+        d.links[i].old_q = d.links[i].old_q.sub(dv)
+    }
+}
+
+/// Tip over the feet instead: what stands on the ground stays there, and the higher, the faster. The hips get `speed`.
+pub fn Ragdoll.topple(mut d: Ragdoll, speed: math.Vec3) {
+    d.quiet = 0.0
+    let travel = speed.scale(TICK)
+    let high = d.links[0].p.y.max(0.1)
+    for a in mut d.links {
+        a.old_p = a.old_p.sub(travel.scale((a.p.y / high).max(0.0).min(1.6)))
+        a.old_q = a.old_q.sub(travel.scale((a.q.y / high).max(0.0).min(1.6)))
+    }
+}
+
+/// A blow at a spot in the body's own space, that would give the whole body `change`: the nearest piece takes it, the joints pass it on.
+pub fn Ragdoll.struck(mut d: Ragdoll, at: math.Vec3, change: math.Vec3) {
+    d.quiet = 0.0
+    let (best, where, near) = (0u64, 0.0f32, 1.0e9f32)
+    let all = 0.0f32
+    for i in 0..d.links.len() {
+        let a: view Link = d.links[i]
+        let way = a.q.sub(a.p)
+        let u = (at.sub(a.p).dot(way) / way.dot(way).max(0.0001)).max(0.0).min(1.0)
+        let far = at.distance(a.p.add(way.scale(u))) - a.radius
+        all += a.mass
+        if far < near { best = i; where = u; near = far }
+    }
+    // a light arm would fly off with the whole blow: it gives way instead
+    let dv = change.scale((all / d.links[best].mass).min(3.0) * TICK)
+    d.links[best].old_p = d.links[best].old_p.sub(dv.scale(1.0 - where))
+    d.links[best].old_q = d.links[best].old_q.sub(dv.scale(where))
+}

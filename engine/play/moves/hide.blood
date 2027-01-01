@@ -1,0 +1,68 @@
+/// Where a body's skin sticks out: horns, hooves, a hump. A falling body meets the ground with these spots and not with its bones.
+namespace moves
+
+/// A spot of skin, as each bone that carries it sees it, and how much it hangs on each.
+@derive(Copy)
+struct Knob { bone: u64, bones: [u64; 4], at: [math.Vec3; 4], much: [f32; 4] }
+fn Knob.place(k: Knob, f: Frame, now: Vec<model.Stand>) -> math.Vec3 {
+    let sum = math.Vec3.ZERO
+    for h in 0u64..4 {
+        if k.much[h] == 0.0 { continue }
+        let b = f.joint(now, k.bones[h])
+        sum = sum.add(b.at.add(b.turn.mul_vec3(k.at[h])).scale(k.much[h]))
+    }
+    sum
+}
+pub struct Hide { knobs: Vec<Knob> }
+
+/// The spots that reach furthest, looked for in 26 directions on each bone.
+pub fn Hide.of(m: model.Model, f: Frame) -> Hide {
+    let ways: Vec<math.Vec3> = []
+    for x in [-1.0f32, 0.0, 1.0] { for y in [-1.0f32, 0.0, 1.0] { for z in [-1.0f32, 0.0, 1.0] {
+        if x != 0.0 || y != 0.0 || z != 0.0 { ways.push(math.Vec3.new(x, y, z).normalize_or_zero()) }
+    } } }
+    let far = Vec.filled(ways.len() * m.bones.len(), -1.0e9f32)
+    // the bone, the spot at rest, and where it is written
+    let best: Vec<Option<(u64, math.Vec3, u64, u64)>> = [.None for _ in 0..far.len()]
+    for first in 0..m.parts.len() {
+        let p: view model.Part = m.parts[first]
+        if !p.bends { continue }
+        for i in 0..p.points.len() / model.POINT {
+            let k = i * model.POINT
+            let e = 0u64
+            for h in 1u64..4 { if p.points[k + 36 + h] > p.points[k + 36 + e] { e = h } }
+            let bone = p.points[k + 32 + e].to_u64()
+            let v = math.Vec3.new(std.f32.from_bits(std.bytes.load_u32_le(p.points, k)), std.f32.from_bits(std.bytes.load_u32_le(p.points, k + 4)), std.f32.from_bits(std.bytes.load_u32_le(p.points, k + 8)))
+            for j in 0..ways.len() {
+                let slot = bone * ways.len() + j
+                let d = v.dot(ways[j])
+                if d > far[slot] { far[slot] = d; best[slot] = .Some((bone, v, k, first)) }
+            }
+        }
+    }
+    let knobs: Vec<Knob> = []
+    let near: Vec<math.Vec3> = []
+    for b in best {
+        if b is .Some((bone, v, k, first)) {
+            if near.any({ o => o.distance(v) < 0.045 * f.leg }) { continue }
+            near.push(v)
+            let knob = Knob { bone, bones: [0; 4], at: [math.Vec3.ZERO; 4], much: [0.0; 4] }
+            let all = 0.0f32
+            for h in 0u64..4 { all += m.parts[first].points[k + 36 + h].to_f32() }
+            for h in 0u64..4 {
+                knob.bones[h] = m.parts[first].points[k + 32 + h].to_u64()
+                knob.much[h] = m.parts[first].points[k + 36 + h].to_f32() / all.max(1.0)
+                knob.at[h] = m.bones[knob.bones[h]].undo.transform_point3(v)
+            }
+            knobs.push(knob)
+        }
+    }
+    Hide { knobs }
+}
+
+/// How far the lowest spot is above ground that faces `up` and runs through the origin.
+pub fn Hide.lowest(h: Hide, f: Frame, now: Vec<model.Stand>, up: math.Vec3) -> f32 {
+    let least = 1.0e9f32
+    for k in h.knobs { least = least.min(k.place(f, now).dot(up)) }
+    least
+}

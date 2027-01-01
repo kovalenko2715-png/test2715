@@ -1,0 +1,186 @@
+/// Animals on four legs find their footing: any recorded move, walk, gallop or graze, on any ground. The body leans with the hill, every foot goes up or down to what lies under it, and the knees and hocks bend for it. Nothing is kept between two pictures, so a herd costs no memory.
+///
+///     let f = moves.fours(m) ?? ...                      // once, for the twelve skeletons of library/parts/animals and what Bloodlathe hangs on them
+///     m.pose(walk, seconds, mut now)
+///     f.stands(mut now, at, face, size) { x, z => land(x, z) }     // now fits a model drawn at `at`, turned by `face`, `size` times as large
+namespace moves
+
+/// hock: hind legs have one joint more. sole: where the foot stands at rest.
+@derive(Copy)
+pub struct FourLeg { pub hip: u64, pub knee: u64, pub hock: Option<u64>, pub ankle: u64, pub toe: u64, pub sole: math.Vec3 }
+/// high: from the ground to the hips. long: from the hind feet to the front ones.
+pub struct Fours { pub legs: Vec<FourLeg>, pub root: u64, pub neck: Option<u64>, pub up: Vec<Option<u64>>, pub high: f32, pub long: f32 }
+
+/// So steep a hill the body still leans with, in radians.
+priv const STEEPEST: f32 = 0.62
+
+/// The left front leg first, then right front, left hind, right hind. None: these aren't the bones of such an animal.
+pub fn fours(m: model.Model) -> Option<Fours> {
+    let rest: Vec<model.Stand> = [b.rest for b in m.bones]
+    let up = [b.up for b in m.bones]
+    let (at, _turn) = standing_at(rest, up)
+    let legs: Vec<FourLeg> = []
+    for (end, side) in [("Front", "L"), ("Front", "R"), ("Back", "L"), ("Back", "R")] {
+        let hind = end == "Back"
+        let hip = m.bone(if hind { "BackLeg.$side" } else { "FrontUpperLeg.$side" })?
+        let knee = m.bone(if hind { "BackUpperLeg.$side" } else { "FrontLowerLeg.$side" })?
+        let hock: Option<u64> = if hind { .Some(m.bone("BackLowerLeg.$side")?) } else { .None }
+        let ankle = m.bone("IK${end}Leg.$side")?
+        let toe = m.bone(if hind { "FFB.$side" } else { "FF.$side" })?
+        // each has to hang on the one before it
+        if up[knee] != .Some(hip) || up[ankle] != .Some(hock ?? knee) || up[toe] != .Some(ankle) { return .None }
+        if hock is .Some(h) { if up[h] != .Some(knee) { return .None } }
+        legs.push(FourLeg { hip, knee, hock, ankle, toe, sole: at[toe] })
+    }
+    let long = (legs[0].sole.z + legs[1].sole.z - legs[2].sole.z - legs[3].sole.z) * 0.5
+    let high = (at[legs[0].hip].y + at[legs[1].hip].y + at[legs[2].hip].y + at[legs[3].hip].y) * 0.25
+    // one that carries its hands goes on two legs
+    if !(long > 0.01) || !(high > 0.01) || (legs[0].sole.y + legs[1].sole.y) * 0.5 > high * 0.35 { return .None }
+    .Some(Fours { root: m.bone("Body")?, neck: m.bone("Neck1"), legs: move legs, up: move up, high, long })
+}
+/// Where every bone is and how it is turned, in the model's own space.
+fn standing_at(now: Vec<model.Stand>, up: Vec<Option<u64>>) -> (Vec<math.Vec3>, Vec<math.Quat>) {
+    let (at, turn): (Vec<math.Vec3>, Vec<math.Quat>) = ([], [])
+    for i in 0..now.len() {
+        if up[i] is .Some(u) { at.push(at[u].add(turn[u].mul_vec3(now[i].at))); turn.push(turn[u].mul(now[i].turn).normalize_or_identity()) } else { at.push(now[i].at); turn.push(now[i].turn) }
+    }
+    (move at, move turn)
+}
+
+/// How the ground lies under it: what a drawer with ready-made poses needs, who can only push whole bodies about. y + ahead * z + aside * x lifts every point of the model (in its own space, before size) onto the hill, legs upright.
+@derive(Copy)
+pub struct Hill { pub up: f32, pub ahead: f32, pub aside: f32 }
+/// ground: in metres. The answer is in the model's own lengths, `up` from at.y.
+pub fn Fours.hill(f: Fours, at: math.Vec3, face: f32, size: f32, ground: (f32, f32) -> f32) -> Hill {
+    let (sn, cs) = std.f32.sin_cos(face)
+    f.lies { x, z => (ground(at.x + (cs * x + sn * z) * size, at.z + (cs * z - sn * x) * size) - at.y) / size }
+}
+fn Fours.lies(f: Fours, ground: (f32, f32) -> f32) -> Hill {
+    // three looks at every foot, so that a single stone doesn't throw the whole body about
+    let h = [0.0f32; 4]
+    for i in 0u64..4 { for k in 0u64..3 { h[i] += ground(f.legs[i].sole.x, f.legs[i].sole.z + (k.to_f32() - 1.0) * f.long * 0.2) / 3.0 } }
+    let wide = (f.legs[0].sole.x + f.legs[2].sole.x - f.legs[1].sole.x - f.legs[3].sole.x) * 0.5
+    let ahead = (h[0] + h[1] - h[2] - h[3]) * 0.5 / f.long
+    let mid = (f.legs[0].sole.z + f.legs[1].sole.z + f.legs[2].sole.z + f.legs[3].sole.z) * 0.25
+    Hill { up: (h[0] + h[1] + h[2] + h[3]) * 0.25 - ahead * mid, ahead, aside: if wide > 0.01 { (h[0] + h[2] - h[1] - h[3]) * 0.5 / wide } else { 0.0 } }
+}
+
+/// Changes a pose made for flat ground at the height of at.y. The model is then drawn at `at` as before.
+pub fn Fours.stands(f: Fours, mut now: Vec<model.Stand>, at: math.Vec3, face: f32, size: f32, ground: (f32, f32) -> f32) {
+    let (sn, cs) = std.f32.sin_cos(face)
+    f.fits(mut now) { x, z => (ground(at.x + (cs * x + sn * z) * size, at.z + (cs * z - sn * x) * size) - at.y) / size }
+}
+/// The same in the model's own space: how high the ground is over its zero, there.
+pub fn Fours.fits(f: Fours, mut now: Vec<model.Stand>, ground: (f32, f32) -> f32) { f.fits_on(mut now, f.lies(ground), ground) }
+/// The same with a body that lies as `hill` says: for whoever remembers the last picture and lets the body follow softly.
+pub fn Fours.fits_on(f: Fours, mut now: Vec<model.Stand>, hill: Hill, ground: (f32, f32) -> f32) {
+    let (was, faced) = standing_at(now, f.up)
+    let pitch = std.f32.atan(hill.ahead).max(-STEEPEST).min(STEEPEST)
+    let roll = std.f32.atan(hill.aside).max(-STEEPEST).min(STEEPEST) * 0.45
+    let lean = math.Quat.from_rotation_x(-pitch * 0.9).mul(math.Quat.from_rotation_z(roll))
+    let about = math.Vec3.new(0.0, f.high * 0.85, 0.0)
+    // where each foot is to be, and how firmly it stands there: 1 on the ground, 0 on its way through the air
+    let toes: [math.Vec3; 4] = [math.Vec3.ZERO; 4]
+    let ankles: [math.Vec3; 4] = [math.Vec3.ZERO; 4]
+    let tilts: [math.Quat; 4] = [math.Quat.IDENTITY; 4]
+    let firm = [0.0f32; 4]
+    let step = f.long * 0.07
+    for i in 0u64..4 {
+        let l = f.legs[i]
+        let p = was[l.toe]
+        let up = ((p.y - l.sole.y) / (f.high * 0.16)).max(0.0).min(1.0)
+        firm[i] = 1.0 - up * up * (3.0 - 2.0 * up)
+        let own = ground(p.x, p.z)
+        let (before, behind, left, right) = (ground(p.x, p.z + step), ground(p.x, p.z - step), ground(p.x + step, p.z), ground(p.x - step, p.z))
+        // in the air it clears the edge that comes
+        let high = own.max(before).max(behind)
+        toes[i] = p.add(math.Vec3.Y.scale(high + (own - high) * firm[i]))
+        let (gx, gz) = ((left - right) / (2.0 * step), (before - behind) / (2.0 * step))
+        let far = (gx * gx + gz * gz).sqrt()
+        let k = if far > 0.8 { 0.8 / far } else { 1.0 }
+        tilts[i] = math.Quat.IDENTITY.slerp(math.Quat.from_rotation_arc(math.Vec3.Y, math.Vec3.new(-gx * k, 1.0, -gz * k).normalize_or_zero()), 0.35 + 0.65 * firm[i])
+        ankles[i] = toes[i].add(tilts[i].mul_vec3(was[l.ankle].sub(p)))
+    }
+    // the body first: it leans, and sinks until the lowest foot reaches
+    let sinks = 0.0f32
+    let ends = [math.Vec3.ZERO; 4]
+    for i in 0u64..4 {
+        let l = f.legs[i]
+        let hip = lean.mul_vec3(was[l.hip].sub(about)).add(about).add(math.Vec3.Y.scale(hill.up))
+        // a hind foot carries its hock along, half as leant as the body
+        ends[i] = if l.hock is .Some(h) { ankles[i].add(math.Quat.IDENTITY.slerp(lean, 0.5).mul_vec3(was[h].sub(was[l.ankle]))) } else { ankles[i] }
+        let end = l.hock ?? l.ankle
+        let long = was[l.hip].distance(was[l.knee]) + was[l.knee].distance(was[end])
+        // no straighter than the move itself has it, or nearly
+        let most = (long * 0.985).max(was[l.hip].distance(was[end]))
+        let to = ends[i].sub(hip)
+        let flat = to.x * to.x + to.z * to.z
+        let reach = (most * most - flat).max(0.0).sqrt()
+        sinks = sinks.max((-to.y - reach) * firm[i])
+    }
+    sinks = sinks.min(f.high * 0.45)
+    let r = f.root
+    let shifted = lean.mul_vec3(was[r].sub(about)).add(about).add(math.Vec3.Y.scale(hill.up - sinks))
+    let (base, stood) = if f.up[r] is .Some(u) { (was[u], faced[u]) } else { (math.Vec3.ZERO, math.Quat.IDENTITY) }
+    now[r].at = stood.conjugate().mul_vec3(shifted.sub(base))
+    now[r].turn = stood.conjugate().mul(lean.mul(faced[r])).normalize_or_identity()
+    // it goes on looking where it looked, more or less
+    if f.neck is .Some(n) {
+        let on_ = lean.mul(faced[n])
+        let level = math.Quat.IDENTITY.slerp(lean.conjugate(), 0.55).mul(on_)
+        now[n].turn = now[n].turn.mul(on_.conjugate().mul(level)).normalize_or_identity()
+    }
+    // and the legs
+    let (at, turn) = standing_at(now, f.up)
+    for i in 0u64..4 {
+        let l = f.legs[i]
+        let end = l.hock ?? l.ankle
+        let (hip, knee, foot) = (at[l.hip], at[l.knee], at[end])
+        let to = ends[i]
+        // the knee keeps pointing where the move had it
+        let out = knee.sub(hip.lerp(foot, 0.5))
+        let next = bend(hip, to, knee.distance(hip), foot.distance(knee), if out.length() > f.high * 0.01 { out } else { math.Vec3.Z })
+        let thigh = math.Quat.from_rotation_arc(knee.sub(hip).normalize_or_zero(), next.sub(hip).normalize_or_zero()).mul(turn[l.hip]).normalize_or_identity()
+        hangs(mut now, l.hip, f.up, turn, thigh)
+        let rides = thigh.mul(now[l.knee].turn).normalize_or_identity()
+        let shin = math.Quat.from_rotation_arc(rides.mul_vec3(now[end].at).normalize_or_zero(), to.sub(next).normalize_or_zero()).mul(rides).normalize_or_identity()
+        now[l.knee].turn = thigh.conjugate().mul(shin).normalize_or_identity()
+        let last = shin
+        if l.hock is .Some(h) {
+            let from = next.add(shin.mul_vec3(now[h].at))
+            let bent = shin.mul(now[h].turn).normalize_or_identity()
+            last = math.Quat.from_rotation_arc(bent.mul_vec3(now[l.ankle].at).normalize_or_zero(), ankles[i].sub(from).normalize_or_zero()).mul(bent).normalize_or_identity()
+            now[h].turn = shin.conjugate().mul(last).normalize_or_identity()
+        }
+        now[l.ankle].turn = last.conjugate().mul(tilts[i].mul(faced[l.ankle])).normalize_or_identity()
+    }
+}
+fn hangs(mut now: Vec<model.Stand>, i: u64, up: Vec<Option<u64>>, turn: Vec<math.Quat>, to: math.Quat) { now[i].turn = if up[i] is .Some(u) { turn[u].conjugate().mul(to).normalize_or_identity() } else { to } }
+
+/// How far one round of a walk or a run carries it, in the model's own lengths: as far as its feet go back while they stand. 0 for a move on the spot.
+pub fn Fours.covers(f: Fours, m: model.Model, which: u64) -> f32 {
+    let (now, before): (Vec<model.Stand>, Vec<math.Vec3>) = ([], [])
+    let speeds: Vec<f32> = []
+    for k in 0u64..=64 {
+        m.pose(which, m.moves[which].seconds * k.to_f32() / 64.0 * 0.9999, mut now)
+        let (at, _turn) = standing_at(now, f.up)
+        if k > 0 { for l in f.legs { if at[l.toe].y.max(before[l.toe].y) - l.sole.y < f.high * 0.025 { speeds.push(before[l.toe].z - at[l.toe].z) } } }
+        before = move at
+    }
+    // the middle one: a foot that just comes down or lifts off is slower
+    if speeds.is_empty() { return 0.0 }
+    speeds.sort()
+    (speeds[speeds.len() / 2] * 64.0).max(0.0)
+}
+
+/// How far the soles are from where they belong at this moment, up or down, in the model's own lengths, only of feet that stand. The tests ask, and whoever wants to know whether an animal fits its ground.
+pub fn Fours.off(f: Fours, flat: Vec<model.Stand>, now: Vec<model.Stand>, ground: (f32, f32) -> f32) -> f32 {
+    let (was, _a) = standing_at(flat, f.up)
+    let (at, _b) = standing_at(now, f.up)
+    let worst = 0.0f32
+    for l in f.legs {
+        if was[l.toe].y - l.sole.y > f.high * 0.03 { continue }
+        worst = worst.max((at[l.toe].y - was[l.toe].y - ground(was[l.toe].x, was[l.toe].z)).abs())
+    }
+    worst
+}

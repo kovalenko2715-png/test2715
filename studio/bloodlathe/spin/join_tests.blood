@@ -1,0 +1,50 @@
+namespace spin
+
+/// A trunk, a head ahead of it and a pair of horns so long; to each side, from the head outwards. wide 0: none.
+priv fn horned(wide: f32, back: bool) -> Solid {
+    let s = Solid { lo: math.Vec3.new(-60.0, -10.0, -70.0), step: 2.0, nx: 60, ny: 60, nz: 75, v: [] }
+    let v: Vec<f32> = []
+    for o in 0..s.nx * s.ny * s.nz {
+        let p = s.spot(o % s.nx, o / s.nx % s.ny, o / (s.nx * s.ny))
+        let d = std.f32.min(p.distance(math.Vec3.new(0.0, 45.0, -20.0)) - 34.0, p.distance(math.Vec3.new(0.0, 60.0, 35.0)) - 26.0)
+        if wide > 0.0 {
+            let x = p.x.abs()
+            let along = std.f32.min(std.f32.max(x, 0.0), wide)
+            d = std.f32.min(d, math.Vec3.new(x, p.y, p.z).distance(math.Vec3.new(along, 74.0, 35.0)) - 5.0)
+            // one that bends back until it touches the trunk
+            if back { d = std.f32.min(d, math.Vec3.new(x, p.y, p.z).distance(math.Vec3.new(wide * 0.6, std.f32.max(74.0 - (35.0 - p.z).max(0.0) * 0.4, 45.0), std.f32.max(std.f32.min(p.z, 35.0), -20.0))) - 5.0) }
+        }
+        v.push(d)
+    }
+    s.v = move v
+    s
+}
+/// The head alone, with its own horns.
+priv fn headed(wide: f32) -> Limb {
+    let s = horned(wide, false)
+    for o in 0..s.v.len() { let p = s.spot(o % s.nx, o / s.nx % s.ny, o / (s.nx * s.ny)); s.v[o] = std.f32.max(s.v[o], 12.0 - p.z) }
+    let seat = Seat { at: math.Vec3.ZERO, size: 1.0, x: math.Vec3.X, y: math.Vec3.Y, z: math.Vec3.Z }
+    Limb { kind: Kind.Head, made: Made { solid: move s, views: [], alike: [], cams: [], use: [], lo: math.Vec3.new(-wide.max(26.0), 34.0, 12.0), hi: math.Vec3.new(wide.max(26.0), 86.0, 61.0), high: 52.0, text: "" }, seat, ahead: true }
+}
+test "horns drawn longer on the body than on the head leave no second pair" {
+    let body = horned(50.0, false)
+    let tip = math.Vec3.new(48.0, 74.0, 35.0)
+    assert(body.at(tip) < 0.0)
+    assert(body.shed(headed(36.0)) > 0)
+    assert(body.at(tip) > 0.0)
+    assert(body.at(math.Vec3.new(-48.0, 74.0, 35.0)) > 0.0)
+    // the trunk is as it was
+    let whole = horned(50.0, false)
+    for z in [-50.0f32, -30.0, -10.0] { let p = math.Vec3.new(3.0, 45.0, z); assert(body.at(p) == whole.at(p)) }
+}
+test "an animal without horns keeps all of its body" {
+    let body = horned(0.0, false)
+    assert(body.shed(headed(0.0)) == 0)
+}
+test "what reaches the trunk by itself stays" {
+    let body = horned(50.0, true)
+    let there = math.Vec3.new(30.0, 60.0, 0.0)
+    assert(body.at(there) < 0.0)
+    let _ = body.shed(headed(0.0))
+    assert(body.at(there) < 0.0)
+}

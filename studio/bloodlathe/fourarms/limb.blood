@@ -1,0 +1,205 @@
+/// The second pair of arms. Nobody draws it: it is the first pair once more, skin, sleeves, hands and all, lower on the chest. Its inner end is sunk into the body.
+namespace fourarms
+
+fn v(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+fn flat(a: math.Vec3, on: math.Vec3) -> math.Vec3 { a.sub(on.scale(a.dot(on))).normalize_or_zero() }
+/// Turns `was` onto `to`, and about it until the side that was `front` shows towards `ahead`.
+fn aim(was: math.Vec3, front: math.Vec3, to: math.Vec3, ahead: math.Vec3) -> math.Quat {
+    let (a, b) = (was.normalize_or_zero(), to.normalize_or_zero())
+    let first = math.Quat.from_rotation_arc(a, b)
+    let (shows, want) = (flat(first.mul_vec3(front), b), flat(ahead, b))
+    math.Quat.from_axis_angle(b, std.f32.atan2(shows.cross(want).dot(b), shows.dot(want))).mul(first)
+}
+fn load3(p: model.Part, i: u64, from: u64) -> math.Vec3 {
+    let k = i * model.POINT + from
+    v(std.f32.from_bits(std.bytes.load_u32_le(p.points, k)), std.f32.from_bits(std.bytes.load_u32_le(p.points, k + 4)), std.f32.from_bits(std.bytes.load_u32_le(p.points, k + 8)))
+}
+fn four(mut to: Vec<u8>, x: u32) { for k in 0u32..4 { to.push(((x >> (k * 8)) & 255).to_u8()) } }
+/// Every bone in the model's own space.
+fn stands(m: model.Model, now: Vec<model.Stand>) -> Vec<model.Stand> {
+    let out: Vec<model.Stand> = []
+    for i in 0..now.len() {
+        let s = now[i]
+        out.push(match m.bones[i].up { .Some(u) => model.Stand { turn: out[u].turn.mul(s.turn), at: out[u].at.add(out[u].turn.mul_vec3(s.at)) }, .None => s })
+    }
+    out
+}
+fn resting(m: model.Model) -> Vec<model.Stand> { [b.rest for b in m.bones] }
+fn undone(p: model.Stand) -> math.Mat4 { let back = p.turn.conjugate(); math.Mat4.from_rotation_translation(back, back.mul_vec3(p.at).neg()) }
+fn there(m: model.Model, name: str) -> u64 fails { model.Bad } { m.bone(name) ?? fail model.Bad { why: "it has no bone $name: only a person on the human skeleton gets more arms" } }
+
+/// What a hand holds.
+@derive(Copy, Eq)
+enum Held { Sword, Shield, Mace }
+/// One of the four. side: 1 left, -1 right. low: of the second pair. bones: shoulder, elbow, hand. rest: where those stand at rest. long: upper arm, forearm.
+/// along: which way the fingers point at rest; thumb and palm: across them. size: beside the 1.83 m mannequin.
+@derive(Copy)
+struct Arm { side: f32, low: bool, bones: [u64; 3], up: u64, rest: [model.Stand; 3], long: [f32; 2], along: math.Vec3, thumb: math.Vec3, palm: math.Vec3, size: f32, held: Held, thick: [f32; 2] }
+fn arm_of(m: model.Model, at: Vec<model.Stand>, side: f32, low: bool, held: Held) -> Arm fails { model.Bad } {
+    let s = "${if low { "low_" } else { "" }}${if side > 0.0 { "l" } else { "r" }}"
+    let bones = [there(m, "upperarm_$s")?, there(m, "lowerarm_$s")?, there(m, "hand_$s")?]
+    let rest = [at[bones[0]], at[bones[1]], at[bones[2]]]
+    let along = rest[2].at.sub(rest[1].at).normalize_or_zero()
+    let thumb = flat(math.Vec3.Z, along)
+    Arm { side, low, bones, up: m.bones[bones[0]].up ?? 0, rest, long: [rest[0].at.distance(rest[1].at), rest[1].at.distance(rest[2].at)], along, thumb, palm: thumb.cross(along).normalize_or_zero().scale(-side), size: at[there(m, "Head")?].at.y / 1.569, held, thick: [thick(m, at, bones[0], bones[1]), thick(m, at, bones[1], bones[2])] }
+}
+/// How thick the arm is between two joints, sleeve and all: nine tenths of the skin there is nearer than this.
+fn thick(m: model.Model, at: Vec<model.Stand>, from: u64, to: u64) -> f32 {
+    let way = at[to].at.sub(at[from].at)
+    let (long, dir) = (way.length(), way.normalize_or_zero())
+    let far: Vec<f32> = []
+    for p in m.parts {
+        if !p.bends { continue }
+        for i in 0..p.points.len() / model.POINT {
+            let k = i * model.POINT
+            let held = 0u64
+            for h in 0u64..4 { if p.points[k + 32 + h].to_u64() == from { held += p.points[k + 36 + h].to_u64() } }
+            if held < 170 { continue }
+            let q = load3(p, i, 0).sub(at[from].at)
+            let x = q.dot(dir)
+            if x > long * 0.25 && x < long { far.push(q.sub(dir.scale(x)).length()) }
+        }
+    }
+    if far.len() < 8 { 0.05 } else { share(far, 0.9) }
+}
+
+/// A turn as it looks in a mirror between left and right.
+fn glass(q: math.Quat) -> math.Quat { math.Quat.from_xyzw(q.x, -q.y, -q.z, q.w) }
+/// Fingers closed round a handle: turns in the model's space, beside how they are at rest. Both hands get what `moves.Grasp` gives the right one, the left one as in a mirror.
+fn fists(m: model.Model) -> Vec<(u64, math.Quat)> fails { model.Bad } {
+    let frame = moves.Frame.of(m, moves.Names.rig()) catch { e => fail model.Bad { why: e.why.clone() } }
+    let now = resting(m)
+    moves.Grasp.of(m, frame).close(mut now)
+    let (open, shut) = (stands(m, resting(m)), stands(m, now))
+    let out: Vec<(u64, math.Quat)> = []
+    for i in 0..m.bones.len() {
+        let name: view str = m.bones[i].name
+        if !name.ends_with("_r") || !(name.starts_with("index") || name.starts_with("middle") || name.starts_with("ring") || name.starts_with("pinky") || name.starts_with("thumb")) { continue }
+        let by = shut[i].turn.mul(open[i].turn.conjugate())
+        out.push((i, now[i].turn))
+        if m.bone("${name[0..name.len() - 2]}_l") is .Some(k) {
+            let up = m.bones[i].up ?? 0
+            let above = shut[up].turn.mul(open[up].turn.conjugate())
+            let k_up = m.bones[k].up ?? 0
+            out.push((k, glass(above).mul(open[k_up].turn).conjugate().mul(glass(by)).mul(open[k].turn).normalize_or_identity()))
+        }
+    }
+    out
+}
+
+fn spot(p: math.Vec3) -> str { "${(p.x * 20000.0).round().to_i64()},${(p.y * 20000.0).round().to_i64()},${(p.z * 20000.0).round().to_i64()}" }
+/// The inner end of a new arm: a round shoulder in place of a torn edge. It turns about its own middle, so it fills its place in the ribs whichever way the arm goes.
+@derive(Copy)
+struct Ball { at: math.Vec3, way: math.Vec3, r: f32 }
+fn Ball.shut(b: Ball, mut p: math.Vec3, mut n: math.Vec3, cut: bool) {
+    let from = p.sub(b.at)
+    let x = from.dot(b.way)
+    if x > b.r * 1.6 { return }
+    if cut { p = b.at.sub(b.way.scale(b.r)); n = b.way.neg(); return }
+    let out = from.sub(b.way.scale(x))
+    // round behind the joint, and as thick as the arm before it
+    let most = if x >= 0.0 { b.r } else { (b.r * b.r - x * x).max(0.0).sqrt() }
+    if out.length() <= most { return }
+    let y = x.max(-b.r)
+    p = b.at.add(b.way.scale(y)).add(out.normalize_or_zero().scale(most))
+    n = out.normalize_or_zero().scale(most).add(b.way.scale(y.min(0.0))).normalize_or_zero()
+}
+
+/// Copies both arms `down` metres lower and `inwards` closer to the middle. New bones: upperarm_low_l, lowerarm_low_l, hand_low_l, and the same on the right. The fingers have no bones: they are closed for good.
+fn grown(mut m: model.Model, fist: Vec<(u64, math.Quat)>, down: f32, inwards: f32, ahead: f32) -> u64 fails { model.Bad } {
+    let at = stands(m, resting(m))
+    let hangs = there(m, "spine_02")?
+    let now = resting(m)
+    for (i, q) in fist { now[i].turn = q }
+    let shut = stands(m, now)
+    let made = 0u64
+    let first = m.bones.len()
+    let (parts, old) = (Vec<model.Part>.new(), m.parts.len())
+    for (nth, s, side) in [(0u64, "l", 1.0f32), (1, "r", -1.0)] {
+        let own = [there(m, "upperarm_$s")?, there(m, "lowerarm_$s")?, there(m, "hand_$s")?]
+        let by = v(-side * inwards, -down, ahead)
+        let ball = Ball { at: at[own[0]].at, way: at[own[1]].at.sub(at[own[0]].at).normalize_or_zero(), r: thick(m, at, own[0], own[1]) }
+        for q in 0u64..3 {
+            let stand = model.Stand { turn: at[own[q]].turn, at: at[own[q]].at.add(by) }
+            let above = if q == 0 { at[hangs] } else { model.Stand { turn: at[own[q - 1]].turn, at: at[own[q - 1]].at.add(by) } }
+            let back = above.turn.conjugate()
+            m.bones.push(model.Bone { name: "${["upperarm", "lowerarm", "hand"][q]}_low_$s", up: .Some(if q == 0 { hangs } else { first + nth * 3 + q - 1 }),
+                rest: model.Stand { turn: back.mul(stand.turn).normalize_or_identity(), at: back.mul_vec3(stand.at.sub(above.at)) }, undo: undone(stand) })
+        }
+        // which new bone stands for each old one; the trunk's share goes to the new upper arm
+        let to: Vec<Option<u64>> = [.None for _i in 0..first]
+        for i in 0..first {
+            let k = i
+            while true {
+                if k == own[2] { to[i] = .Some(2); break }
+                if k == own[1] { to[i] = .Some(1); break }
+                if k == own[0] { to[i] = .Some(0); break }
+                let .Some(u) = m.bones[k].up else { break }
+                k = u
+            }
+        }
+        for n in 0..old {
+            let p: view model.Part = m.parts[n]
+            if !p.bends { continue }
+            let many = p.points.len() / model.POINT
+            let keeps: Vec<bool> = []
+            for i in 0..many {
+                let sum = 0u64
+                for c in 0u64..4 { if to[p.points[i * model.POINT + 32 + c].to_u64()] is .Some(_) { sum += p.points[i * model.POINT + 36 + c].to_u64() } }
+                keeps.push(sum >= 90)
+            }
+            // where the skin was cut: spots that a triangle left behind shares
+            let cut: Set<str> = Set.new()
+            for t in 0..p.count / 3 {
+                let c = [std.bytes.load_u32_le(p.order, t * 12).to_u64(), std.bytes.load_u32_le(p.order, t * 12 + 4).to_u64(), std.bytes.load_u32_le(p.order, t * 12 + 8).to_u64()]
+                if keeps[c[0]] && keeps[c[1]] && keeps[c[2]] { continue }
+                for i in c { if keeps[i] { cut.insert(spot(load3(p, i, 0))) } }
+            }
+            let new: Vec<u32> = [std.u32.MAX for _i in 0..many]
+            let (points, order): (Vec<u8>, Vec<u8>) = ([], [])
+            let (low, high, count) = (math.Vec3.splat(1.0e9), math.Vec3.splat(-1.0e9), 0u32)
+            for t in 0..p.count / 3 {
+                let c = [std.bytes.load_u32_le(p.order, t * 12).to_u64(), std.bytes.load_u32_le(p.order, t * 12 + 4).to_u64(), std.bytes.load_u32_le(p.order, t * 12 + 8).to_u64()]
+                if !keeps[c[0]] || !keeps[c[1]] || !keeps[c[2]] { continue }
+                for i in c {
+                    if new[i] == std.u32.MAX {
+                        new[i] = count
+                        count += 1
+                        // closed as the fist is, and brought to its new place
+                        let (q, f) = (load3(p, i, 0), load3(p, i, 12))
+                        let (a, w) = (math.Vec3.ZERO, math.Vec3.ZERO)
+                        let mine: [u64; 3] = [0, 0, 0]
+                        for h in 0u64..4 {
+                            let (b, much) = (p.points[i * model.POINT + 32 + h].to_u64(), p.points[i * model.POINT + 36 + h].to_u64())
+                            if much == 0 { continue }
+                            let turn = shut[b].turn.mul(at[b].turn.conjugate())
+                            let x = much.to_f32() / 255.0
+                            a = a.add(shut[b].at.add(turn.mul_vec3(q.sub(at[b].at))).scale(x))
+                            w = w.add(turn.mul_vec3(f).scale(x))
+                            mine[to[b] ?? 0] += much
+                        }
+                        w = w.normalize_or_zero()
+                        ball.shut(mut a, mut w, cut.contains(spot(q)))
+                        a = a.add(by)
+                        low = low.min(a)
+                        high = high.max(a)
+                        for x in [a.x, a.y, a.z, w.x, w.y, w.z] { four(mut points, x.to_bits()) }
+                        for k in 24u64..32 { points.push(p.points[i * model.POINT + k]) }
+                        for h in 0u64..3 { points.push((first + nth * 3 + h).to_u8()) }
+                        points.push(0)
+                        mine[0] = 255 - mine[1] - mine[2]
+                        for h in 0u64..3 { points.push(mine[h].to_u8()) }
+                        points.push(0)
+                        for k in 40u64..56 { points.push(p.points[i * model.POINT + k]) }
+                    }
+                    four(mut order, new[i])
+                }
+            }
+            if count == 0 { continue }
+            made += order.len() / 12
+            parts.push(model.Part { name: "${p.name}_low_$s", points: move points, count: order.len() / 4, order: move order, material: p.material, bends: true, on: .None, lies: math.Mat4.IDENTITY, low, high })
+        }
+    }
+    for p in move parts { m.parts.push(move p) }
+    made
+}

@@ -1,0 +1,168 @@
+/// The big table of the search: frames x frames of square blocks, nearly all of them empty. Taken apart the way Cholesky did.
+namespace sinew
+
+pub struct Sparse { pub t: u64, pub n: u64, round: bool, where: Vec<i32>, pub blocks: Vec<Vec<f64>> }
+
+/// Each frame knows the two before it; when the move goes round, the last two know them all.
+pub fn sparse(t: u64, n: u64, round: bool) -> Sparse {
+    let at: Vec<i32> = Vec.filled(t * t, -1)
+    let blocks: Vec<Vec<f64>> = []
+    for i in 0..t {
+        for j in 0..i + 1 {
+            if i - j <= 2 || (round && i + 2 >= t) {
+                at[i * t + j] = blocks.len().to_i32()
+                blocks.push(Vec.filled(n * n, 0.0))
+            }
+        }
+    }
+    Sparse { t, n, round, where: move at, blocks: move blocks }
+}
+
+fn Sparse.has(h: Sparse, i: u64, j: u64) -> Option<u64> {
+    let b = h.where[i * h.t + j]
+    if b < 0 { .None } else { .Some(b.to_u64()) }
+}
+
+pub fn Sparse.add(mut h: Sparse, i: u64, j: u64, from: [f64], at: u64, wide: u64) {
+    if h.has(i, j) is .Some(b) {
+        let n = h.n
+        for r in 0..n { for c in 0..n { h.blocks[b][r * n + c] += from[at + r * wide + c] } }
+    }
+}
+
+/// A frame that may not change: nothing pulls at it, and nothing learns from it.
+pub fn Sparse.lock(mut h: Sparse, t: u64, mut g: Vec<f64>) {
+    let n = h.n
+    for o in 0..h.t {
+        let b = if o <= t { h.has(t, o) } else { h.has(o, t) }
+        if b is .Some(k) { for i in 0..n * n { h.blocks[k][i] = 0.0 } }
+    }
+    if h.has(t, t) is .Some(k) { for i in 0..n { h.blocks[k][i * n + i] = 1.0 } }
+    for i in 0..n { g[t * n + i] = 0.0 }
+}
+
+/// How much of a diagonal holds a step back at most. A hoof that must stand is asked for so strongly that a share of that
+/// would hold the whole leg and the body on it still, though together they are free to move.
+const FIRM: f64 = 300.0
+
+/// Solves (table + small x its own diagonal, up to FIRM) d = g.
+pub fn Sparse.solved(h: Sparse, g: Vec<f64>, small: f64) -> Vec<f64> needs { blas.Blas } fails { blas.Error } {
+    let n = h.n
+    let nt = h.t
+    let l = h.blocks.clone()
+    // the reversed diagonal blocks, for the second half
+    let back: Vec<Vec<f64>> = []
+    let spare: Vec<f64> = Vec.filled(n * n, 0.0)
+    for j in 0..nt {
+        let jj = h.where[j * nt + j].to_u64()
+        for i in 0..n { l[jj][i * n + i] += small * (if l[jj][i * n + i] < FIRM { l[jj][i * n + i] } else { FIRM }) + 1.0e-7 }
+        for i in j..nt {
+            if h.has(i, j) is .Some(ij) {
+                let sum = std.mem.take(mut l[ij])
+                for k in 0..j {
+                    if h.has(i, k) is .Some(ik) { if h.has(j, k) is .Some(jk) { blas.Blas.dgemm(.NoTrans, .Trans, n, n, n, -1.0, l[ik], n, l[jk], n, 1.0, mut sum.view_of_mut(), n)? } }
+                }
+                if i == j {
+                    root(mut sum, n)
+                    back.push(reversed(sum, n))
+                    l[ij] = move sum
+                } else {
+                    blas.Blas.dgemm(.NoTrans, .Trans, n, n, n, 1.0, sum, n, back[j], n, 0.0, mut spare.view_of_mut(), n)?
+                    l[ij] = spare.clone()
+                }
+            }
+        }
+    }
+    let y: Vec<f64> = g.clone()
+    for i in 0..nt {
+        for k in 0..i {
+            if h.has(i, k) is .Some(b) {
+                for r in 0..n {
+                    let s = 0.0f64
+                    for c in 0..n { s += l[b][r * n + c] * y[k * n + c] }
+                    y[i * n + r] -= s
+                }
+            }
+        }
+        let own = y[i * n..(i + 1) * n].to_vec()
+        for r in 0..n {
+            let s = 0.0f64
+            for c in 0..r + 1 { s += back[i][r * n + c] * own[c] }
+            y[i * n + r] = s
+        }
+    }
+    let i = nt
+    while i > 0 {
+        i -= 1
+        for k in i + 1..nt {
+            if h.has(k, i) is .Some(b) { for r in 0..n { for c in 0..n { y[i * n + c] -= l[b][r * n + c] * y[k * n + r] } } }
+        }
+        let own = y[i * n..(i + 1) * n].to_vec()
+        for r in 0..n {
+            let s = 0.0f64
+            for c in r..n { s += back[i][c * n + r] * own[c] }
+            y[i * n + r] = s
+        }
+    }
+    y
+}
+
+fn root(mut a: Vec<f64>, n: u64) {
+    for j in 0..n {
+        for k in 0..j {
+            let f = a[j * n + k]
+            if f == 0.0 { continue }
+            for i in j..n { a[i * n + j] -= a[i * n + k] * f }
+        }
+        let d = a[j * n + j]
+        let s = std.f64.sqrt(if d > 1.0e-12 { d } else { 1.0e-12 })
+        for i in j..n { a[i * n + j] /= s }
+        for i in 0..j { a[i * n + j] = 0.0 }
+    }
+}
+/// The table that undoes a lower triangle.
+fn reversed(l: Vec<f64>, n: u64) -> Vec<f64> {
+    let x: Vec<f64> = Vec.filled(n * n, 0.0)
+    for r in 0..n {
+        x[r * n + r] = 1.0
+        for k in 0..r {
+            let f = l[r * n + k]
+            if f == 0.0 { continue }
+            for c in 0..k + 1 { x[r * n + c] -= f * x[k * n + c] }
+        }
+        let d = 1.0 / l[r * n + r]
+        for c in 0..r + 1 { x[r * n + c] *= d }
+    }
+    x
+}
+
+test "a table that goes round is solved" {
+    provide { blas.Ref } {
+        let h = sparse(6, 3, true)
+        // a known table: strong on its diagonal, with neighbours
+        for i in 0u64..6 {
+            for j in 0..i + 1 {
+                if h.has(i, j) is .Some(b) {
+                    if i - j <= 2 || i - j >= 4 { for r in 0u64..3 { for c in 0u64..3 { h.blocks[b][r * 3 + c] = if i == j { if r == c { 9.0 } else { 0.5 } } else { 0.3 / (1.0 + (r + c).to_f64()) } } } }
+                }
+            }
+        }
+        let want: Vec<f64> = [(i % 5).to_f64() - 1.5 for i in 0u64..18]
+        let g: Vec<f64> = Vec.filled(18, 0.0)
+        for i in 0u64..6 {
+            for j in 0..i + 1 {
+                if h.has(i, j) is .Some(b) {
+                    for r in 0u64..3 {
+                        for c in 0u64..3 {
+                            g[i * 3 + r] += h.blocks[b][r * 3 + c] * want[j * 3 + c]
+                            if i != j { g[j * 3 + c] += h.blocks[b][r * 3 + c] * want[i * 3 + r] }
+                        }
+                    }
+                }
+            }
+        }
+        let got = h.solved(g, 0.0) catch { _ => [] }
+        assert got.len() == 18
+        for i in 0u64..18 { assert std.f64.abs(got[i] - want[i]) < 0.0001 }
+    }
+}

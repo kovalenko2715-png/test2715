@@ -1,0 +1,137 @@
+/// Up onto an edge: hands on it, the body after them, one foot over. From knee high to as high as two of them would be.
+namespace moves
+
+/// Lower than this many legs, an edge met at a run is taken in one bound.
+const BOUND: f32 = 1.25
+/// Lower than this, without the hands.
+const STRIDE: f32 = 0.80
+
+/// `to`: where their feet will be, just over the edge. They look that way from now on, and keep what speed they had that way.
+pub fn Walker.climb(mut w: Walker, to: math.Vec3) {
+    let high = (to.y - w.at.y).max(0.0)
+    w.climbs = 0.0
+    w.climb_from = w.at
+    w.climb_to = to
+    w.caught = w.recorded && w.flies
+    if w.caught { w.catch_speed = math.Vec3.new(w.speed.x, w.rise, w.speed.z).scale(w.manner.momentum) }
+    let flat = level(to.sub(w.at))
+    let push = level(w.speed).dot(flat.normalize_or_zero()).max(0.0)
+    w.bounds = w.recorded && !w.caught && push > 2.4 && high < BOUND * w.frame.leg
+    w.climb_takes = if w.caught { 1.15 } else { 0.50 + 0.33 * high }
+    w.carry = 0.0
+    if w.bounds {
+        // as long as the run would take, but nobody is up in less than this
+        w.carry = push * mix(1.0, 0.72, high / (BOUND * w.frame.leg))
+        w.climb_takes = (2.0 * flat.length() / (push + w.carry)).max(0.24 + 0.32 * high)
+        w.catch_speed = flat.normalize_or_zero().scale(push)
+    } else if w.recorded && push > 2.0 { w.carry = (push * 0.4).min(1.8) }
+    w.flies = false
+    w.rolls = -1.0
+    w.still = false
+    w.speed = math.Vec3.ZERO
+}
+/// From 0 to 1, with these speeds at its two ends. Above 3 it would turn back.
+priv fn arrives(t: f32, first: f32, last: f32) -> f32 {
+    let (a, b) = (first.min(3.0), last.min(3.0))
+    t * t * (3.0 - 2.0 * t) + a * t * (1.0 - t) * (1.0 - t) - b * t * t * (1.0 - t)
+}
+/// How firmly the hands hold the edge, 0 to 1.
+pub fn Walker.holds(w: Walker) -> f32 {
+    if w.climbs < 0.0 { return 0.0 }
+    if w.bounds {
+        if w.climb_to.y - w.climb_from.y < STRIDE * w.frame.leg { return 0.0 }
+        return soft(0.40, 0.54, w.climbs) * (1.0 - soft(0.68, 0.84, w.climbs))
+    }
+    if w.recorded { return soft(0.07, 0.27, w.climbs) * (1.0 - soft(0.49, 0.71, w.climbs)) }
+    soft(0.0, 0.14, w.climbs) * (1.0 - soft(0.74, 0.97, w.climbs))
+}
+/// Where a hand holds on, in the body's own space.
+pub fn Walker.grip(w: Walker, i: u64) -> math.Vec3 {
+    let side = if i == 0 { 1.0f32 } else { -1.0f32 }
+    let way = level(w.climb_to.sub(w.climb_from)).normalize_or_zero()
+    let lip = w.climb_to.sub(way.scale(0.22 * w.frame.leg)).add(math.Vec3.new(0.0, 0.03 * w.frame.leg, 0.0))
+    turned(-w.face).mul_vec3(lip.sub(w.at)).add(math.Vec3.new(side * 0.26 * w.frame.leg, 0.0, 0.0))
+}
+
+pub fn Walker.clamber(mut w: Walker, dt: f32, ground: (f32, f32) -> f32) {
+    let was = w.speed
+    let u = w.climbs + dt / w.climb_takes
+    let leg = w.frame.leg
+    let high = w.climb_to.y - w.climb_from.y
+    // what is out of reach they jump for first
+    let hop = (high - 2.15 * leg).max(0.0)
+    let up = hop * soft(0.03, 0.20, u) + (high - hop) * soft(0.20, 0.80, u)
+    let over = arrives(((u - 0.55) / 0.45).max(0.0).min(1.0), 0.0, w.carry * 0.45 * w.climb_takes / level(w.climb_to.sub(w.climb_from)).length().max(0.01))
+    if w.caught {
+        // Carry the jump into the wall, then swing down under the grip.
+        let hang = 2.0 * leg
+        up = (high - hang) * soft(0.0, 0.30, u) + hang * soft(0.35, 0.83, u)
+    }
+    let flat = level(w.climb_to.sub(w.climb_from))
+    if w.caught {
+        // Hermite entry tangents preserve the approach, then die away under
+        // the grip. Limit forward travel so a fast catch cannot enter the wall.
+        let far = flat.length().max(0.01)
+        let room = (far - 0.60 * leg).max(0.0)
+        let advance = w.catch_speed.dot(flat.normalize_or_zero()).max(0.0)
+        let in_time = 0.23 * w.climb_takes
+        let along = (advance * in_time).min(3.0 * room)
+        let x = (u / 0.23).min(1.0)
+        let y = (u / 0.30).min(1.0)
+        over += (1.0 - over) * (room * soft(0.0, 1.0, x) + along * x * (1.0 - x) * (1.0 - x)) / far
+        up += (w.catch_speed.y * 0.30 * w.climb_takes).max(-leg).min(leg) * y * (1.0 - y) * (1.0 - y)
+    }
+    if w.bounds {
+        let far = flat.length().max(0.01)
+        over = arrives(u.min(1.0), w.catch_speed.length() * w.climb_takes / far, w.carry * w.climb_takes / far)
+        up = high * soft(0.0, 0.72, u)
+        // the ground may rise before the edge
+        let p = w.climb_from.add(flat.scale(over))
+        if far * (1.0 - over) > 0.30 * leg { up = up.max(ground(p.x, p.z) - w.climb_from.y) }
+    }
+    let before = w.at
+    w.at = w.climb_from.add(flat.scale(over)).add(math.Vec3.new(0.0, up, 0.0))
+    if w.carry > 0.0 && (w.bounds || u > 0.55) {
+        w.speed = level(w.at.sub(before)).scale(1.0 / dt)
+        // the stride they come up in ends on the left foot
+        w.round = std.f32.rem_euclid((u - 1.0).min(0.0) * w.climb_takes / w.gait().round, 1.0)
+    }
+    if flat.length() > 0.01 {
+        let face = std.f32.atan2(flat.x, flat.z)
+        w.face = w.turning.to(w.turning.is + wrap(face - w.turning.is), 24.0, dt)
+    }
+    let _ = w.glance.to(0.0, 16.0, dt)
+    let back = turned(-w.face)
+    for i in 0u64..2 {
+        let side = if i == 0 { 1.0f32 } else { -1.0f32 }
+        let ankle = w.frame.at[w.frame.foot[i]].y
+        // soles against the wall, first the right one higher, then the left, then up and over: the left first
+        let hangs = math.Vec3.new(side * 0.13 * leg, ankle + mix(if i == 0 { 0.10f32 } else { 0.30 }, if i == 0 { 0.62f32 } else { 0.26 }, soft(0.26, 0.50, u)) * leg * soft(0.06, 0.24, u), 0.16 * leg)
+        let spot = back.mul_vec3(w.climb_to.sub(w.at)).add(math.Vec3.new(side * 0.13 * leg, ankle, (if i == 0 { 0.10f32 } else { -0.05 }) * leg))
+        let begins = if i == 0 { 0.48f32 } else { 0.68f32 }
+        let steps = soft(begins, begins + 0.26, u)
+        // over the edge, not through it
+        let to = hangs.lerp(spot, steps).add(math.Vec3.new(0.0, 0.16 * leg * 4.0 * steps * (1.0 - steps), 0.0))
+        w.reach(i, to, mix(-0.55, 0.0, steps), 24.0, dt, ground)
+    }
+    w.settle(was, w.gait(), dt)
+    w.climbs = u
+    if u >= 1.0 {
+        w.climbs = -1.0
+        w.at = w.climb_to
+        w.speed = flat.normalize_or_zero().scale(w.carry)
+        w.ground = Spring { is: w.climb_to.y }
+        if w.recorded {
+            for i in 0u64..2 {
+                let foot = w.frame.at[w.frame.foot[i]]
+                let ahead = if w.carry == 0.0 { 0.0f32 } else if i == 0 { w.gait().ahead * w.carry } else { -0.35 * leg }
+                let p = w.at.add(turned(w.face).mul_vec3(math.Vec3.new(foot.x, foot.y, ahead)))
+                w.feet[i] = Foot { at: p, ankle: p, face: w.face + w.out(i) }
+            }
+        } else { w.speed = flat.normalize_or_zero().scale(0.8) }
+        w.give.fast += 0.5 * leg
+        w.lands(0, ground)
+        // Start the next step at double support even with the stick still down.
+        if w.recorded { w.still = false }
+    }
+}

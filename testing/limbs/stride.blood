@@ -1,0 +1,175 @@
+/// Two legs with feet that have a heel and a ball walk like a person: one foot after the other to an even time, heel first, over the sole, off the toes,
+/// the hips rising over the leg they stand on. The shape of a step was read off a recorded human walk ("Walk_Fwd_Loop" of library/parts/humanoid, CC0);
+/// where and when a foot comes down is still worked out live, so it holds on slopes and stones. Whoever is shoved forgets the time and catches itself, and then walks on.
+///
+///     b.legs[k].ball = 0.16        // from ankle to ball, in metres: this is all it takes
+///     b.stride.phase, .goes, .runs // for whoever dresses it: 0 the first leg's heel comes down, 0.5 the other's. How much it walks at all, and how much of it is a run
+namespace limbs
+
+@derive(Copy)
+pub struct Stride {
+    pub phase: f32 = 0.0
+    pub goes: f32 = 0.0
+    pub runs: f32 = 0.0
+    /// seconds for two steps, and the share of it that a foot stands
+    pub period: f32 = 1.1
+    pub stands: f32 = 0.61
+    /// how fast it means to go by now: nobody is at full speed with the first step
+    pub pace: math.Vec3 = math.Vec3.ZERO
+    /// seconds since it stopped
+    pub rests: f32 = 9.0
+}
+/// From toe-off to heel strike, in eighths: how far along the foot is, how high above the straight way (metres), and how far the heel is up (radians, below 0 the toes are).
+const ALONG: [f32; 9] = [0.0, 0.07, 0.20, 0.366, 0.537, 0.694, 0.824, 0.926, 1.0]
+const ABOVE: [f32; 9] = [0.0, 0.080, 0.135, 0.160, 0.150, 0.112, 0.062, 0.018, 0.0]
+const HEEL_UP: [f32; 9] = [0.75, 1.02, 1.20, 1.22, 0.98, 0.52, 0.06, -0.24, -0.36]
+/// The same for the foot that stands, in eighths of its time.
+const HEEL_ROLLS: [f32; 9] = [-0.36, -0.12, 0.0, 0.0, 0.05, 0.17, 0.33, 0.50, 0.75]
+
+fn eighths(all: [f32; 9], t: f32) -> f32 {
+    let x = t.max(0.0).min(1.0) * 8.0
+    let i = std.num.min(x.to_u64(), 7)
+    all[i] + (all[i + 1] - all[i]) * (x - i.to_f32())
+}
+fn part(x: f32) -> f32 { x - x.floor() }
+
+/// Does it walk to an even time?
+pub fn Beast.strides(b: Beast) -> bool { b.legs.len() == 2 && b.legs[0].ball > 0.0 && b.has() == 2 }
+/// Where leg k is in its own stride: 0 its heel comes down.
+fn Beast.turn_of(b: Beast, k: u64) -> f32 { part(b.stride.phase + 0.5 * k.to_f32()) }
+/// Half of how far the hips go up and down: more with longer steps.
+fn Beast.rides(b: Beast) -> f32 { (0.022 + 0.020 * soft(0.8, 1.7, flat(b.segments[0].speed).length())) * b.stand }
+/// How high the hips ride above their middle, and how fast they rise.
+fn Beast.bobs(b: Beast) -> (f32, f32) {
+    let s = b.stride
+    let (sn, cs) = std.f32.sin_cos(4.0 * std.f32.PI * (s.phase + 0.04))
+    let much = b.rides() * s.goes
+    // at rest with the feet together the knees are all but straight
+    let apart = flat(b.legs[0].foot.sub(b.legs[1].foot)).length() / b.stand
+    let tall = 0.026 * b.stand * (1.0 - s.goes) * (1.0 - soft(0.22, 0.40, apart)) * (if b.standing() == 2 { 1.0f32 } else { 0.0 })
+    (tall - much * cs - 0.03 * s.runs * b.stand, much * sn * 4.0 * std.f32.PI / s.period)
+}
+
+/// The clock.
+fn Beast.keeps_time(mut b: Beast) {
+    if !b.strides() { b.stride.goes = 0.0; return }
+    let walks = b.air == .Walks && b.dazed <= 0.0
+    let fast = flat(b.segments[0].speed).length()
+    let wants = flat(b.wish.go).length()
+    // one who means to go sets out at once, one who means to stop makes the step he is in
+    let goes = walks && wants.max(b.stride.pace.length() - 0.25) > 0.12 && b.segments[0].turn.mul_vec3(math.Vec3.Y).y > 0.7
+    let s = b.stride
+    let u = b.stand / 1.15
+    let more = flat(b.wish.go).sub(if walks { s.pace } else { flat(b.segments[0].speed) })
+    let most = (if wants < 0.12 { 3.2f32 } else if wants < s.pace.length() { 14.0 } else { 2.0 }) * u * TICK
+    s.pace = if walks { s.pace.add(if more.length() > most { more.normalize_or_zero().scale(most) } else { more }) } else { flat(b.segments[0].speed) }
+    if goes && s.goes < 0.05 && b.standing() == 2 {
+        // the foot that is farther behind goes first
+        let way = flat(b.wish.go)
+        s.phase = s.stands - (if b.legs[0].foot.dot(way) <= b.legs[1].foot.dot(way) { 0.0f32 } else { 0.5 })
+        s.phase = part(s.phase)
+    }
+    s.goes += ((if goes { 1.0f32 } else { 0.0 }) - s.goes) * (1.0 - std.f32.exp(-(if goes { 7.0f32 } else { 5.0 }) * TICK))
+    if s.goes < 0.02 && !goes { s.goes = 0.0 }
+    s.rests = if goes || !walks { 0.0 } else { s.rests + TICK }
+    // who turns on the spot takes small quick steps
+    let v = (fast * 0.6 + wants * 0.4).max(0.5).max(b.segments[0].spin.y.abs() * 0.5) / u.sqrt()
+    s.runs = soft(1.9, 2.8, v)
+    s.stands = 0.61 - 0.10 * s.runs
+    // longer and quicker steps the faster it goes, as people do, and never longer than the legs are
+    let takes = (1.22 * std.f32.pow(v, -0.42)).min(1.45).min(0.95 / (s.stands * v)) * u.sqrt()
+    s.period += (takes - s.period) * (1.0 - std.f32.exp(-4.0 * TICK))
+    if s.goes > 0.02 { s.phase = part(s.phase + TICK / s.period) }
+    b.stride = s
+    // heel, sole, toes
+    for k in 0u64..2 {
+        let ph = b.turn_of(k)
+        let l = b.legs[k].clone()
+        let on = b.segments[0]
+        let want = match l.does {
+            .Stands => if s.goes > 0.0 { eighths(HEEL_ROLLS, ph / s.stands) * s.goes } else { 0.0 }
+            // the toes are up before the heel comes down
+            .Steps => eighths(HEEL_UP, (l.since + 0.055) / l.takes) * s.goes.max(0.3)
+            .Loose => 0.75
+        }
+        if l.does == .Stands && ph > s.stands { want = HEEL_ROLLS[8] * s.goes }
+        let quick = 1.0 - std.f32.exp(-(if l.does == .Loose { 6.0f32 } else { 45.0 }) * TICK)
+        l.pitch += (want - l.pitch) * quick
+        // whoever is still too short comes up on the toes
+        if l.does == .Stands { for _i in 0u64..8 { if l.pitch < 1.0 && l.stretch(on, l.foot) > 0.985 { l.pitch += 0.08 } } }
+        b.legs[k].pitch = l.pitch
+    }
+}
+/// Where a foot belongs when it comes down, ahead of its place at rest.
+fn Beast.strides_to(b: Beast, goes: math.Vec3) -> math.Vec3 {
+    let lead = goes.scale(b.stride.stands * b.stride.period * 0.44)
+    let most = 0.35 * b.stand
+    if lead.length() > most { lead.normalize_or_zero().scale(most) } else { lead }
+}
+/// Lifts the foot whose time has come.
+fn Beast.marches(mut b: Beast, ground: (f32, f32) -> f32) {
+    if b.stride.goes < 0.1 || b.air != .Walks { return }
+    let s = b.segments[0]
+    for k in 0u64..2 {
+        let ph = b.turn_of(k)
+        let other = 1 - k
+        // walking, the other one has to carry already; only a runner is off the ground for a moment
+        let free = (b.legs[other].does == .Stands && (b.legs[other].since > 0.02 || b.stride.runs > 0.5)) || (b.stride.runs > 0.5 && b.legs[other].does == .Steps && b.legs[other].since > b.legs[other].takes * 0.9)
+        if b.legs[k].does != .Stands || ph < b.stride.stands - (if b.legs[k].stretch(s, b.legs[k].foot) > 1.0 { 0.12f32 } else { 0.0 }) || ph > 0.9 || b.legs[k].since < 0.08 || !free { continue }
+        let goes = flat(s.goes(s.out(b.legs[k].home)))
+        let takes = ((1.0 - ph) * b.stride.period).max(0.16)
+        let goal = flat(s.at).add(round(s.face() + s.spin.y * 0.25).mul_vec3(flat(b.legs[k].home))).add(b.strides_to(goes)).add(goes.scale(takes))
+        b.legs[k].leaves(goal, takes, s.turn)
+        b.legs[k].to = b.foothold(k, goal, ground)
+    }
+}
+/// The ankle: over the foot, or rolled up over heel or toes.
+pub fn Leg.ankle(l: Leg, turn: math.Quat, foot: math.Vec3) -> math.Vec3 {
+    if l.ball <= 0.0 || l.does != .Stands { return foot.add(v(0.0, l.sole, 0.0)) }
+    foot.add(l.rolled(turn))
+}
+fn Leg.rolled(l: Leg, turn: math.Quat) -> math.Vec3 {
+    let (sn, cs) = std.f32.sin_cos(l.pitch)
+    let pivot = if l.pitch >= 0.0 { l.ball } else { -0.35 * l.ball }
+    let ahead = flat(turn.mul_vec3(math.Vec3.Z)).normalize_or_zero()
+    // the foot turns about the spot it stands on
+    ahead.scale(pivot - pivot * cs + l.sole * sn).add(v(0.0, l.sole * cs + pivot * sn, 0.0))
+}
+/// A person's foot in the air.
+fn Leg.strides_over(mut l: Leg, t: f32, big: f32, ground: (f32, f32) -> f32) {
+    let p = l.from.lerp(l.to, eighths(ALONG, t))
+    let high = eighths(ABOVE, t) * big
+    p.y = (p.y + high).max(ground(p.x, p.z) + high * 0.6)
+    l.foot = l.foot.lerp(p, if t >= 1.0 { 1.0 } else { 0.5 })
+}
+/// How much of a push at a foot tips the trunk: hip and thigh hold it level over the leg, so in a stride, or when it is just setting out, hardly any.
+fn Beast.tips_it(b: Beast) -> f32 {
+    if !b.strides() || b.dazed > 0.0 || b.air != .Walks { return 1.0 }
+    // and as long as he is coming to a stop
+    let stops = 1.0 - soft(0.6, 1.4, b.stride.rests)
+    1.0 - 0.85 * b.stride.goes.max(soft(0.1, 0.4, flat(b.wish.go).length())).max(stops)
+}
+/// As far ahead as an all but straight leg gets there with the hips at their lowest.
+fn Beast.in_reach(b: Beast, k: u64, hip: math.Vec3, goal: math.Vec3, ground: (f32, f32) -> f32) -> math.Vec3 {
+    let l: view Leg = b.legs[k]
+    let s: view Segment = b.segments[0]
+    let high = s.floor + b.stand + l.hip.y - b.rides() - ground(goal.x, goal.z) - l.sole
+    let long = 0.985 * l.long
+    let most = (long * long - high * high).max(0.01).sqrt()
+    let off = flat(goal.sub(hip))
+    if off.length() > most { flat(hip).add(off.normalize_or_zero().scale(most)) } else { goal }
+}
+/// How high its middle can be with the leg on the ground that reaches highest.
+fn Beast.tallest(b: Beast) -> f32 {
+    let s = b.segments[0]
+    let best = 0.0f32
+    for l in b.legs {
+        if l.does != .Stands { continue }
+        let hip = s.out(l.hip)
+        let ankle = l.ankle(s.turn, l.foot)
+        let long = 0.985 * l.long
+        let away = flat(hip.sub(ankle)).length()
+        best = best.max(ankle.y + (long * long - away * away).max(0.0).sqrt() + s.at.y - hip.y)
+    }
+    if best > 0.0 { best.max(b.segments[0].floor + b.stand * 0.75) } else { 9.0e9 }
+}

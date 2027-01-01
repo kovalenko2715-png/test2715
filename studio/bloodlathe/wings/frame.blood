@@ -1,0 +1,181 @@
+/// The bones of a wing, and where they are in every moment. The beat comes from limbs/wings.blood, where a wing is a plate that pushes air; here it becomes joints a file can hold.
+namespace wings
+
+fn v(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+fn soft(a: f32, b: f32, x: f32) -> f32 { let t = ((x - a) / (b - a)).max(0.0).min(1.0); t * t * (3.0 - 2.0 * t) }
+
+/// A bone of a wing: the one it hangs on (none: the body itself), where it begins, which way it goes and which way its upper side looks. Seen from the hinge, in spans, x out for the left wing.
+@derive(Copy)
+struct Joint { up: Option<u64>, at: math.Vec3, way: math.Vec3, face: math.Vec3 }
+
+/// A bat's arm and three fingers, lengths, and the angles spread and closed.
+const LONG: [f32; 5] = [0.20, 0.31, 0.56, 0.47, 0.40]
+const OPEN: [f32; 5] = [-0.42, 0.42, -0.22, -0.95, -1.55]
+const SHUT: [f32; 5] = [-0.75, 1.10, -1.98, -2.06, -2.14]
+/// Shoulder, elbow, wrist, the middles and tips of three fingers, and the corner at the flank: out and ahead.
+fn bat(shut: f32, late: f32) -> [(f32, f32); 10] {
+    let all: [(f32, f32); 10] = [(0.0, 0.0); 10]
+    for i in 0u64..5 {
+        let a = OPEN[i] + (SHUT[i] - OPEN[i]) * (if i < 2 { shut } else { late })
+        let (s, c) = std.f32.sin_cos(a)
+        if i < 2 { all[i + 1] = (all[i].0 + c * LONG[i], all[i].1 + s * LONG[i]); continue }
+        all[i + 1] = (all[2].0 + LONG[i] * (0.5 * c - 0.05 * s), all[2].1 + LONG[i] * (0.5 * s + 0.05 * c))
+        all[i + 4] = (all[2].0 + LONG[i] * c, all[2].1 + LONG[i] * s)
+    }
+    all[9] = (0.01, -0.34)
+    all
+}
+
+/// The long feathers, from the fingertip to the shoulder: how many, along which part of the arm (0 shoulder, 1 elbow, 2 wrist, 3 fingertip), how long and at which angle.
+@derive(Copy)
+struct Row { many: u64, a: f32, e: f32, long_a: f32, long_e: f32, wide: f32, turn_a: f32, turn_e: f32, lift: f32, colour: f32 }
+const FLIGHT: [Row; 3] = [
+    Row { many: 11, a: 2.05, e: 3.0, long_a: 0.42, long_e: 0.52, wide: 0.075, turn_a: -1.42, turn_e: -0.10, lift: 0.0, colour: 1.0 },
+    Row { many: 13, a: 0.75, e: 2.05, long_a: 0.31, long_e: 0.41, wide: 0.072, turn_a: -1.75, turn_e: -1.46, lift: 0.0, colour: 0.75 },
+    Row { many: 5, a: 0.10, e: 0.75, long_a: 0.22, long_e: 0.30, wide: 0.070, turn_a: -1.95, turn_e: -1.78, lift: 0.0, colour: 0.55 },
+]
+/// The small ones that lie over them. They hang on whichever long one is nearest.
+const COVER: [Row; 5] = [
+    Row { many: 10, a: 1.9, e: 2.95, long_a: 0.23, long_e: 0.24, wide: 0.055, turn_a: -1.45, turn_e: -0.16, lift: 1.0, colour: 0.45 },
+    Row { many: 15, a: 0.15, e: 1.95, long_a: 0.17, long_e: 0.22, wide: 0.058, turn_a: -1.85, turn_e: -1.45, lift: 1.0, colour: 0.30 },
+    Row { many: 17, a: 0.10, e: 2.7, long_a: 0.11, long_e: 0.13, wide: 0.046, turn_a: -1.80, turn_e: -0.75, lift: 1.6, colour: 0.08 },
+    Row { many: 20, a: 0.05, e: 2.95, long_a: 0.065, long_e: 0.075, wide: 0.036, turn_a: -1.60, turn_e: -0.50, lift: 2.0, colour: 0.0 },
+    Row { many: 20, a: 0.0, e: 2.9, long_a: 0.050, long_e: 0.050, wide: 0.032, turn_a: -1.10, turn_e: -0.30, lift: 2.2, colour: 0.0 },
+]
+/// One feather of a row: where along the arm, how long, and its angle on a spread wing.
+fn Row.one(r: Row, i: u64) -> (f32, f32, f32) {
+    let u = i.to_f32() / (r.many - 1).to_f32()
+    (r.a + (r.e - r.a) * u, (r.long_a + (r.long_e - r.long_a) * u) * (if r.colour == 1.0 { 1.0 - (u - 0.72).max(0.0) } else { 1.0 }), r.turn_a + (r.turn_e - r.turn_a) * std.f32.pow(u, 1.15))
+}
+/// The feathered arm: shoulder, elbow, wrist, fingertip.
+fn arm(shut: f32, late: f32, fold: f32) -> [(f32, f32); 4] {
+    let short = 1.0 - 0.36 * soft(0.4, 1.0, fold)
+    let bones: [f32; 3] = [0.24 * short, 0.27 * short, 0.13]
+    let turns: [f32; 3] = [0.30 - 0.72 * shut, 0.02 + 0.80 * shut, -0.16 - 1.24 * late]
+    let all: [(f32, f32); 4] = [(0.0, 0.0); 4]
+    for i in 0u64..3 { let (s, c) = std.f32.sin_cos(turns[i]); all[i + 1] = (all[i].0 + c * bones[i], all[i].1 + s * bones[i]) }
+    all
+}
+fn part_of(joints: [(f32, f32); 4], place: f32) -> (f32, f32) {
+    let j = place.max(0.0).min(2.999).to_u64()
+    let t = place - j.to_f32()
+    (joints[j].0 + (joints[j + 1].0 - joints[j].0) * t, joints[j].1 + (joints[j + 1].1 - joints[j].1) * t)
+}
+
+/// Where the spots of a wing are: on the flat, or on the wing of the flight, seen from the body it grows on and as a left one.
+struct Lie { now: Option<(limbs.Vane, limbs.Wing, math.Quat)> }
+fn Lie.own(l: Lie, p: math.Vec3) -> math.Vec3 {
+    let .Some((_, w, home)) = l.now else { return p }
+    let q = home.mul_vec3(p)
+    v(q.x * w.side, q.y, q.z)
+}
+fn Lie.put(l: Lie, p: (f32, f32)) -> math.Vec3 {
+    let .Some((n, w, _)) = l.now else { return v(p.0, 0.0, p.1) }
+    l.own(n.out.scale(p.0).add(n.front.scale(p.1)).add(w.sags(n, p.0.max(0.0), -p.1 * w.span).scale(1.0 / w.span)))
+}
+fn Lie.face(l: Lie) -> math.Vec3 { let .Some((n, _, _)) = l.now else { return math.Vec3.Y }; l.own(n.face) }
+fn Lie.bone(l: Lie, a: (f32, f32), e: (f32, f32), up: Option<u64>) -> Joint {
+    let p = l.put(a)
+    Joint { up, at: p, way: l.put(e).sub(p).normalize_or_zero(), face: l.face() }
+}
+
+/// A long feather of a wing that is `shut` so far.
+fn Lie.quill(l: Lie, s: [(f32, f32); 4], r: Row, i: u64, shut: f32, hand: f32) -> Joint {
+    let (place, long, open) = r.one(i)
+    let u = i.to_f32() / (r.many - 1).to_f32()
+    // closed, all lie along the hand
+    let (sn, cs) = std.f32.sin_cos(open + (-1.62 - 0.10 * (1.0 - u) - open) * shut)
+    let root = part_of(s, place)
+    let f = l.bone(root, (root.0 + cs * long, root.1 + sn * long), .Some(place.min(2.0).to_u64()))
+    // each lies a little over the one farther out, and on the way up the long ones turn open
+    f.face = f.face.add(f.way.cross(f.face).scale(0.16 + (if r.colour == 1.0 { 0.38 * hand * u } else { 0.0 }))).normalize_or_zero()
+    f
+}
+/// The feathers that have a bone of their own, from the shoulder out: row and number. Those between hang on their two neighbours. A person has 65 bones, and the stage takes no more than 96.
+const QUILLS: [(u64, u64); 12] = [(2, 0), (2, 4), (1, 3), (1, 6), (1, 9), (1, 12), (0, 0), (0, 2), (0, 4), (0, 6), (0, 8), (0, 10)]
+/// The bones a feather at this place of the arm hangs on: the first of two, and how much it belongs to the second.
+fn quills(place: f32) -> (u64, f32) {
+    for k in 0u64..11 {
+        let (a, e) = (FLIGHT[QUILLS[k].0].one(QUILLS[k].1).0, FLIGHT[QUILLS[k + 1].0].one(QUILLS[k + 1].1).0)
+        if place <= e || k == 10 { return (3 + k, ((place - a) / (e - a)).max(0.0).min(1.0)) }
+    }
+    (3, 0.0)
+}
+
+/// A wing at one moment. fold, drawn, hand: how far it is closed.
+fn joints(feathers: bool, fold: f32, drawn: f32, hand: f32, l: Lie) -> Vec<Joint> {
+    let shut = soft(0.0, 1.0, (fold + drawn * (if feathers { 0.42f32 } else { 0.45 })).min(1.0))
+    let late = soft(0.0, 1.0, (fold + hand * 0.42).min(1.0))
+    let all: Vec<Joint> = []
+    if !feathers {
+        let s = bat(shut, late)
+        all.push(l.bone(s[0], s[1], .None))
+        all.push(l.bone(s[1], s[2], .Some(0)))
+        for i in 0u64..3 { all.push(l.bone(s[2], s[3 + i], .Some(1))); all.push(l.bone(s[3 + i], s[6 + i], .Some(2 + i * 2))) }
+        // the hind corner of the skin. On a body it stays at the flank, whatever the wing does: seat.blood
+        all.push(Joint { up: .None, at: l.put(s[9]), way: math.Vec3.Z, face: math.Vec3.Y })
+        return all
+    }
+    let s = arm(shut, late, fold)
+    for i in 0u64..3 { all.push(l.bone(s[i], s[i + 1], if i == 0 { .None } else { .Some(i - 1) })) }
+    for (q, i) in QUILLS { all.push(l.quill(s, FLIGHT[q], i, shut, hand)) }
+    all
+}
+/// The spread wing its skin is made on: flat, straight out to the left.
+fn spread(feathers: bool) -> Vec<Joint> { joints(feathers, 0.0, 0.0, 0.0, Lie { now: .None }) }
+fn names(feathers: bool) -> Vec<str> {
+    let all: Vec<str> = ["Arm", "Fore"]
+    if feathers { all.push("Hand"); for i in 1u64..=12 { all.push("Feather$i") } }
+    else { for i in 1u64..=3 { all.push("Finger$i"); all.push("Tip$i") }; all.push("Flank") }
+    all
+}
+
+/// The body while it flies, seen from where it is on average: how far off, and how it leans.
+struct Moment { wing: Vec<Joint>, off: math.Vec3, lean: math.Quat }
+fn seen(feathers: bool, b: limbs.Beast) -> Moment {
+    let w = b.wings[0]
+    let s = b.segments[w.on]
+    let l = Lie { now: .Some((b.vane(0), w, s.turn.conjugate())) }
+    let wing = joints(feathers, w.fold, w.drawn, w.flex.hand, l)
+    // only its nodding: it neither turns nor leans to a side
+    let nose = s.turn.mul_vec3(math.Vec3.Z)
+    Moment { wing: move wing, off: s.at, lean: math.Quat.from_rotation_x(-std.f32.asin(nose.y.max(-1.0).min(1.0))) }
+}
+
+/// One whole beat, sixty pictures a second: hovering, or on its way at `go` metres a second. And the folded wing before it.
+struct Beat { folded: Vec<Joint>, all: Vec<Moment>, span: f32 }
+fn beat(feathers: bool, move b: limbs.Beast, high: f32, go: f32) -> Beat {
+    let b = b.born(math.Vec3.ZERO, 0.0, { _x, _z => 0.0 })
+    let dt = 1.0f32 / 60.0
+    for _i in 0u64..60 { b.step(dt, { _x, _z => 0.0 }) }
+    let folded = seen(feathers, b)
+    b.wish = limbs.Wish { go: v(0.0, 0.0, go), face: 0.0, high }
+    // until it flies evenly, and from the arm's highest place to the next time it is there
+    for _i in 0u64..720 { b.step(dt, { _x, _z => 0.0 }) }
+    let turn = b.wings[0].stroke.floor()
+    for _i in 0u64..600 { b.step(dt, { _x, _z => 0.0 }); if b.wings[0].stroke.floor() > turn { break } }
+    turn = b.wings[0].stroke.floor()
+    let all: Vec<Moment> = []
+    for _i in 0u64..600 { all.push(seen(feathers, b)); b.step(dt, { _x, _z => 0.0 }); if b.wings[0].stroke.floor() > turn { break } }
+    all.push(seen(feathers, b))
+    // it goes nowhere, and ends where it began
+    let last = all.len() - 1
+    let (gone, sum) = (all[last].off.sub(all[0].off), math.Vec3.ZERO)
+    for i in 0..last { sum = sum.add(all[i].off.sub(gone.scale(i.to_f32() / last.to_f32()))) }
+    let mid = sum.scale(1.0 / last.to_f32())
+    let first = Moment { wing: all[0].wing.clone(), off: all[0].off, lean: all[0].lean }
+    let end = Moment { wing: all[last].wing.clone(), off: all[last].off, lean: all[last].lean }
+    for i in 0..=last {
+        let t = i.to_f32() / last.to_f32()
+        all[i].off = all[i].off.sub(gone.scale(t)).sub(mid)
+        all[i].lean = math.Quat.IDENTITY.slerp(first.lean.mul(end.lean.conjugate()), t).mul(all[i].lean).normalize_or_identity()
+        for k in 0..first.wing.len() {
+            let j = all[i].wing[k]
+            j.at = j.at.add(first.wing[k].at.sub(end.wing[k].at).scale(t))
+            j.way = j.way.add(first.wing[k].way.sub(end.wing[k].way).scale(t)).normalize_or_zero()
+            j.face = j.face.add(first.wing[k].face.sub(end.wing[k].face).scale(t)).normalize_or_zero()
+            all[i].wing[k] = j
+        }
+    }
+    Beat { folded: folded.wing, all: move all, span: b.wings[0].span }
+}

@@ -1,0 +1,86 @@
+namespace spin
+
+/// Local coordinates in a swatch with a gutter for the mip filter.
+pub fn tile(k: u64, u: f32, v: f32) -> math.Vec2 {
+    math.Vec2.new(0.5*(k%2).to_f32()+0.012+0.476*u.max(0.0).min(1.0),
+                  0.5*(k/2).to_f32()+0.012+0.476*v.max(0.0).min(1.0))
+}
+
+/// The artist's swatches have no cast shadows. Estimate small-scale relief
+/// from the local value gradient. Rough fibres scatter more than horn ridges.
+pub fn surface_maps(path: str, roughness: [f32;4], metal: [f32;4]) -> Vec<Vec<u8>> needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
+    maps_from(std.sys.Fs.read(path)?,roughness,metal)?
+}
+
+/// Reuse the same material inference for an embedded UV atlas.
+pub fn maps_from(move file: Vec<u8>, roughness: [f32;4], metal: [f32;4]) -> Vec<Vec<u8>> fails { image.Error } {
+    let pic = image.decode(file,image.Caps.default())?
+    let w = pic.w.to_u64()
+    let h = pic.h.to_u64()
+    let value: Vec<f32> = [pic.pixels[i*4+1].to_f32()/255.0 for i in 0..w*h]
+    let normal: Vec<u8> = []
+    let finish: Vec<u8> = []
+    for i in 0..w*h {
+        let x = i%w
+        let y = i/w
+        let dx = if x>1 && x+2<w { (value[i-1]-value[i+1])*1.8 + (value[i-2]-value[i+2])*0.9 } else { 0.0f32 }
+        let dy = if y>1 && y+2<h { (value[i+w]-value[i-w])*1.8 + (value[i+2*w]-value[i-2*w])*0.9 } else { 0.0f32 }
+        let n = math.Vec3.new(dx,dy,1.0).normalize_or_zero()
+        let k = (if y>=h/2 { 2u64 } else { 0u64 })+(if x>=w/2 { 1u64 } else { 0u64 })
+        let rough = roughness[k]
+        for q in [n.x,n.y,n.z] { normal.push(shapes.byte(0.5+q*0.5)) }
+        normal.push(255)
+        for q in [1.0f32,rough-0.38*value[i],metal[k],1.0] { finish.push(shapes.byte(q)) }
+    }
+    [move file,image.png_encode(image.Image { w: pic.w,h: pic.h,pixels: move normal })?,image.png_encode(image.Image { w: pic.w,h: pic.h,pixels: move finish })?]
+}
+
+priv fn corner_uv(p: model.Part, j: u64) -> math.Vec2 {
+    let at = std.bytes.load_u32_le(p.order,4*j).to_u64()*model.POINT+24
+    math.Vec2.new(std.f32.from_bits(std.bytes.load_u32_le(p.points,at)),std.f32.from_bits(std.bytes.load_u32_le(p.points,at+4)))
+}
+
+/// Read the actual export. A texture declaration with collapsed coordinates
+/// paints one texel over a whole surface and fails just like missing paint.
+pub fn check_skin(m: model.Model) fails { model.Bad, image.Error } {
+    if m.parts.is_empty() { fail model.Bad { why: "No surfaces" } }
+    let decoded: Vec<bool> = Vec.filled(m.pictures.len(),false)
+    for p in m.parts {
+        if p.material>=m.materials.len() { fail model.Bad { why: "${p.name} missing material" } }
+        if p.name.starts_with("groom-") || !p.coat.is_empty() {
+            if p.coat.len()!=p.points.len()/model.POINT { fail model.Bad { why: "${p.name} needs a hair vector per vertex" } }
+            let grows = false
+            for strand in p.coat {
+                if !std.f32.is_finite(strand.length()) { fail model.Bad { why: "${p.name} has invalid hair directions" } }
+                if strand.length()>=0.006 { grows = true }
+            }
+            if !grows { fail model.Bad { why: "${p.name} has no browser hair" } }
+        }
+        let mat: view model.Material = m.materials[p.material]
+        for (kind,id) in [("albedo",mat.picture),("normal",mat.normal),("roughness",mat.surface)] {
+            let .Some(i) = id else { fail model.Bad { why: "${p.name} has no $kind texture" } }
+            if i>=m.pictures.len() { fail model.Bad { why: "${p.name} missing embedded $kind" } }
+            if !decoded[i] {
+                let pic = image.decode(m.pictures[i],image.Caps.default())?
+                if pic.w<2 || pic.h<2 { fail model.Bad { why: "${p.name} has placeholder $kind" } }
+                if kind=="albedo" {
+                    // an eye socket nobody filled: flat magenta, which no skin is
+                    let left = 0u64
+                    for q in 0..pic.pixels.len()/4 { if pic.pixels[q*4]>200 && pic.pixels[q*4+2]>200 && pic.pixels[q*4+1]<60 { left+=1 } }
+                    if left*20000>pic.pixels.len()/4 { fail model.Bad { why: "${p.name} still shows the magenta of an empty eye socket" } }
+                }
+                decoded[i] = true
+            }
+        }
+        let mapped = 0u64
+        for t in 0..p.count/3 {
+            let a = corner_uv(p,t*3)
+            let b = corner_uv(p,t*3+1)
+            let c = corner_uv(p,t*3+2)
+            let area = (b.x-a.x)*(c.y-a.y)-(c.x-a.x)*(b.y-a.y)
+            if !std.f32.is_finite(area) { fail model.Bad { why: "${p.name} has invalid UVs" } }
+            if area.abs()>0.000000001 { mapped+=1 }
+        }
+        if mapped==0 { fail model.Bad { why: "${p.name} has collapsed UVs" } }
+    }
+}

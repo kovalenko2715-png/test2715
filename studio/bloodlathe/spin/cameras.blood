@@ -1,0 +1,264 @@
+/// Works out from which side each drawing was really made. The order says 0, 45, 90 degrees and so on, but
+/// a drawn "45" can well be 31. The right angles are those at which all outlines can belong to one body.
+namespace spin
+
+/// Everything is measured in dots of the sheet. x: his left, y: up from the soles, z: forward.
+/// yaw turns the subject; cx is the column of its axis, cy the row of the soles, s how much larger it is drawn.
+@derive(Copy, std.Json)
+pub struct Cam { pub yaw: f32, pub cx: f32, pub cy: f32, pub s: f32 = 1.0 }
+
+pub const DEGREE: f32 = 0.017453292
+
+/// Column, row, and how near to the viewer.
+pub fn Cam.see(c: Cam, p: math.Vec3) -> math.Vec3 {
+    let (sn, cs) = std.f32.sin_cos(c.yaw)
+    math.Vec3.new(c.cx + c.s * (cs * p.x - sn * p.z), c.cy - c.s * p.y, sn * p.x + cs * p.z)
+}
+
+/// The point that is drawn at this column and row, this near to the viewer.
+pub fn Cam.back(c: Cam, u: f32, v: f32, near: f32) -> math.Vec3 {
+    let (sn, cs) = std.f32.sin_cos(c.yaw)
+    let a = (u - c.cx) / c.s
+    math.Vec3.new(cs * a + sn * near, (c.cy - v) / c.s, cs * near - sn * a)
+}
+
+/// One side owns each spot, for form and for paint. Two drawings of one face never agree to the dot, so their average shows every pupil and nostril twice.
+/// The straight sides come first, the front before all: a slanted one tells only what no straight one sees.
+pub fn rank(c: Cam) -> f32 {
+    let (sn, cs) = std.f32.sin_cos(c.yaw)
+    if cs > 0.98 { 1.6 } else if std.f32.abs(sn * cs) > 0.17 { 0.45 } else { 1.0 }
+}
+
+/// The angles as ordered, the axis in the middle of the cell, the soles at the lowest dot.
+pub fn ordered(views: Vec<View>) -> Vec<Cam> {
+    let out: Vec<Cam> = []
+    for k in 0..views.len() {
+        let v: view View = views[k]
+        let low: u64 = 0
+        for i in 0..v.d.len() { if v.d[i] < 0.0 { low = i / v.w } }
+        out.push(Cam { yaw: k.to_f32() * 360.0 / views.len().to_f32() * DEGREE, cx: v.w.to_f32() * 0.5, cy: low.to_f32() + 0.5 })
+    }
+    out
+}
+
+/// Half the room the subject needs, and its height.
+pub fn room(views: Vec<View>, cams: Vec<Cam>) -> (f32, f32) {
+    room_for(views, cams, [k for k in 0..views.len()])
+}
+
+priv fn room_for(views: Vec<View>, cams: Vec<Cam>, use: Vec<u64>) -> (f32, f32) {
+    let half: f32 = 0.0
+    let high: f32 = 0.0
+    for k in use {
+        let v: view View = views[k]
+        for i in 0..v.d.len() {
+            if v.d[i] < 0.0 {
+                half = std.f32.max(half, std.f32.abs((i % v.w).to_f32() - cams[k].cx) / cams[k].s)
+                high = std.f32.max(high, (cams[k].cy - (i / v.w).to_f32()) / cams[k].s)
+            }
+        }
+    }
+    (half + 8.0, high + 4.0)
+}
+
+/// Which share of the drawn figure no common body could fill, over the sides in `use`. 0 is perfect.
+pub fn unfilled(views: Vec<View>, cams: Vec<Cam>, use: Vec<u64>, half: f32, high: f32, step: f32, rows: f32) -> f32 needs { std.tasks.Tasks } {
+    let many = (high / rows).to_u64()
+    let n = (half * 2.0 / step).to_u64()
+    let sums: Vec<math.Vec2> = Vec.filled(many, math.Vec2.new(0.0, 0.0))
+    std.tasks.par_for_chunks_mut(mut sums.view_of_mut(), 1, { (r: u64, mut out: [math.Vec2]) -> () =>
+        let y = (r.to_f32() + 0.5) * rows
+        let w = views[0].w
+        let line: Vec<u64> = []
+        let turn: Vec<math.Vec2> = []
+        for k in use {
+            let v = cams[k].cy - cams[k].s * y
+            line.push(std.f32.min(std.f32.max(v, 0.0), views[k].h.to_f32() - 1.0).to_u64() * w)
+            let (sn, cs) = std.f32.sin_cos(cams[k].yaw)
+            turn.push(math.Vec2.new(cs * cams[k].s, sn * cams[k].s))
+        }
+        let hit: Vec<bool> = Vec.filled(w * use.len(), false)
+        let col: Vec<u64> = Vec.filled(use.len(), 0)
+        for i in 0..n {
+            let x = (i.to_f32() + 0.5) * step - half
+            for j in 0..n {
+                let z = (j.to_f32() + 0.5) * step - half
+                let on = true
+                for q in 0..use.len() {
+                    let u = turn[q].x * x - turn[q].y * z + cams[use[q]].cx + 0.5
+                    let c = std.f32.min(std.f32.max(u, 0.0), w.to_f32() - 1.0).to_u64()
+                    if views[use[q]].d[line[q] + c] >= 0.0 {
+                        on = false
+                        break
+                    }
+                    col[q] = c
+                }
+                if on { for q in 0..use.len() { hit[q * w + col[q]] = true } }
+            }
+        }
+        let wide = (step * 0.5 + 0.99).to_u64()
+        let gone: f32 = 0.0
+        let all: f32 = 0.0
+        for q in 0..use.len() {
+            for c in wide..w - wide {
+                if views[use[q]].d[line[q] + c] >= 0.0 { continue }
+                all += 1.0
+                let near = false
+                for e in c - wide..c + wide + 1 { if hit[q * w + e] { near = true } }
+                if !near { gone += 1.0 }
+            }
+        }
+        out[0] = math.Vec2.new(gone, all)
+    })
+    let gone: f32 = 0.0
+    let all: f32 = 0.0
+    for s in sums {
+        gone += s.x
+        all += s.y
+    }
+    gone / std.f32.max(all, 1.0)
+}
+
+/// Turns, shifts and scales one drawing at a time, by ever smaller steps, while that lets the body fill more.
+/// The first side in `use` stays where it is, and the side most across from it keeps its axis: something
+/// has to hold still, or the whole body would wander. turns: false to shift and scale only. square: front, sides and back stay at their ordered angles, only the slanted ones turn.
+pub fn solved(drawn: Vec<View>, start: Vec<Cam>, use: Vec<u64>, turns: bool = true, square: bool = false) -> (Vec<Cam>, f32) needs { std.tasks.Tasks } {
+    let cams = start.clone()
+    let views = armless(drawn, cams, use[0])
+    let (half, high) = room_for(views, cams, use)
+    half += 12.0
+    let first = use[0]
+    let across = first
+    let quarter = views.len() / 4
+    for k in use { if (k + views.len() - first) % (quarter * 2) == quarter && across == first { across = k } }
+    let grain = std.f32.max(half / 110.0, 1.0)
+    let best = unfilled(views, cams, use, half, high, grain * 2.0, 5.0)
+    let sizes: [f32; 5] = [8.0, 4.0, 2.0, 1.0, 0.5]
+    for round in 0..5 {
+        let size = sizes[round]
+        let step = if round < 3 { grain * 2.0 } else { grain }
+        let rows = if round < 3 { 5.0 } else { 3.0 }
+        best = unfilled(views, cams, use, half, high, step, rows)
+        for _again in 0..2 {
+            for k in use {
+                for what in 0..4 {
+                    if k == first { continue }
+                    // front, sides and back are drawn nearly right, and four sides alone can't tell a turn from a shape
+                    let straight = k % quarter == 0
+                    if what == 0 && (views.len() == 4 || !turns || (square && straight)) { continue }
+                    if what == 1 && k == across { continue }
+                    if what == 3 && round < 2 { continue }
+                    for way in 0..2 {
+                        let by = if way == 0 { size } else { -size }
+                        for _go in 0..12 {
+                            let was = cams[k]
+                            if what == 0 {
+                                cams[k].yaw += by * DEGREE
+                                if straight && std.f32.abs(cams[k].yaw - start[k].yaw) > 8.0 * DEGREE {
+                                    cams[k] = was
+                                    break
+                                }
+                            }
+                            if what == 1 { cams[k].cx += by * 0.75 }
+                            if what == 2 { cams[k].cy += by * 0.5 }
+                            if what == 3 { cams[k].s += by * 0.002 }
+                            let now = unfilled(views, cams, use, half, high, step, rows)
+                            if now < best - 0.00001 { best = now } else {
+                                cams[k] = was
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (move cams, best)
+}
+
+/// How far the subject reaches to its sides (x) and to front and back (z), from the drawings that show it best.
+pub fn extent(views: Vec<View>, cams: Vec<Cam>) -> math.Vec3 {
+    let x: f32 = 1.0e9
+    let z: f32 = 1.0e9
+    for k in 0..views.len() {
+        let v: view View = views[k]
+        let far: f32 = 0.0
+        for i in 0..v.d.len() { if v.d[i] < 0.0 { far = std.f32.max(far, std.f32.abs((i % v.w).to_f32() - cams[k].cx) / cams[k].s) } }
+        let (sn, cs) = std.f32.sin_cos(cams[k].yaw)
+        if std.f32.abs(cs) > 0.92 { x = std.f32.min(x, far + far * std.f32.abs(sn)) }
+        if std.f32.abs(sn) > 0.92 { z = std.f32.min(z, far + far * std.f32.abs(cs)) }
+    }
+    let (half, _high) = room(views, cams)
+    math.Vec3.new(std.f32.min(x, half), 0.0, std.f32.min(z, half))
+}
+
+/// The outlines without the rows that arms held straight out run through. A drawn turn seldom turns the arms as far as the belly,
+/// and the belly is what counts. Where most rows are that wide, as on a head, nothing is taken away.
+priv fn armless(views: Vec<View>, cams: Vec<Cam>, first: u64) -> Vec<View> {
+    let v: view View = views[first]
+    let wide: Vec<f32> = Vec.filled(v.h, 0.0)
+    let most: f32 = 0.0
+    for r in 0..v.h {
+        let a = v.w
+        let b: u64 = 0
+        for c in 0..v.w {
+            if v.d[r * v.w + c] < 0.0 {
+                if a == v.w { a = c }
+                b = c + 1
+            }
+        }
+        if b > a { wide[r] = (b - a).to_f32() }
+        most = std.f32.max(most, wide[r])
+    }
+    let rows: u64 = 0
+    let broad: u64 = 0
+    let top: f32 = -1.0e9
+    let low: f32 = 1.0e9
+    for r in 0..v.h {
+        if wide[r] <= 0.0 { continue }
+        rows += 1
+        if wide[r] < most * 0.6 { continue }
+        broad += 1
+        let y = (cams[first].cy - r.to_f32()) / cams[first].s
+        top = std.f32.max(top, y)
+        low = std.f32.min(low, y)
+    }
+    let out = views.clone()
+    if broad * 3 > rows { return out }
+    for k in 0..out.len() {
+        let w = out[k].w
+        for r in 0..out[k].h {
+            let y = (cams[k].cy - r.to_f32()) / cams[k].s
+            if y < low - 2.0 || y > top + 2.0 { continue }
+            for c in 0..w { out[k].d[r * w + c] = std.f32.abs(out[k].d[r * w + c]) + 0.5 }
+        }
+    }
+    out
+}
+
+/// The axis of drawing b at which its outline, seen in a mirror, covers that of drawing a best. a looks from straight across.
+pub fn facing(views: Vec<View>, cams: Vec<Cam>, a: u64, b: u64) -> f32 {
+    let v: view View = views[a]
+    let o: view View = views[b]
+    let far = (v.w / 5).to_i64()
+    let best = cams[b].cx
+    let least: u64 = 1000000000
+    for s in -far..far + 1 {
+        let cx = o.w.to_f32() * 0.5 + s.to_f32()
+        let off: u64 = 0
+        for r in 0..v.h / 3 {
+            let y = cams[a].cy - (r * 3).to_f32()
+            let q = cams[b].cy - y
+            for c in 0..v.w / 3 {
+                let u = cx - ((c * 3).to_f32() - cams[a].cx)
+                let there = q >= 0.0 && q < o.h.to_f32() && u >= 0.0 && u < o.w.to_f32() && o.d[q.to_u64() * o.w + u.to_u64()] < 0.0
+                if (v.d[r * 3 * v.w + c * 3] < 0.0) != there { off += 1 }
+            }
+        }
+        if off < least {
+            least = off
+            best = cx
+        }
+    }
+    best
+}

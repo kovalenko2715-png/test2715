@@ -1,0 +1,43 @@
+# From nothing to a finished model, with the steps in the README: on fresh Linux machines, and in WSL on Windows.
+# Drawings come from testing/newcomer/robot.mjs, so it says nothing about image makers.
+name: Newcomer
+on:
+  pull_request: { branches: [main], paths: [bloodlathe, 'tools/**', 'stage/show.mjs', 'testing/newcomer/**', .github/workflows/newcomer.yml] }
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  linux:
+    strategy: { fail-fast: false, matrix: { image: ['ubuntu:26.04', 'ubuntu:24.04', 'debian:13'], on: [ubuntu-24.04], include: [{ image: 'ubuntu:26.04', on: ubuntu-24.04-arm }] } }
+    name: ${{ matrix.image }} on ${{ matrix.on }}
+    runs-on: ${{ matrix.on }}
+    container: ${{ matrix.image }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh testing/newcomer/try.sh
+  windows:
+    name: WSL on Windows
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env: { WSL_UTF8: '1' }
+    steps:
+      - name: WSL and Ubuntu
+        run: |
+          wsl --install Ubuntu --no-launch
+          wsl --list --verbose
+          wsl --version
+      - name: The README's steps, in the Linux home folder
+        shell: bash
+        env:
+          MSYS_NO_PATHCONV: '1'
+          REPO: ${{ github.event.pull_request.head.repo.clone_url || format('https://github.com/{0}', github.repository) }}
+          REF: ${{ github.head_ref || github.ref_name }}
+          WSLENV: REPO:REF
+        run: |
+          wsl -d Ubuntu -u root -- bash -c 'cd && apt-get update -qq && apt-get install -y -qq git >/dev/null && git clone -q --depth 1 -b "$REF" "$REPO" bloodlathe && sh bloodlathe/testing/newcomer/try.sh'
+      - name: The stage, seen from Windows
+        run: |
+          $stay = Start-Process wsl -ArgumentList '-d Ubuntu -u root -- bash -c "cd ~/bloodlathe && NOOPEN=1 ./bloodlathe show test-robot && sleep 60"' -PassThru -NoNewWindow
+          Start-Sleep 12
+          $said = (Invoke-WebRequest http://localhost:4170/models.json -UseBasicParsing).Content; $said
+          if ($said -notmatch 'test-robot') { exit 1 }

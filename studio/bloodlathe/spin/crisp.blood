@@ -1,0 +1,200 @@
+/// The edges of plates and blades, put back into the finished skin.
+/// The solid is made of cubes, and whatever is narrower than a few of them comes out round: a rim, a rivet, the edge of a belt. The coloured twins show each of them to the dot.
+/// So every small triangle of the skin is turned to look the way the twin says, and the points go where those triangles meet: on an edge, two flats meet in a line.
+/// What the twin shows round stays round, so skin and cloth stay as soft as they were drawn.
+namespace spin
+
+/// What one sheet says about the skin in front of it. seat: where the sheet's part sits on the body.
+priv struct Told { cams: Vec<Cam>, near: Vec<Shot>, looks: Vec<Vec<math.Vec3>>, slack: f32 }
+
+/// So many dots of the finer twin lie on one of the drawn one.
+const FINER: u64 = 3
+
+/// The twin with more dots, and its hard edges hard. Its maker draws an edge two or three dots wide, a little soft. Where the skin turns from one flat to the next that fast, every dot between them
+/// goes to the flat it is more like, and since there are more dots now, the line between the two runs smoothly and not in stairs. Slow turns, as on skin, stay as they are.
+priv fn keen(look: Vec<math.Vec3>, w: u64) -> Vec<math.Vec3> {
+    let h = look.len() / w
+    let (wide, tall) = (w * FINER, h * FINER)
+    let now: Vec<math.Vec3> = Vec.filled(wide * tall, math.Vec3.ZERO)
+    for y in 0..(h - 1) * FINER { for x in 0..(w - 1) * FINER { now[y * wide + x] = way_at(look, w, x.to_f32() / FINER.to_f32(), y.to_f32() / FINER.to_f32()) } }
+    for _turn in 0..3 {
+        let was = now.clone()
+        for y in 4..tall - 4 { for x in 4..wide - 4 {
+            let i = y * wide + x
+            let n = was[i]
+            if n.z <= 0.0 { continue }
+            // how hard it turns over two drawn dots: 0 for the same way on all sides
+            let turn = std.f32.max(1.0 - was[i - FINER].dot(was[i + FINER]), 1.0 - was[i - FINER * wide].dot(was[i + FINER * wide]))
+            let hard = shapes.ramp(0.06, 0.2, turn)
+            if hard <= 0.0 { continue }
+            let sum = math.Vec3.ZERO
+            for b in 0..5u64 { for a in 0..5u64 {
+                let o = was[i + a * 2 + b * 2 * wide - 4 - 4 * wide]
+                if o.z <= 0.0 { continue }
+                let far = (a.to_f32() - 2.0) * (a.to_f32() - 2.0) + (b.to_f32() - 2.0) * (b.to_f32() - 2.0)
+                sum = sum.add(o.scale(std.f32.exp(-far / 4.0 - (1.0 - o.dot(n)) / 0.03)))
+            } }
+            now[i] = n.scale(1.0 - hard).add(sum.normalize_or_zero().scale(hard)).normalize_or_zero()
+        } }
+    }
+    now
+}
+
+/// The way the skin looks between four dots, zero where one of them says nothing.
+priv fn way_at(l: Vec<math.Vec3>, w: u64, x: f32, y: f32) -> math.Vec3 {
+    let i = x.to_u64()
+    let j = y.to_u64()
+    let (a, b) = (x - i.to_f32(), y - j.to_f32())
+    let o = j * w + i
+    if l[o].z <= 0.0 || l[o + 1].z <= 0.0 || l[o + w].z <= 0.0 || l[o + w + 1].z <= 0.0 { return math.Vec3.ZERO }
+    l[o].scale((1.0 - a) * (1.0 - b)).add(l[o + 1].scale(a * (1.0 - b))).add(l[o + w].scale((1.0 - a) * b)).add(l[o + w + 1].scale(a * b)).normalize_or_zero()
+}
+
+/// Each twin, freed of its slow drift against the body: over wide patches the solid is right, for all sides shaped it together. Only what is narrow comes from the picture.
+priv fn told_by(m: Made, at: Vec<math.Vec3>, ups: Vec<math.Vec3>, tri: Vec<u32>, slack: f32) -> Told needs { std.tasks.Tasks } {
+    let cams: Vec<Cam> = []
+    let looks: Vec<Vec<math.Vec3>> = []
+    let given: Vec<u64> = []
+    for k in 0..m.looks.len() { if m.looks[k].len() > 0 { given.push(k); cams.push(m.cams[k]); looks.push([]) } }
+    if given.len() == 0 { return Told { cams: [], near: [], looks: [], slack: slack } }
+    let near = shots(shapes.Mesh { at: at.clone(), tri: tri.clone() }, ups, cams, m.views[0].w, m.views[0].h)
+    let wide = m.high / 400.0 * 14.0
+    std.tasks.par_for_chunks_mut(mut looks.view_of_mut(), 1, { (e: u64, mut out: [Vec<math.Vec3>]) -> () =>
+        let k = given[e]
+        let look: view Vec<math.Vec3> = m.looks[k]
+        let s: view Shot = near[e]
+        let v: view View = m.views[k]
+        let both = [if look[i].z > 0.0 && s.near[i] > EMPTY && v.d[i] < -1.0 { 1.0f32 } else { 0.0 } for i in 0..look.len()]
+        let body = [n.normalize_or_zero() for n in s.face]
+        let x = soft_of([look[i].x - body[i].x for i in 0..look.len()], both, v.w, v.h, wide)
+        let y = soft_of([look[i].y - body[i].y for i in 0..look.len()], both, v.w, v.h, wide)
+        let z = soft_of([look[i].z - body[i].z for i in 0..look.len()], both, v.w, v.h, wide)
+        out[0] = keen([if both[i] > 0.0 { look[i].sub(math.Vec3.new(x[i], y[i], z[i])).normalize_or_zero() } else { math.Vec3.ZERO } for i in 0..look.len()], v.w)
+    })
+    Told { cams: move cams, near: move near, looks: move looks, slack: slack }
+}
+
+/// The way the skin at p should look, which looks along g now, and how sure that is.
+priv fn Told.says(t: Told, p: math.Vec3, g: math.Vec3) -> (math.Vec3, f32) {
+    let asked: Vec<(math.Vec3, f32, f32)> = []
+    let best: f32 = 0.0001
+    for k in 0..t.cams.len() {
+        let (sn, cs) = std.f32.sin_cos(t.cams[k].yaw)
+        let face = sn * g.x + cs * g.z
+        if face < 0.05 { continue }
+        let q = t.cams[k].see(p)
+        let s: view Shot = t.near[k]
+        if q.x < 1.0 || q.y < 1.0 || q.x > s.w.to_f32() - 2.0 || q.y > s.h.to_f32() - 2.0 { continue }
+        let front = s.near[(q.y + 0.5).to_u64() * s.w + (q.x + 0.5).to_u64()]
+        if front > EMPTY && front - q.z > t.slack { continue }
+        let n = way_at(t.looks[k], s.w * FINER, q.x * FINER.to_f32(), q.y * FINER.to_f32())
+        if n.z <= 0.0 { continue }
+        let much = shapes.ramp(0.1, 0.45, n.z) * shapes.ramp(0.1, 0.45, face)
+        let claim = face * rank(t.cams[k])
+        if much > 0.02 { best = std.f32.max(best, claim) }
+        asked.push((math.Vec3.new(n.x * cs + n.z * sn, n.y, n.z * cs - n.x * sn), much, claim))
+    }
+    let sum = math.Vec3.ZERO
+    let many: f32 = 0.0
+    for (way, much, claim) in asked {
+        let w = much * std.f32.pow(std.f32.min(claim / best, 1.0), 12.0)
+        many += w
+        sum = sum.add(way.scale(w))
+    }
+    (sum.normalize_or_zero(), std.f32.min(many, 1.0))
+}
+
+/// Presses the twins' edges into the skin. Nothing happens where no twin sees it. Says how far the skin went in or out, in the middle and at most.
+pub fn crisped(mut m: shapes.Mesh, whole: Made, limbs: Vec<Limb>, step: f32) -> (f32, f32) needs { std.tasks.Tasks } {
+    let ups = m.ups()
+    let body = told_by(whole, m.at, ups, m.tri, step * 2.0 + 2.0)
+    let parts: Vec<Told> = []
+    for l in limbs {
+        let (near, ways) = seen_from(m, ups, l.seat)
+        parts.push(told_by(l.made, near.at, ways, near.tri, (step * 2.0 + 2.0) / l.seat.size))
+    }
+    let nt = m.tri.len() / 3
+    let want: Vec<math.Vec3> = Vec.filled(nt, math.Vec3.ZERO)
+    std.tasks.par_for_chunks_mut(mut want.view_of_mut(), 4096, { (c: u64, mut out: [math.Vec3]) -> () =>
+        for e in 0..out.len() {
+            let t = (c * 4096 + e) * 3
+            let (i, j, k) = (m.tri[t].to_u64(), m.tri[t + 1].to_u64(), m.tri[t + 2].to_u64())
+            let p = m.at[i].add(m.at[j]).add(m.at[k]).scale(1.0 / 3.0)
+            let now = m.at[j].sub(m.at[i]).cross(m.at[k].sub(m.at[i])).normalize_or_zero()
+            let g = ups[i].add(ups[j]).add(ups[k]).normalize_or_zero()
+            let (way, sure) = body.says(p, g)
+            for n in 0..limbs.len() {
+                let l: view Limb = limbs[n]
+                let x = l.share(p)
+                if x <= 0.0 { continue }
+                let (own, much) = parts[n].says(l.seat.own(p), l.seat.own_way(g))
+                let on = l.seat.x.scale(own.x).add(l.seat.y.scale(own.y)).add(l.seat.z.scale(own.z))
+                if l.seat.other { on.x = -on.x }
+                way = way.scale((1.0 - x) * sure).add(on.scale(x * much)).normalize_or_zero()
+                sure = shapes.mix(sure, much, x)
+            }
+            // where no twin sees the skin nothing is asked of it
+            if sure < 0.01 { continue }
+            out[e] = now.scale(1.0 - sure).add(way.scale(sure)).normalize_or_zero()
+        }
+    })
+    // which triangles hang on which point
+    let first: Vec<u32> = Vec.filled(m.at.len() + 1, 0)
+    for i in m.tri { first[i.to_u64() + 1] += 1 }
+    for i in 0..m.at.len() { first[i + 1] += first[i] }
+    let fill = first.clone()
+    let list: Vec<u32> = Vec.filled(m.tri.len(), 0)
+    for k in 0..m.tri.len() { let i = m.tri[k].to_u64(); list[fill[i].to_u64()] = (k / 3).to_u32(); fill[i] += 1 }
+    let old = m.at.clone()
+    let most: f32 = 3.0
+    let before = m.at.clone()
+    // the swing of the last rounds carries on, which gets wide forms up as well as narrow ones
+    for turn in 0..100 {
+        let swing: f32 = if turn < 2 || turn > 90 { 0.0 } else { 0.85 }
+        let was = m.at.clone()
+        let next = m.at.clone()
+        std.tasks.par_for_chunks_mut(mut next.view_of_mut(), 4096, { (c: u64, mut out: [math.Vec3]) -> () =>
+            for e in 0..out.len() {
+                let i = c * 4096 + e
+                let p = was[i]
+                let sum = math.Vec3.ZERO
+                let many: f32 = 0.0
+                let up = math.Vec3.ZERO
+                let about = math.Vec3.ZERO
+                let blind = false
+                for s in first[i]..first[i + 1] {
+                    let t = list[s.to_u64()].to_u64()
+                    let n = want[t]
+                    if n == math.Vec3.ZERO { blind = true; break }
+                    let mid = was[m.tri[t * 3].to_u64()].add(was[m.tri[t * 3 + 1].to_u64()]).add(was[m.tri[t * 3 + 2].to_u64()]).scale(1.0 / 3.0)
+                    sum = sum.add(n.scale(n.dot(mid.sub(p))))
+                    up = up.add(n)
+                    about = about.add(mid)
+                    many += 1.0
+                }
+                // at the rim of what the twins see it stays, or triangles would fold over there
+                if blind || many == 0.0 { continue }
+                let q = p.add(sum.scale(1.0 / many))
+                // along the skin the points keep their distance from each other, or they would crowd on an edge and the triangles fold over it
+                up = up.normalize_or_zero()
+                let slide = about.scale(1.0 / many).sub(p)
+                q = q.add(slide.sub(up.scale(slide.dot(up))).scale(0.3))
+                // it stays close to where the solid had it, or a long slope would carry it away
+                q = q.add(old[i].sub(q).scale(0.004))
+                q = q.add(p.sub(before[i]).scale(swing))
+                let off = q.sub(old[i])
+                let far = off.length()
+                out[e] = if far > most { old[i].add(off.scale(most / far)) } else { q }
+            }
+        })
+        before = move was
+        m.at = move next
+    }
+    let many: Vec<u64> = Vec.filled(101, 0)
+    let far: f32 = 0.0
+    for i in 0..old.len() { let d = m.at[i].sub(old[i]).dot(ups[i]).abs(); far = std.f32.max(far, d); many[std.num.min((d * 20.0).to_u64(), 100)] += 1 }
+    let below = 0u64
+    let mid = 0u64
+    while mid < 100 && (below + many[mid]) * 2 < old.len() { below += many[mid]; mid += 1 }
+    (mid.to_f32() / 20.0, far)
+}

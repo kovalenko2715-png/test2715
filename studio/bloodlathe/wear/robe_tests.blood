@@ -1,0 +1,35 @@
+/// A coat drawn as a plain T, sewn onto the ready-made man as he is and with a belly half as wide again.
+namespace wear
+
+/// Half a metre wide at the body, on a man's height, on blue.
+priv fn drawn_coat() -> image.Image {
+    let p = image.Image { w: 320, h: 320, pixels: [] }
+    for y in 0u64..320 { for x in 0u64..320 {
+        let off = (x.to_f32() - 159.5).abs()
+        let on = y > 30 && y < 310 && off < 46.0 + (y.to_f32() - 30.0) * 0.08 || y > 30 && y < 74 && off < 150.0
+        for v in if on { [120u8, 70, 40, 255] } else { [20u8, 50, 210, 255] } { p.pixels.push(v) }
+    } }
+    p
+}
+
+@tag("compiled") test "a drawn coat is let out for a belly it doesn't fit, and left alone for a man it fits" {
+    provide { std.sys.Host } {
+        let man = model.read(std.sys.Fs.read("library/parts/humanoid/mannequin-m.glb")?)?
+        let r = Robe { front: "", back: "", floor: 0.27, sleeve: 0.88 }
+        let slim = man.clone()
+        assert !robe(mut slim, r, drawn_coat(), drawn_coat())?.contains("let out")
+        let stout = man.clone()
+        let arm = joint(stout, "upperarm_l")?
+        for p in mut stout.parts { for i in 0..p.points.len() / model.POINT {
+            let q = spot(p, i)
+            if q.y < arm.y - 0.1 && q.y > 0.8 { p.points.put_u32_le(i * model.POINT, (q.x * 1.9).to_bits()); p.points.put_u32_le(i * model.POINT + 8, (q.z * 1.7).to_bits()) }
+        } }
+        let room = Room.of(stout, arm.x.abs())
+        assert robe(mut stout, r, drawn_coat(), drawn_coat())?.contains("let out")
+        // the belly has room in it
+        let coat: view model.Part = stout.worn[stout.worn.find_index { p => p.name == "cloth-robe" } ?? 0]
+        let wide = 0.0f32
+        for i in 0..coat.points.len() / model.POINT { let q = spot(coat, i); if (q.y - 1.05).abs() < 0.06 { wide = wide.max(q.x.abs()) } }
+        assert wide > most(room.wide, 1.05)
+    }
+}

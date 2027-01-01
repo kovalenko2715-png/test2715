@@ -1,0 +1,262 @@
+/// Photographs the painted body from sides where its paint is coarse. An image maker draws the same photograph again in fine detail,
+/// and that is laid back exactly where it was taken from. So every picture lies on the body by itself, from any side.
+namespace spin
+
+/// One photograph: from which side, what is its middle, how much of the body it shows from top to bottom, and only what lies between low and high. The new drawing
+/// paints what lies between from and to.
+/// soft: how far inside from and to the new paint takes to fade in.
+/// far_too: what it can't see for something in front of it is painted by it as well, such as the inner side of a leg. far_below: only what lies lower than this.
+/// keep: how much of the photograph's broad colours stays, 1 all of it. Less where the photograph shows no real paint.
+/// square: how squarely the skin has to face the picture to be painted by it, as a cosine.
+@derive(Copy)
+pub struct Window { pub toward: math.Vec3, pub up: math.Vec3, pub mid: math.Vec3, pub tall: f32, pub low: math.Vec3, pub high: math.Vec3, pub from: math.Vec3 = math.Vec3 { x: -1.0e9, y: -1.0e9, z: -1.0e9 }, pub to: math.Vec3 = math.Vec3 { x: 1.0e9, y: 1.0e9, z: 1.0e9 }, pub far_too: bool = false, pub far_below: f32 = -1.0e9, pub keep: f32 = 1.0, pub square: f32 = 0.45, pub soft: f32 = 0.0 }
+
+/// Photographs of one size, side by side and in rows, in one picture. w and h: dots of a single one.
+pub struct Page { pub name: str, pub across: u64, pub w: u64, pub h: u64, pub windows: Vec<Window> }
+
+/// Column, row, and how near to the viewer.
+pub fn Page.see(p: Page, k: u64, q: math.Vec3) -> math.Vec3 {
+    let v = p.windows[k]
+    let d = q.sub(v.mid)
+    let s = p.h.to_f32() / v.tall
+    math.Vec3.new(p.w.to_f32() * 0.5 + d.dot(v.up.cross(v.toward)) * s, p.h.to_f32() * 0.5 - d.dot(v.up) * s, d.dot(v.toward))
+}
+
+priv fn between(q: math.Vec3, a: math.Vec3, b: math.Vec3) -> bool { q.x >= a.x && q.y >= a.y && q.z >= a.z && q.x <= b.x && q.y <= b.y && q.z <= b.z }
+
+/// What one window sees: how near the skin is at each dot, EMPTY for none, and its colour as light.
+priv struct Seen { near: Vec<f32>, hue: Vec<math.Vec3> }
+
+priv fn seen_by(m: shapes.Mesh, tint: Vec<math.Vec3>, page: Page, k: u64) -> Seen {
+    let w = page.w
+    let h = page.h
+    let near: Vec<f32> = Vec.filled(w * h, EMPTY)
+    let hue: Vec<math.Vec3> = Vec.filled(w * h, math.Vec3.ZERO)
+    let v = page.windows[k]
+    for t in 0..m.tri.len() / 3 {
+        let (i, j, l) = (m.tri[t * 3].to_u64(), m.tri[t * 3 + 1].to_u64(), m.tri[t * 3 + 2].to_u64())
+        if !between(m.at[i], v.low, v.high) || !between(m.at[j], v.low, v.high) || !between(m.at[l], v.low, v.high) { continue }
+        let a = page.see(k, m.at[i])
+        let b = page.see(k, m.at[j])
+        let d = page.see(k, m.at[l])
+        let area = (b.x - a.x) * (d.y - a.y) - (d.x - a.x) * (b.y - a.y)
+        if std.f32.abs(area) < 0.000001 { continue }
+        let x0 = std.f32.max(std.f32.ceil(a.x.min(b.x).min(d.x)), 0.0)
+        let x1 = std.f32.min(a.x.max(b.x).max(d.x), w.to_f32() - 1.0)
+        let y1 = std.f32.min(a.y.max(b.y).max(d.y), h.to_f32() - 1.0)
+        let y = std.f32.max(std.f32.ceil(a.y.min(b.y).min(d.y)), 0.0)
+        while y <= y1 {
+            let x = x0
+            while x <= x1 {
+                let q = ((x - a.x) * (d.y - a.y) - (d.x - a.x) * (y - a.y)) / area
+                let r = ((b.x - a.x) * (y - a.y) - (x - a.x) * (b.y - a.y)) / area
+                if q >= -0.0001 && r >= -0.0001 && q + r <= 1.0001 {
+                    let z = a.z + (b.z - a.z) * q + (d.z - a.z) * r
+                    let o = y.to_u64() * w + x.to_u64()
+                    if z > near[o] {
+                        near[o] = z
+                        hue[o] = tint[i].scale(1.0 - q - r).add(tint[j].scale(q)).add(tint[l].scale(r))
+                    }
+                }
+                x += 1.0
+            }
+            y += 1.0
+        }
+    }
+    Seen { near: move near, hue: move hue }
+}
+
+priv fn all_seen(m: shapes.Mesh, tint: Vec<math.Vec3>, page: Page) -> Vec<Seen> needs { std.tasks.Tasks } {
+    let out: Vec<Seen> = []
+    for _v in page.windows { out.push(Seen { near: [], hue: [] }) }
+    std.tasks.par_for_chunks_mut(mut out.view_of_mut(), 1, { (k: u64, mut one: [Seen]) -> () => one[0] = seen_by(m, tint, page, k) })
+    out
+}
+
+/// The picture to have drawn again: the paint alone, evenly lit, on plain blue.
+pub fn photograph(m: shapes.Mesh, tint: Vec<math.Vec3>, page: Page) -> image.Image needs { std.tasks.Tasks } {
+    let rows = (page.windows.len() + page.across - 1) / page.across
+    let wide = page.across * page.w
+    let dots: Vec<u8> = Vec.filled(wide * page.h * rows * 4, 255)
+    for i in 0..dots.len() / 4 {
+        dots[i * 4] = 31
+        dots[i * 4 + 1] = 63
+        dots[i * 4 + 2] = 208
+    }
+    let all = all_seen(m, tint, page)
+    for k in 0..all.len() {
+        for i in 0..page.w * page.h {
+            if all[k].near[i] <= EMPTY { continue }
+            let o = ((k / page.across * page.h + i / page.w) * wide + k % page.across * page.w + i % page.w) * 4
+            let c = all[k].hue[i]
+            dots[o] = shapes.byte(stored(c.x))
+            dots[o + 1] = shapes.byte(stored(c.y))
+            dots[o + 2] = shapes.byte(stored(c.z))
+        }
+    }
+    image.Image { w: wide.to_u32(), h: (page.h * rows).to_u32(), pixels: move dots }
+}
+
+priv fn backdrop(p: image.Image, x: f32, y: f32) -> bool {
+    if x < 0.0 || y < 0.0 || x >= p.w.to_f32() || y >= p.h.to_f32() { return true }
+    let k = (y.to_u64() * p.w.to_u64() + x.to_u64()) * 4
+    let b = p.pixels[k + 2].to_f32()
+    b > 110.0 && b > p.pixels[k].to_f32() + 60.0 && b > p.pixels[k + 1].to_f32() + 60.0
+}
+
+/// How far the new drawing slipped from its photograph: moved by x and y, and larger by s.
+@derive(Copy)
+priv struct Slip { x: f32, y: f32, s: f32 }
+priv fn Slip.on(l: Slip, w: f32, h: f32, x: f32, y: f32) -> math.Vec2 {
+    let (cx, cy) = (w * 0.5, h * 0.5)
+    math.Vec2.new((x - cx) * l.s + cx + l.x, (y - cy) * l.s + cy + l.y)
+}
+
+/// One window of the new drawing. left and over: where it begins; fx and fy: how many of its dots make one of the photograph's.
+priv struct Fresh { p: image.Image, w: f32, h: f32, left: f32, over: f32, fx: f32, fy: f32, slip: Slip }
+/// The new colour of a dot of the photograph.
+priv fn Fresh.hue(f: Fresh, x: f32, y: f32) -> math.Vec3 {
+    let q = f.slip.on(f.w, f.h, x, y)
+    hue_at(f.p, (f.left + q.x + 0.5) * f.fx - 0.5, (f.over + q.y + 0.5) * f.fy - 0.5)
+}
+/// Does it show the figure there?
+priv fn Fresh.clear(f: Fresh, x: f32, y: f32) -> bool {
+    let q = f.slip.on(f.w, f.h, x, y)
+    q.x >= 2.0 && q.y >= 2.0 && q.x < f.w - 2.0 && q.y < f.h - 2.0 && !backdrop(f.p, (f.left + q.x) * f.fx, (f.over + q.y) * f.fy)
+}
+
+/// The share of dots where one shows the figure and the other the backdrop.
+priv fn apart(near: [f32], page: Page, k: u64, p: image.Image, l: Slip) -> f32 {
+    let bad: f32 = 0.0
+    let all: f32 = 0.0
+    let fx = p.w.to_f32() / (page.across * page.w).to_f32()
+    let fy = p.h.to_f32() / (page.h * ((page.windows.len() + page.across - 1) / page.across)).to_f32()
+    for j in 0..page.h / 4 {
+        for i in 0..page.w / 4 {
+            let on = near[j * 4 * page.w + i * 4] > EMPTY
+            let q = l.on(page.w.to_f32(), page.h.to_f32(), (i * 4).to_f32(), (j * 4).to_f32())
+            let there = q.x >= 0.0 && q.y >= 0.0 && q.x < page.w.to_f32() && q.y < page.h.to_f32() && !backdrop(p, ((k % page.across * page.w).to_f32() + q.x) * fx, ((k / page.across * page.h).to_f32() + q.y) * fy)
+            if on { all += 1.0 }
+            if on != there { bad += 1.0 }
+        }
+    }
+    bad / std.f32.max(all, 1.0)
+}
+
+/// What came of laying one window back: how far its drawing had slipped, in its dots, and which share of the outline still disagrees.
+pub struct Laid { pub x: f32, pub y: f32, pub s: f32, pub off: f32 }
+
+/// Lays the new drawing on what it sees squarely, and presses folds and seams into the skin, `press` deep for a full step of light.
+/// Broad patches of colour stay as they were photographed: an image maker seldom keeps them, and then its picture would show as a patch.
+/// most: a drawing whose outline disagrees by more than this share is left out: it would lay blue and doubled edges on the skin.
+/// broad: the way the skin faces at large. A fold must not pass from one picture to the next and back.
+pub fn laid_again(mut m: shapes.Mesh, broad: Vec<math.Vec3>, mut tint: Vec<math.Vec3>, page: Page, p: image.Image, press: f32, most: f32 = 1.0) -> Vec<Laid> needs { std.tasks.Tasks } {
+    let all = all_seen(m, tint, page)
+    let fx = p.w.to_f32() / (page.across * page.w).to_f32()
+    let fy = p.h.to_f32() / (page.h * ((page.windows.len() + page.across - 1) / page.across)).to_f32()
+    let out: Vec<Laid> = []
+    for k in 0..page.windows.len() {
+        let v = page.windows[k]
+        let l = Slip { x: 0.0, y: 0.0, s: 1.0 }
+        let best = apart(all[k].near, page, k, p, l)
+        for step in [16.0f32, 8.0, 4.0, 2.0, 1.0] {
+            for _go in 0..4u64 {
+                for e in 0..6u64 {
+                    let d = if e % 2 == 0 { step } else { -step }
+                    let t = l
+                    if e / 2 == 0 { t.x += d } else if e / 2 == 1 { t.y += d } else { t.s = t.s * (1.0 + d * 0.002) }
+                    let now = apart(all[k].near, page, k, p, t)
+                    if now < best {
+                        best = now
+                        l = t
+                    }
+                }
+            }
+        }
+        out.push(Laid { x: l.x, y: l.y, s: l.s, off: best })
+        if best > most { continue }
+        let left = (k % page.across * page.w).to_f32()
+        let over = (k / page.across * page.h).to_f32()
+        let f = Fresh { p: p.clone(), w: page.w.to_f32(), h: page.h.to_f32(), left: left, over: over, fx: fx, fy: fy, slip: l }
+        // both pictures washed out, a quarter as fine
+        let w = page.w / 4
+        let h = page.h / 4
+        let inside: Vec<f32> = Vec.filled(w * h, 0.0)
+        let was: [Vec<f32>; 3] = [Vec.filled(w * h, 0.0), Vec.filled(w * h, 0.0), Vec.filled(w * h, 0.0)]
+        let is_: [Vec<f32>; 3] = [Vec.filled(w * h, 0.0), Vec.filled(w * h, 0.0), Vec.filled(w * h, 0.0)]
+        for i in 0..w * h {
+            let (x, y) = (i % w * 4 + 2, i / w * 4 + 2)
+            if all[k].near[y * page.w + x] <= EMPTY || !f.clear(x.to_f32(), y.to_f32()) { continue }
+            inside[i] = 1.0
+            let a = math.Vec3.ZERO
+            let b = math.Vec3.ZERO
+            for e in 0..4u64 {
+                a = a.add(all[k].hue[(y - 1 + e / 2 * 2) * page.w + x - 1 + e % 2 * 2].scale(0.25))
+                b = b.add(f.hue(x.to_f32() - 1.0 + (e % 2 * 2).to_f32(), y.to_f32() - 1.0 + (e / 2 * 2).to_f32()).scale(0.25))
+            }
+            was[0][i] = a.x
+            was[1][i] = a.y
+            was[2][i] = a.z
+            is_[0][i] = b.x
+            is_[1][i] = b.y
+            is_[2][i] = b.z
+        }
+        let wide = h.to_f32() / 22.0
+        let before = [soft_of(was[0], inside, w, h, wide), soft_of(was[1], inside, w, h, wide), soft_of(was[2], inside, w, h, wide)]
+        let after = [soft_of(is_[0], inside, w, h, wide), soft_of(is_[1], inside, w, h, wide), soft_of(is_[2], inside, w, h, wide)]
+        let near = all[k].near.clone()
+        let slack = v.tall / 60.0
+        let new: Vec<(math.Vec3, f32, f32)> = Vec.filled(m.at.len(), (math.Vec3.ZERO, 0.0, 0.0))
+        std.tasks.par_for_chunks_mut(mut new.view_of_mut(), 4096, { (part: u64, mut some: [(math.Vec3, f32, f32)]) -> () =>
+            for e in 0..some.len() {
+                let i = part * 4096 + e
+                if !between(m.at[i], v.from, v.to) { continue }
+                let facing = broad[i].dot(v.toward)
+                let through = v.far_too || m.at[i].y < v.far_below
+                if through { facing = std.f32.abs(facing) }
+                let much = shapes.ramp(v.square, v.square + (1.0 - v.square) * 0.55, facing)
+                if much <= 0.0 { continue }
+                let q = page.see(k, m.at[i])
+                if q.x < 6.0 || q.y < 6.0 || q.x > page.w.to_f32() - 7.0 || q.y > page.h.to_f32() - 7.0 { continue }
+                if !through && near[(q.y + 0.5).to_u64() * page.w + (q.x + 0.5).to_u64()] > q.z + slack { continue }
+                if !f.clear(q.x, q.y) || !f.clear(q.x - 4.0, q.y) || !f.clear(q.x + 4.0, q.y) || !f.clear(q.x, q.y - 4.0) || !f.clear(q.x, q.y + 4.0) { continue }
+                if v.soft > 0.0 {
+                    let (a, b) = (m.at[i].sub(v.from), v.to.sub(m.at[i]))
+                    much = much * shapes.ramp(0.0, v.soft, std.f32.min(a.x.min(a.y).min(a.z), b.x.min(b.y).min(b.z)))
+                }
+                // where the photograph is cut it fades
+                let rim = std.f32.min(std.f32.min(q.x, page.w.to_f32() - q.x), std.f32.min(q.y, page.h.to_f32() - q.y))
+                much = much * shapes.ramp(6.0, 30.0, rim)
+                let c = f.hue(q.x, q.y)
+                let tone = [1.0f32, 1.0, 1.0]
+                for a in 0..3u64 {
+                    let old = at(before[a], w, h, q.x / 4.0 - 0.5, q.y / 4.0 - 0.5)
+                    let now = at(after[a], w, h, q.x / 4.0 - 0.5, q.y / 4.0 - 0.5)
+                    if old > 0.0005 && now > 0.0005 { tone[a] = 1.0 + (std.f32.clamp(old / now, 0.5, 2.0) - 1.0) * v.keep }
+                }
+                let round = math.Vec3.ZERO
+                for a in 0..8u64 {
+                    let (sn, cs) = std.f32.sin_cos(a.to_f32() * std.f32.PI / 4.0)
+                    round = round.add(f.hue(q.x + cs * 14.0, q.y + sn * 14.0).scale(0.125))
+                }
+                let high = std.f32.clamp((std.f32.sqrt(std.f32.max(c.y, 0.0)) - std.f32.sqrt(std.f32.max(round.y, 0.0))) * 2.2, -0.35, 0.25)
+                some[e] = (math.Vec3.new(c.x * tone[0], c.y * tone[1], c.z * tone[2]), much, high)
+            }
+        })
+        for i in 0..new.len() {
+            let (c, much, high) = new[i]
+            if much <= 0.0 { continue }
+            tint[i] = tint[i].scale(1.0 - much).add(c.scale(much))
+            m.at[i] = m.at[i].add(broad[i].scale(high * much * press))
+        }
+    }
+    out
+}
+
+/// The way the skin faces at large: folds and wrinkles gone.
+pub fn broadly(m: shapes.Mesh, ups: Vec<math.Vec3>, times: u64) -> Vec<math.Vec3> needs { std.tasks.Tasks } {
+    let ties = ties_of(m)
+    let out = ups.clone()
+    for _go in 0..times { out = eased(out, ties, 1.0) }
+    [n.normalize_or_zero() for n in out]
+}

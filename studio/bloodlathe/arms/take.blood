@@ -1,0 +1,89 @@
+/// Cuts the left arm out of a ready-made body and packs it: one light mesh, one small sheet, the whole skeleton for its joints.
+namespace arms
+
+const GAP: u64 = 8
+
+/// A rectangle of the sheet, in dots.
+@derive(Copy)
+priv struct Box { x0: u64, y0: u64, x1: u64, y1: u64 }
+
+/// json, bin: the two halves of a .gltf on the human skeleton, its materials left aside. paint, bumps, rough: its three pictures, all of one size.
+/// Keeps what lies beyond the elbow and a hand's breadth before it.
+pub fn taken(json: str, bin: [u8], paint: image.Image, bumps: image.Image, rough: image.Image) -> model.Model fails { Wrong, model.Bad, image.Error } {
+    if paint.w != bumps.w || paint.w != rough.w || paint.h != bumps.h || paint.h != rough.h { fail Wrong { why: "its three pictures differ in size" } }
+    let text = json.replace("\"images\"", "\"_images\"").replace("\"textures\"", "\"_textures\"").replace("\"materials\"", "\"_materials\"")
+    while text.len() % 4 != 0 { text.push(" ") }
+    let file = std.bytes.Bytes.new()
+    for n in [0x46546c67u32, 2, (28 + text.len() + bin.len()).to_u32(), text.len().to_u32(), 0x4e4f534a] { file.push_u32_le(n) }
+    file.push_bytes(std.bytes.of_str(text))
+    file.push_u32_le(bin.len().to_u32())
+    file.push_u32_le(0x004e4942)
+    file.push_bytes(bin)
+    let m = model.read(std.bytes.Bytes.into_vec(move file))?
+    let most = 0u64
+    for i in 0..m.parts.len() { if m.parts[i].count > m.parts[most].count { most = i } }
+    let p = m.parts[most].clone()
+    let s = Stood.of(m)
+    let from = s.at[there(m, "lowerarm_l")?].x - 0.075
+    let keep: Vec<u64> = []
+    for t in 0..p.count / 3 {
+        let whole = true
+        for k in 0u64..3 { if spot(p, corner(p, t * 3 + k)).x < from { whole = false } }
+        if whole { keep.push(t) }
+    }
+    only(mut p, keep)
+    // the sheet: the forearm lies apart from palm, back and nails
+    let (w, h) = (paint.w.to_u64(), paint.h.to_u64())
+    let none = Box { x0: w, y0: h, x1: 0, y1: 0 }
+    let boxes = [none, none]
+    let n = p.points.len() / model.POINT
+    let which = patches(p)
+    let wrist = s.at[there(m, "hand_l")?].x
+    let near: Map<u32, f32> = Map.new()
+    for i in 0..n { near.insert(which[i], std.f32.min(near.lookup(which[i]) ?? 1.0e9, spot(p, i).x)) }
+    let fore: Vec<bool> = [(near.lookup(which[i]) ?? 0.0) < wrist - 0.05 for i in 0..n]
+    for i in 0..n {
+        let k = if fore[i] { 1u64 } else { 0u64 }
+        let (x, y) = (number(p.points, i * model.POINT + 24) * w.to_f32(), number(p.points, i * model.POINT + 28) * h.to_f32())
+        let b = boxes[k]
+        boxes[k] = Box { x0: std.num.min(b.x0, x.to_u64()), y0: std.num.min(b.y0, y.to_u64()), x1: std.num.max(b.x1, x.to_u64() + 1), y1: std.num.max(b.y1, y.to_u64() + 1) }
+    }
+    for k in 0u64..2 {
+        let b = boxes[k]
+        boxes[k] = Box { x0: b.x0 - std.num.min(b.x0, GAP), y0: b.y0 - std.num.min(b.y0, GAP), x1: std.num.min(b.x1 + GAP, w), y1: std.num.min(b.y1 + GAP, h) }
+    }
+    let (a, b) = (boxes[0], boxes[1])
+    let wide = (a.x1 - a.x0 + b.x1 - b.x0 + 3) / 4 * 4
+    let high = (std.num.max(a.y1 - a.y0, b.y1 - b.y0) + 3) / 4 * 4
+    let sheets: Vec<image.Image> = []
+    for kind in 0u64..3 {
+        let from: view image.Image = if kind == 0 { paint } else if kind == 1 { bumps } else { rough }
+        let out: Vec<u8> = Vec.with_capacity(wide * high * 4)
+        for y in 0..high { for x in 0..wide {
+            let q = if x < a.x1 - a.x0 { (a.x0 + x, std.num.min(a.y0 + y, a.y1 - 1)) } else { (std.num.min(b.x0 + x - (a.x1 - a.x0), b.x1 - 1), std.num.min(b.y0 + y, b.y1 - 1)) }
+            let o = (q.1 * w + q.0) * 4
+            // green is rough, blue metal: skin has none
+            if kind == 2 { for v in [255u8, from.pixels[o + 1], 0, 255] { out.push(v) } } else { for v in [from.pixels[o], from.pixels[o + 1], from.pixels[o + 2], 255u8] { out.push(v) } }
+        } }
+        sheets.push(image.Image { w: wide.to_u32(), h: high.to_u32(), pixels: move out })
+    }
+    for i in 0..n {
+        let o = i * model.POINT
+        let (x, y) = (number(p.points, o + 24) * w.to_f32(), number(p.points, o + 28) * h.to_f32())
+        let q = if fore[i] { (x - b.x0.to_f32() + (a.x1 - a.x0).to_f32(), y - b.y0.to_f32()) } else { (x - a.x0.to_f32(), y - a.y0.to_f32()) }
+        put(mut p.points, o + 24, q.0 / wide.to_f32())
+        put(mut p.points, o + 28, q.1 / high.to_f32())
+        for k in 40u64..56 { p.points[o + k] = 0 }
+    }
+    p.name = "arm"
+    p.material = 0
+    let skin = plain("arm")
+    skin.picture = .Some(0)
+    skin.normal = .Some(1)
+    skin.surface = .Some(2)
+    model.Model { bones: m.bones.clone(), parts: [move p], materials: [move skin], pictures: [image.jpeg_encode(sheets[0], 95)?, image.jpeg_encode(sheets[1], 95)?, image.jpeg_encode_420(sheets[2], 85)?], moves: [] }
+}
+
+pub fn plain(name: str) -> model.Material {
+    model.Material { name: name.clone(), colour: [1.0, 1.0, 1.0, 1.0], rough: 1.0, metal: 1.0, picture: .None, painted: [], normal: .None, bumps: 1.0, surface: .None, shuts: false, glow: [0.0, 0.0, 0.0], glow_picture: .None, skin: 0.0, thin: 0.0, thin_colour: [1.0, 1.0, 1.0], cut: 0.0 }
+}

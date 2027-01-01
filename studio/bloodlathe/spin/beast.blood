@@ -1,0 +1,415 @@
+/// What is different about an animal on four legs, drawn whole on eight sides: its head sits in front and not on top, and its tail shows between its legs from the front.
+namespace spin
+
+/// The head's seat, read from the pictures: its large profile is laid over the body's profile, then its front over the body's front at the size that gave.
+/// Also says how much the profiles agree, and whether eye and muzzle said where it goes: then a mouth that is shut on the one sheet and open on the other does no harm. The third side of a sheet looks to the left of the picture.
+/// drawn, face: both sheets as drawn. Where both show the sockets, eye and muzzle say size and place better than any likeness of fur does.
+pub fn beast_seat(body: Made, part: Made, drawn: image.Image, face: image.Image) -> (Seat, f32, bool) needs { std.tasks.Tasks } {
+    let (b, c) = (body.cams[2], part.cams[2])
+    let (x0, x1, y0, y1) = body.views[2].reach()
+    let (px0, _, py0, _) = part.views[2].reach()
+    let high = y1 - y0
+    // from a horse's small head up to a wolf's with half its mane
+    let rough = found_in(body.views[2], part.views[2], [high / part.high * 0.16 * std.f32.exp(i.to_f32() * 0.05) for i in 0u64..32], (x0 - (x1 - x0) * 0.05, x0 + (x1 - x0) * 0.2, y0 - high * 0.04, y0 + high * 0.5), px0, py0, 3)
+    let l = found_in(body.views[2], part.views[2], [rough.size * (1.0 + (i.to_f32() - 6.0) * 0.008) for i in 0u64..13], (rough.x + px0 * rough.size - 4.0, rough.x + px0 * rough.size + 4.0, rough.y + py0 * rough.size - 4.0, rough.y + py0 * rough.size + 4.0), px0, py0, 1)
+    // both from the same side: a small eye is sometimes drawn in one profile only
+    let marks = (muzzle(body.views[2], drawn, 2), muzzle(part.views[2], face, 2))
+    if marks.0 is .None || marks.1 is .None { marks = (mirrored(body, drawn), mirrored(part, face)) }
+    let sure = marks.0 is .Some(_) && marks.1 is .Some(_)
+    if marks.0 is .Some(one) && marks.1 is .Some(other) {
+        // the size from both together: how far the muzzle is ahead of the eye and below it
+        let s = one.tip.distance(one.eye) / other.tip.distance(other.eye)
+        let from = one.eye.lerp(one.tip, 0.5).sub(other.eye.lerp(other.tip, 0.5).scale(s))
+        let near = found_in(body.views[2], part.views[2], [s * (1.0 + (i.to_f32() - 5.0) * 0.01) for i in 0u64..11], (from.x + px0 * s - 3.0, from.x + px0 * s + 3.0, from.y + py0 * s - 3.0, from.y + py0 * s + 3.0), px0, py0, 1)
+        l = if near.alike > 0.45 { near } else { Overlay { size: s, x: from.x, y: from.y, alike: near.alike } }
+    }
+    let size = l.size * c.s / b.s
+    let up = (b.cy - l.y - c.cy * l.size) / b.s
+    let ahead = (b.cx - l.x - c.cx * l.size) / b.s
+    // from the front only the side is open
+    let (f, g) = (body.cams[0], part.cams[0])
+    let (fx0, _, fy0, _) = part.views[0].reach()
+    let k = size * f.s / g.s
+    let (left, top) = (f.cx - g.cx * k + fx0 * k, f.cy - up * f.s - g.cy * k + fy0 * k)
+    let aside = found_in(body.views[0], part.views[0], [k], (left - high * 0.04, left + high * 0.04, top - 2.0, top + 2.0), fx0, fy0, 1)
+    let x = if aside.alike > 0.3 { (aside.x + g.cx * k - f.cx) / f.s } else { 0.0 }
+    // the middle between two eyes seen from the front
+    if midst(body.views[0], drawn) is .Some(one) && midst(part.views[0], face) is .Some(other) { x = (one - f.cx) / f.s - (other - g.cx) * size / g.s }
+    (Seat { at: math.Vec3.new(x, up, ahead), size, x: math.Vec3.X, y: math.Vec3.Y, z: math.Vec3.Z }, l.alike, sure)
+}
+
+/// The plain flat face where a drawn head was cut from its neck is no skin: where a side shows it, that side paints nothing, or it lies as a grey patch on the neck. sheet: as drawn. Says how many dots.
+pub fn cut_off(mut views: Vec<View>, sheet: image.Image) -> u64 {
+    let (w, h, across) = (sheet.w.to_u64(), sheet.h.to_u64(), views.len() / 2)
+    let (cw, ch) = (w / across, h / 2)
+    let sockets = marked(sheet)
+    let flat: Vec<bool> = Vec.filled(w * h, false)
+    for k in 0..views.len() {
+        let v: view View = views[k]
+        for y in 3..ch - 3 { for x in 3..cw - 3 {
+            if v.d[y * v.w + x] > -2.0 { continue }
+            let i = (k / across * ch + y) * w + k % across * cw + x
+            // painted hide is never this even: all of five by five dots within a hair of each other
+            let apart = 0i32
+            for c in 0u64..3 {
+                let (lo, hi) = (255i32, 0i32)
+                for q in 0u64..25 { let one = sheet.pixels[(i + q / 5 * w + q % 5 - 2 * w - 2) * 4 + c].to_i32(); lo = std.num.min(lo, one); hi = std.num.max(hi, one) }
+                apart += hi - lo
+            }
+            flat[i] = apart < 30 && !sockets[i]
+        } }
+    }
+    let many = 0u64
+    for k in 0..views.len() {
+        let (left, top) = (k % across * cw, k / across * ch)
+        for q in patches(flat, w, left, top, left + cw, top + ch) {
+            if q.many * 250 < cw * ch { continue }
+            many += q.many
+            if views[k].bare.len() == 0 { views[k].bare = Vec.filled(views[k].d.len(), false) }
+            // its dots, and the line round them
+            for y in q.y0..=q.y1 { for x in q.x0..=q.x1 {
+                if !flat[y * w + x] { continue }
+                for dy in 0u64..11 { for dx in 0u64..11 {
+                    let (a, b) = (x + dx, y + dy)
+                    if a < left + 5 || b < top + 5 || a - 5 >= left + cw || b - 5 >= top + ch { continue }
+                    views[k].bare[(b - 5 - top) * views[k].w + a - 5 - left] = true
+                } }
+            } }
+        }
+    }
+    many
+}
+
+/// Where a profile that looks to the left has its eye and the tip of its muzzle, in dots of its cell.
+@derive(Copy)
+priv struct Muzzle { eye: math.Vec2, tip: math.Vec2 }
+/// The same read from the other profile, as it would lie in the first.
+priv fn mirrored(m: Made, sheet: image.Image) -> Option<Muzzle> {
+    let (a, b) = (m.cams[2], m.cams[6])
+    let .Some(q) = muzzle(m.views[6], sheet, 6) else { return .None }
+    .Some(Muzzle { eye: a.other_way(b, q.eye), tip: a.other_way(b, q.tip) })
+}
+priv fn Cam.other_way(a: Cam, b: Cam, p: math.Vec2) -> math.Vec2 { math.Vec2.new(a.cx - (p.x - b.cx) * a.s / b.s, a.cy + (p.y - b.cy) * a.s / b.s) }
+/// k: the side of the sheet, 2 looks to the left of the picture, 6 to the right.
+priv fn muzzle(v: View, sheet: image.Image, k: u64) -> Option<Muzzle> {
+    let across = sheet.w.to_u64() / v.w
+    if across < 3 { return .None }
+    let (left, top) = (k % across * v.w, k / across * v.h)
+    let eyes = patches(marked(sheet), sheet.w.to_u64(), left, top, left + v.w, top + v.h)
+    if eyes.is_empty() { return .None }
+    let e = eyes[0]
+    for q in eyes { if q.many > e.many { e = q } }
+    let eye = math.Vec2.new((e.x0 + e.x1).to_f32() * 0.5 - left.to_f32(), (e.y0 + e.y1).to_f32() * 0.5 - top.to_f32())
+    // counted from the side it looks to
+    if k != 2 { eye.x = (v.w - 1).to_f32() - eye.x }
+    // what is farthest ahead below the eye, not an antler over it
+    let tip = math.Vec2.new(v.w.to_f32(), 0.0)
+    let (sum, many) = (0.0f32, 0.0f32)
+    for y in eye.y.to_u64()..v.h {
+        for x in 0..eye.x.to_u64() {
+            if v.d[y * v.w + if k == 2 { x } else { v.w - 1 - x }] >= 0.0 { continue }
+            // no farther down than it is ahead: that would be the chest or a foot
+            if (y.to_f32() - eye.y) > (eye.x - x.to_f32()) * 1.6 { break }
+            if x.to_f32() < tip.x - 0.5 { tip.x = x.to_f32(); sum = 0.0; many = 0.0 }
+            if x.to_f32() < tip.x + 1.5 { sum += y.to_f32(); many += 1.0 }
+            break
+        }
+    }
+    if many == 0.0 { return .None }
+    tip.y = sum / many
+    if k != 2 { eye.x = (v.w - 1).to_f32() - eye.x; tip.x = (v.w - 1).to_f32() - tip.x }
+    if tip.distance(eye) < 12.0 { .None } else { .Some(Muzzle { eye, tip }) }
+}
+
+/// The column of the middle between both eyes, seen from the front.
+priv fn midst(v: View, sheet: image.Image) -> Option<f32> {
+    let eyes = patches(marked(sheet), sheet.w.to_u64(), 0, 0, v.w, v.h)
+    if eyes.len() != 2 { return .None }
+    .Some((eyes[0].x0 + eyes[0].x1 + eyes[1].x0 + eyes[1].x1).to_f32() * 0.25)
+}
+
+/// Where in the body's picture the part's lies best. where: its left edge from, to, its top from, to. The lowest quarter of the part, its cut neck, doesn't count.
+priv fn found_in(body: View, part: View, sizes: Vec<f32>, where: (f32, f32, f32, f32), px0: f32, py0: f32, pace: u64) -> Overlay needs { std.tasks.Tasks } {
+    let (_, px1, _, py1) = part.reach()
+    let end = py0 + (py1 - py0) * 0.75
+    let tries: Vec<Overlay> = [Overlay { size: s, x: 0.0, y: 0.0, alike: -1.0 } for s in sizes]
+    std.tasks.par_for_chunks_mut(mut tries.view_of_mut(), 1, { (_i: u64, mut out: [Overlay]) -> () =>
+        let l = out[0]
+        let (w, h) = (((px1 - px0) * l.size).to_u64() + 1, ((end - py0) * l.size).to_u64() + 1)
+        // a few thousand spots say enough
+        let every = std.num.max(std.f32.sqrt((w * h).to_f32() / 2500.0).to_u64(), 1)
+        let (at, light): (Vec<(u64, u64, bool)>, Vec<f32>) = ([], [])
+        let (mean, inside): (f32, f32) = (0.0, 0.0)
+        let y = 0u64
+        while y < h {
+            let x = 0u64
+            while x < w {
+                let (sum, many): (f32, f32) = (0.0, 0.0)
+                for v in 0u64..4 { for u in 0u64..4 {
+                    let (c, r) = (px0 + (x.to_f32() + (u.to_f32() + 0.5) / 4.0) / l.size, py0 + (y.to_f32() + (v.to_f32() + 0.5) / 4.0) / l.size)
+                    if r >= end || c >= px1 { continue }
+                    let i = r.to_u64() * part.w + c.to_u64()
+                    if part.d[i] < 0.0 { sum += part.light[i]; many += 1.0 }
+                } }
+                // the backdrop round the head counts too: there the body may have nothing in front of the face
+                if many >= 12.0 { at.push((x, y, true)); light.push(sum / many); mean += sum / many; inside += 1.0 } else if many < 1.0 && x * 2 < w { at.push((x, y, false)); light.push(0.0) }
+                x += every
+            }
+            y += every
+        }
+        if inside < 60.0 { return }
+        mean /= inside
+        let own: f32 = 0.0
+        for k in 0..at.len() { if at[k].2 { light[k] -= mean; own += light[k] * light[k] } }
+        let top = where.2.max(0.0).to_u64()
+        while top.to_f32() <= where.3 {
+            let left = where.0.max(0.0).to_u64()
+            while left.to_f32() <= where.1 {
+                if top + h < body.h && left + w < body.w {
+                    let (sum, squares, both, miss, bare): (f32, f32, f32, f32, f32) = (0.0, 0.0, 0.0, 0.0, 0.0)
+                    for k in 0..at.len() {
+                        let i = (top + at[k].1) * body.w + left + at[k].0
+                        if (body.d[i] < 0.0) != at[k].2 { miss += 1.0 }
+                        if !at[k].2 { continue }
+                        if body.d[i] >= 0.0 { bare += 1.0 }
+                        let v = if body.d[i] < 0.0 { body.light[i] } else { mean }
+                        sum += v
+                        squares += v * v
+                        both += v * light[k]
+                    }
+                    let spread = squares - sum * sum / inside
+                    // it lies on the figure, not on the backdrop
+                    let alike = if bare > inside * 0.12 { -1.0f32 } else { both / std.f32.sqrt((spread.max(own * 0.02) * own).max(0.0000001)) - 2.0 * miss / at.len().to_f32() }
+                    if alike > out[0].alike { out[0] = Overlay { size: l.size, x: left.to_f32() - px0 * l.size, y: top.to_f32() - py0 * l.size, alike } }
+                }
+                left += pace
+            }
+            top += pace
+        }
+    })
+    let best = tries[0]
+    for t in tries { if t.alike > best.alike { best = t } }
+    best
+}
+
+/// The stretches of a row on which something is drawn.
+priv fn View.runs(v: View, y: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let from = v.w
+    for x in 0..v.w + 1 {
+        let on = x < v.w && v.d[y * v.w + x] < 0.0
+        if on && from == v.w { from = x }
+        if !on && from < v.w { if x - from > 1 { out.push((from, x)) }; from = v.w }
+    }
+    out
+}
+
+/// One leg in one outline, side: in a profile, where a tail may stand on the ground behind the hind foot. For each row, from the ground up, its middle and half its width, as long as it stands by itself.
+priv fn View.leg(v: View, foot: f32, high: f32, last: bool, side: bool) -> Vec<Option<(f32, f32)>> {
+    let out: Vec<Option<(f32, f32)>> = Vec.filled(v.h, .None)
+    let y = std.f32.min(foot - high * 0.03, v.h.to_f32() - 1.0).max(0.0).to_u64()
+    let runs = v.runs(y)
+    let most = 0u64
+    for r in runs { most = std.num.max(most, r.1 - r.0) }
+    runs.retain { r => (r.1 - r.0) * 10 > most * 3 }
+    if runs.len() < 2 { return out }
+    let now = if last { if side { runs[1] } else { runs[runs.len() - 1] } } else { runs[0] }
+    let first = y
+    let broad = 0.0f32
+    while y > 0 {
+        let next: Option<(u64, u64)> = .None
+        for r in v.runs(y) { if r.0 <= now.1 && now.0 <= r.1 { next = if next is .Some(n) { .Some((std.num.min(n.0, r.0), std.num.max(n.1, r.1))) } else { .Some(r) } } }
+        let .Some(r) = next else { break }
+        let wide = (r.1 - r.0).to_f32()
+        // where the belly or the other leg begins it is no leg any more
+        if y + 4 < first && wide > broad * 1.35 + 2.0 { break }
+        broad = if broad == 0.0 { wide } else { shapes.mix(broad, wide, 0.12) }
+        out[y] = .Some(((r.0 + r.1).to_f32() * 0.5 - 0.5, wide * 0.5))
+        now = r
+        y -= 1
+    }
+    // the foot below where it began is as there
+    for k in first + 1..v.h {
+        for r in v.runs(k) { if r.0.to_f32() <= (out[first] ?? (0.0, 0.0)).0 && (out[first] ?? (0.0, 0.0)).0 <= r.1.to_f32() { out[k] = .Some(((r.0 + r.1).to_f32() * 0.5 - 0.5, (r.1 - r.0).to_f32() * 0.5)) } }
+    }
+    // a drawn edge is ragged, a leg isn't; and its top slips into the thigh
+    let top = y
+    while top < v.h && out[top] is .None { top += 1 }
+    let (raw, by) = (out.clone(), (high * 0.012).to_u64() + 1)
+    for k in top..v.h {
+        if raw[k] is .None { continue }
+        let (mid, half, many) = (0.0f32, 0.0f32, 0.0f32)
+        for n in std.num.max(k, top + by) - by..std.num.min(k + by + 1, v.h) { if raw[n] is .Some(r) { mid += r.0; half += r.1; many += 1.0 } }
+        out[k] = .Some((mid / many, half / many * shapes.mix(0.7, 1.0, shapes.ramp(0.0, high * 0.07, (k - top).to_f32()))))
+    }
+    out
+}
+
+/// Two legs that stand across from each other fill all four outlines, so rounding the body may eat the other two. Each of the four gets at least a round leg as wide and as deep as it is drawn.
+pub fn Solid.on_fours(mut s: Solid, views: Vec<View>, cams: Vec<Cam>, high: f32) {
+    if views.len() != 8 { return }
+    let side = cams[2]
+    for ahead in [true, false] {
+        // front legs as seen from the front, hind legs as seen from behind
+        let c = if ahead { 0u64 } else { 4u64 }
+        let deep = views[2].leg(side.cy, high * side.s, !ahead, true)
+        for last in [true, false] {
+            let wide = views[c].leg(cams[c].cy, high * cams[c].s, last, false)
+            for j in 0..s.ny {
+                let y = s.spot(0, j, 0).y
+                let (a, b) = (cams[c].cy - y * cams[c].s, side.cy - y * side.s)
+                if a < 0.0 || b < 0.0 || a >= views[c].h.to_f32() || b >= views[2].h.to_f32() { continue }
+                let .Some(across) = wide[a.to_u64()] else { continue }
+                let .Some(along) = deep[b.to_u64()] else { continue }
+                let (rx, rz) = (across.1 / cams[c].s * 0.96, along.1 / side.s * 0.96)
+                for k in 0..s.nz { for i in 0..s.nx {
+                    let p = s.spot(i, j, k)
+                    let (u, w) = ((cams[c].see(p).x - across.0) / (across.1 * 0.96), (side.see(p).x - along.0) / (along.1 * 0.96))
+                    if u.abs() > 1.6 || w.abs() > 1.6 { continue }
+                    let o = (k * s.ny + j) * s.nx + i
+                    s.v[o] = std.f32.min(s.v[o], (std.f32.sqrt(u * u + w * w) - 1.0) * std.f32.min(rx, rz))
+                } }
+            }
+        }
+    }
+}
+
+/// From the front a hanging tail shows between the legs, and nothing in the pictures says that it isn't hanging under the chest: a second one then grows there.
+/// Whatever stands between two legs in the front view, apart from both, belongs behind the hind legs and is taken away in front of them. Says how many rows of it there were.
+pub fn Made.one_tail(mut m: Made) -> u64 {
+    let (front, side) = (m.views[0].clone(), m.views[2].clone())
+    let (f, s) = (m.cams[0], m.cams[2])
+    // the middle of the hind foot, a little over the ground: a tail doesn't come down so far, and if it does it is the thing behind
+    let behind: f32 = 0.0
+    for part in [0.03f32, 0.02, 0.04, 0.05] {
+        let y = (s.cy - part * m.high * s.s).to_u64()
+        if y >= side.h { continue }
+        let runs = side.runs(y)
+        if runs.len() < 2 { continue }
+        let foot = runs[1]
+        behind = (s.cx - (foot.0 + foot.1).to_f32() * 0.5) / s.s
+        break
+    }
+    if behind == 0.0 { return 0 }
+    // held out behind, no tail hangs, and what shows between the front legs is a hind leg
+    let hangs = 0u64
+    for y in (s.cy - m.high * 0.4 * s.s).max(0.0).to_u64()..(s.cy - m.high * 0.08 * s.s).max(0.0).to_u64() {
+        let runs = side.runs(y)
+        if runs.len() >= 3 && (s.cx - runs[runs.len() - 1].0.to_f32()) / s.s < behind { hangs += 1 }
+    }
+    if hangs.to_f32() < m.high * s.s * 0.03 { return 0 }
+    // for every row the stretch between the legs, in the body's own measure
+    let gaps: Vec<Option<(f32, f32)>> = Vec.filled(front.h, .None)
+    let many = 0u64
+    let top = front.h
+    for y in (f.cy - m.high * 0.45 * f.s).max(0.0).to_u64()..front.h {
+        let runs = front.runs(y)
+        if runs.len() < 3 { continue }
+        let (a, b) = (runs[0], runs[runs.len() - 1])
+        // legs on both sides and something slim between them, not a chest with a loose feather beside it
+        let (all, between) = (b.1 - a.0, 0u64)
+        for r in runs[1..runs.len() - 1] { between += r.1 - r.0 }
+        if between * 2 < all && (a.1 - a.0) * 10 > all && (b.1 - b.0) * 10 > all { gaps[y] = .Some(((a.1.to_f32() - f.cx) / f.s + 1.0, (b.0.to_f32() - f.cx) / f.s - 1.0)); many += 1; top = std.num.min(top, y) }
+    }
+    if many < 3 { return many }
+    // where the tail touches a leg in the picture the next row that is clear says how wide the gap is; and a little further up, until the belly has it
+    let reach = (m.high * 0.05 * f.s).to_u64()
+    let given = gaps.clone()
+    for y in std.num.max(top, reach) - reach..front.h {
+        if gaps[y] is .Some(_) || front.runs(y).len() == 2 { continue }
+        for k in 1..front.h {
+            if y + k < front.h && given[y + k] is .Some(g) { gaps[y] = .Some(g); break }
+            if y >= k && given[y - k] is .Some(g) { gaps[y] = .Some(g); break }
+        }
+    }
+    for j in 0..m.solid.ny {
+        let row = f.cy - f.s * (m.solid.lo.y + j.to_f32() * m.solid.step)
+        if row < 0.0 || row >= front.h.to_f32() { continue }
+        let .Some(gap) = gaps[row.to_u64()] else { continue }
+        // where the profile shows the tail apart from the hind leg, all in front of the clear stretch between them is no tail
+        let limit = behind
+        let line = s.cy - s.s * (m.solid.lo.y + j.to_f32() * m.solid.step)
+        if line >= 0.0 && line < side.h.to_f32() {
+            let runs = side.runs(line.to_u64())
+            if runs.len() >= 3 { limit = std.f32.min(limit, (s.cx - (runs[runs.len() - 2].1 + runs[runs.len() - 1].0).to_f32() * 0.5) / s.s) }
+        }
+        for k in 0..m.solid.nz { for i in 0..m.solid.nx {
+            let p = m.solid.spot(i, j, k)
+            let deep = std.f32.min(std.f32.min(p.x - gap.0, gap.1 - p.x), p.z - limit)
+            let o = (k * m.solid.ny + j) * m.solid.nx + i
+            if deep > m.solid.v[o] { m.solid.v[o] = deep }
+        } }
+    }
+    many
+}
+
+/// Whoever goes on two legs with a tail held out has two small arms before its chest. A profile shows one, in front of all else, and no straight side says that there are two: one lump grew in the middle.
+/// What stands out thin before the chest in the profile is taken away and set in twice, left and right. Says how thick such an arm is, 0 if there is none.
+pub fn Solid.two_arms(mut s: Solid, views: Vec<View>, cams: Vec<Cam>, high: f32) -> f32 {
+    if views.len() != 8 { return 0.0 }
+    let (v, c) = (views[2].clone(), cams[2])
+    let thin = high * c.s * 0.05
+    // what no ball so large fits into
+    let core = distances([if x < -thin { 1.0f32 } else { 0.0 } for x in v.d], v.w, v.h)
+    let leg = v.w
+    for y in (c.cy - high * c.s * 0.25).max(0.0).to_u64()..(c.cy - high * c.s * 0.1).max(0.0).to_u64() { if v.runs(y).len() > 0 { leg = std.num.min(leg, v.runs(y)[0].0) } }
+    let (from, to) = ((c.cy - high * c.s * 0.75).max(0.0).to_u64(), (c.cy - high * c.s * 0.25).max(0.0).to_u64())
+    let mask: Vec<f32> = Vec.filled(v.w * v.h, 0.0)
+    let seen: Vec<bool> = Vec.filled(v.w * v.h, false)
+    let arm: Vec<u64> = []
+    for y in from..to { for x in 0..leg {
+        let i = y * v.w + x
+        if seen[i] || v.d[i] >= 0.0 || core[i] < thin + 1.5 { continue }
+        let part: Vec<u64> = [i]
+        seen[i] = true
+        let n = 0u64
+        while n < part.len() {
+            let a = part[n]
+            n += 1
+            for q in [a - 1, a + 1, a - v.w, a + v.w] {
+                if q >= v.d.len() || q / v.w < from || q / v.w >= to || q % v.w >= leg || seen[q] || v.d[q] >= 0.0 || core[q] < thin + 1.5 { continue }
+                seen[q] = true
+                part.push(q)
+            }
+        }
+        if part.len() > arm.len() { arm = move part }
+    } }
+    if arm.len().to_f32() < thin * thin { return 0.0 }
+    let (thick, root, many) = (0.0f32, (0.0f32, 0.0f32), 0.0f32)
+    for i in arm {
+        mask[i] = 1.0
+        thick = thick.max(-v.d[i])
+        // where it comes out of the body
+        if core[i] < thin + 3.0 { root = (root.0 + (i % v.w).to_f32(), root.1 + (i / v.w).to_f32()); many += 1.0 }
+    }
+    if many == 0.0 { return 0.0 }
+    root = (root.0 / many, root.1 / many)
+    let shape = distances(mask, v.w, v.h)
+    // the chest of the front at that height
+    let (f, row) = (cams[0], (cams[0].cy - (c.cy - root.1) / c.s * cams[0].s).max(0.0).to_u64())
+    // and its middle, for a figure may be drawn beside the middle of its cell
+    let (wide, axis) = (0.0f32, 0.0f32)
+    if row < views[0].h { for r in views[0].runs(row) {
+        let half = (r.1 - r.0).to_f32() * 0.5 / f.s
+        if half > wide { wide = half; axis = ((r.0 + r.1).to_f32() * 0.5 - 0.5 - f.cx) / f.s }
+    } }
+    let r = thick / c.s
+    if wide < r * 2.0 { return 0.0 }
+    // from the chest on it goes back and up into the shoulder
+    let (a, b) = (c.back(root.0, root.1, 0.0), c.back(root.0, root.1, 0.0).add(math.Vec3.new(0.0, high * 0.06, -high * 0.16)))
+    for k in 0..s.nz { for j in 0..s.ny { for i in 0..s.nx {
+        let p = s.spot(i, j, k)
+        let q = c.see(p)
+        let o = (k * s.ny + j) * s.nx + i
+        if q.x < 0.0 || q.y < 0.0 || q.x >= v.w.to_f32() || q.y >= v.h.to_f32() { continue }
+        let d = shape[q.y.to_u64() * v.w + q.x.to_u64()] / c.s
+        if d < s.step * 1.5 { s.v[o] = s.v[o].max(s.step * 1.5 - d) }
+        let t = ((p.y - a.y) * (b.y - a.y) + (p.z - a.z) * (b.z - a.z)) / ((b.y - a.y) * (b.y - a.y) + (b.z - a.z) * (b.z - a.z))
+        let near = a.lerp(b, t.max(0.0).min(1.0))
+        let up = std.f32.hypot(p.y - near.y, p.z - near.z) - r
+        let e = (d.min(up) + r).max(0.0)
+        let x = (p.x - axis).abs() - wide * 0.62
+        s.v[o] = s.v[o].min(std.f32.hypot(e, x) - r)
+    } } }
+    r
+}

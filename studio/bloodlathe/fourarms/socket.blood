@@ -1,0 +1,207 @@
+/// Where a lower arm meets the ribs: a plate that lies on the body as it is, swells into a dome over the joint, and ends in a rolled rim with rivets. The arm turns inside the dome, so its inner end never shows.
+namespace fourarms
+
+const SPOKES: u64 = 56
+const RINGS: u64 = 18
+/// The trunk's triangles near a joint, before it had more arms.
+/// on: how much of each corner hangs on the lowest, the middle and the highest bone of the spine.
+struct Flank { at: Vec<[math.Vec3; 3]>, on: Vec<[math.Vec3; 3]> }
+fn flank(m: model.Model, near: math.Vec3, reach: f32) -> Flank {
+    // no arms, legs, neck or head
+    let trunk: Vec<u64> = [if b.name == "pelvis" || b.name == "spine_01" { 1 } else if b.name == "spine_02" { 2 } else if b.name == "spine_03" { 3 } else if b.name.starts_with("clavicle") || b.name == "upperarm_l" || b.name == "upperarm_r" { 4 } else { 0 } for b in m.bones]
+    let out = Flank { at: [], on: [] }
+    for p in m.parts {
+        if !p.bends { continue }
+        for t in 0..p.count / 3 {
+            let c = [std.bytes.load_u32_le(p.order, t * 12).to_u64(), std.bytes.load_u32_le(p.order, t * 12 + 4).to_u64(), std.bytes.load_u32_le(p.order, t * 12 + 8).to_u64()]
+            let q = [load3(p, c[0], 0), load3(p, c[1], 0), load3(p, c[2], 0)]
+            if q[0].distance(near) > reach { continue }
+            let share = 0u64
+            let held: [math.Vec3; 3] = [math.Vec3.ZERO; 3]
+            for n in 0u64..3 { for h in 0u64..4 {
+                let k = c[n] * model.POINT + 32 + h
+                let much = p.points[k + 4].to_u64()
+                match trunk[p.points[k].to_u64()] {
+                    1 => { held[n].x += much.to_f32() },
+                    2 => { held[n].y += much.to_f32() },
+                    3 => { held[n].z += much.to_f32() },
+                    // the hollow of the armpit belongs to the ribs, the sleeve doesn't
+                    4 => { held[n].z += much.to_f32(); continue },
+                    _ => { continue },
+                }
+                share += much
+            } }
+            if share < 230 { continue }
+            out.at.push(q)
+            out.on.push(held)
+        }
+    }
+    out
+}
+
+/// One point of the plate.
+@derive(Copy)
+struct Dot { at: math.Vec3, face: math.Vec3, u: f32, v: f32, bones: [u8; 4], shares: [u8; 4] }
+fn Dot.put(d: Dot, mut points: Vec<u8>) {
+    for x in [d.at.x, d.at.y, d.at.z, d.face.x, d.face.y, d.face.z, d.u, d.v] { four(mut points, x.to_bits()) }
+    for b in d.bones { points.push(b) }
+    for b in d.shares { points.push(b) }
+    for _k in 40u64..model.POINT { points.push(0) }
+}
+/// Shares of the three bones of the spine, in bytes that add up to 255.
+fn shared(w: math.Vec3) -> [u8; 4] {
+    let sum = (w.x + w.y + w.z).max(1.0e-6)
+    let (a, c) = ((w.x / sum * 255.0).to_u64(), (w.z / sum * 255.0).to_u64())
+    [a.to_u8(), (255 - a - c).to_u8(), c.to_u8(), 0]
+}
+fn greater(a: f32, b: f32, soft_: f32) -> f32 { let d = (soft_ - (a - b).abs()).max(0.0) / soft_; a.max(b) + d * d * soft_ * 0.25 }
+
+fn ring(j: u64, i: u64) -> u64 { j * SPOKES + i % SPOKES }
+/// Puts the plate of one side on. at: the joint. r: how thick the arm is there. spine: its three bones; the arm hangs on the middle one.
+fn socketed(mut m: model.Model, f: Flank, name: str, at: math.Vec3, side: f32, r: f32, spine: [u64; 3], s: Stuff, size: f32) {
+    // it looks outwards and back: that is where the end of an arm swung forward would show
+    let a = v(side * 0.80, 0.06, -0.60).normalize_or_zero()
+    let up = flat(math.Vec3.Y, a)
+    let along = a.cross(up)
+    let (dome, wide, lift) = (r * 1.05 + 0.003 * size, r * 1.48, 0.006 * size)
+    let many = SPOKES * RINGS
+    // how far out the body is under every point
+    let body: Vec<f32> = [-1.0e9f32 for _k in 0..many]
+    let on: Vec<math.Vec3> = [math.Vec3.Y for _k in 0..many]
+    let flat_at: Vec<(f32, f32)> = []
+    for j in 0..RINGS { for i in 0..SPOKES { let x = j.to_f32() / (RINGS - 1).to_f32() * wide; let (sn, cs) = std.f32.sin_cos(i.to_f32() / SPOKES.to_f32() * 2.0 * std.f32.PI); flat_at.push((sn * x, cs * x * (if cs < 0.0 { 0.88 } else { 0.80 }))) } }
+    for t in 0..f.at.len() {
+        let q = [f.at[t][0].sub(at), f.at[t][1].sub(at), f.at[t][2].sub(at)]
+        let (x, y) = ([q[0].dot(along), q[1].dot(along), q[2].dot(along)], [q[0].dot(up), q[1].dot(up), q[2].dot(up)])
+        let area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0])
+        if area.abs() < 1.0e-12 { continue }
+        // ribs look outwards; the underside of a sleeve looks down
+        let n = q[1].sub(q[0]).cross(q[2].sub(q[0])).normalize_or_zero()
+        if n.dot(a) < 0.15 || n.y < -0.55 { continue }
+        let (lx, hx, ly, hy) = (x[0].min(x[1]).min(x[2]), x[0].max(x[1]).max(x[2]), y[0].min(y[1]).min(y[2]), y[0].max(y[1]).max(y[2]))
+        if hx < -wide || lx > wide || hy < -wide || ly > wide { continue }
+        for k in 0..many {
+            let (px, py) = flat_at[k]
+            if px < lx || px > hx || py < ly || py > hy { continue }
+            let w1 = ((px - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (py - y[0])) / area
+            let w2 = ((x[1] - x[0]) * (py - y[0]) - (px - x[0]) * (y[1] - y[0])) / area
+            if w1 < -0.001 || w2 < -0.001 || w1 + w2 > 1.001 { continue }
+            let high = q[0].scale(1.0 - w1 - w2).add(q[1].scale(w1)).add(q[2].scale(w2)).dot(a)
+            if high > body[k] && high < dome * 1.05 { body[k] = high; on[k] = f.on[t][0].scale(1.0 - w1 - w2).add(f.on[t][1].scale(w1)).add(f.on[t][2].scale(w2)).scale(1.0 / 255.0) }
+        }
+    }
+    // where the body turns away the plate follows, but never steeper than a hand could hammer it
+    let step = wide / (RINGS - 1).to_f32()
+    let high: Vec<f32> = [0.0f32 for _k in 0..many]
+    for j in 0..RINGS { for i in 0..SPOKES {
+        let k = j * SPOKES + i
+        let far = std.f32.hypot(flat_at[k].0, flat_at[k].1)
+        let ball = if far < dome { (dome * dome - far * far).sqrt() } else { -dome * 2.0 * (far / dome - 1.0) }
+        let under = body[k] + lift
+        if j > 0 { under = under.max(high[k - SPOKES] - (if body[k] < -1.0e8 { 1.0 } else { 1.9 }) * step) }
+        // nor does it flare: what stands further out up there is the armhole
+        if j > 0 && far > dome * 0.8 { under = under.min(high[k - SPOKES] + 0.1 * step) }
+        // past the body's edge it hangs as its neighbour nearer the middle does
+        if j > 0 && body[k] < -1.0e8 { on[k] = on[k - SPOKES] }
+        high[k] = greater(under, ball, r * 0.35)
+        on[k] = on[k].lerp(math.Vec3.Y, soft(-0.25 * r, 0.25 * r, ball - under))
+    } }
+    for _n in 0u64..14 {
+        let (was, hung) = (high.clone(), on.clone())
+        for j in 1..RINGS { for i in 0..SPOKES {
+            let k = j * SPOKES + i
+            let (l, n) = (was[j * SPOKES + (i + SPOKES - 1) % SPOKES], was[j * SPOKES + (i + 1) % SPOKES])
+            let (inner, outer) = (was[k - SPOKES], if j + 1 < RINGS { was[k + SPOKES] } else { 2.0 * was[k] - was[k - SPOKES] })
+            let far = std.f32.hypot(flat_at[k].0, flat_at[k].1)
+            let least = if far < dome * 0.96 { (dome * dome - far * far).sqrt() } else { -1.0e9 }
+            high[k] = (was[k] * 0.3 + (l + n) * 0.25 + (inner + outer) * 0.10).max((body[k] + lift * 0.4).min(high[k - SPOKES] + 0.1 * step)).max(least)
+            on[k] = hung[k].scale(0.2).add(hung[j * SPOKES + (i + SPOKES - 1) % SPOKES].add(hung[j * SPOKES + (i + 1) % SPOKES]).add(hung[k - SPOKES]).add(hung[if j + 1 < RINGS { k + SPOKES } else { k }]).scale(0.2))
+        } }
+    }
+    let spots: Vec<math.Vec3> = [at.add(along.scale(flat_at[k].0)).add(up.scale(flat_at[k].1)).add(a.scale(high[k])) for k in 0..many]
+    let faces: Vec<math.Vec3> = []
+    for j in 0..RINGS { for i in 0..SPOKES {
+        if j == 0 { faces.push(a); continue }
+        let round = spots[ring(j, i + 1)].sub(spots[ring(j, i + SPOKES - 1)])
+        let out = spots[ring(std.num.min(j + 1, RINGS - 1), i)].sub(spots[ring(j - 1, i)])
+        let n = out.cross(round).normalize_or_zero()
+        faces.push(if n.dot(a) < 0.0 { n.neg() } else { n })
+    } }
+    let bones = [spine[0].to_u8(), spine[1].to_u8(), spine[2].to_u8(), 0]
+    // stiff, as a plate is: it gives a little with the hips and the upper ribs, no more
+    let held = [shared(on[k].lerp(math.Vec3.Y, 0.65)) for k in 0..many]
+    let (points, order): (Vec<u8>, Vec<u32>) = ([], [])
+    for k in 0..many { Dot { at: spots[k], face: faces[k], u: flat_at[k].0 / TILE, v: flat_at[k].1 / TILE, bones, shares: held[k] }.put(mut points) }
+    for j in 0..RINGS - 1 { for i in 0..SPOKES {
+        for t in [[ring(j, i), ring(j + 1, i), ring(j + 1, i + 1)], [ring(j, i), ring(j + 1, i + 1), ring(j, i + 1)]] { facing(mut order, spots, t, faces[t[1]]) }
+    } }
+    // under the plate the dome is a whole ball: an arm swung back would show its inner end in front
+    let round: Vec<math.Vec3> = []
+    for l in 0u64..=14 { for i in 0u64..=32 {
+        let (h, w) = std.f32.sin_cos((l.to_f32() / 14.0 - 0.5) * std.f32.PI)
+        let n = round_at(along, up, i.to_f32() / 32.0).scale(w).add(a.scale(h))
+        round.push(at.add(n.scale(dome * 0.985)))
+        Dot { at: round[round.len() - 1], face: n, u: i.to_f32() / 32.0 * 2.0, v: l.to_f32() / 14.0, bones, shares: [0, 255, 0, 0] }.put(mut points)
+    } }
+    let turned: Vec<u32> = []
+    for l in 0u64..14 { for i in 0u64..32 {
+        let p = l * 33 + i
+        for t in [[p, p + 1, p + 34], [p, p + 34, p + 33]] { facing(mut turned, round, t, round[p].add(round[p + 34]).sub(at.scale(2.0))) }
+    } }
+    for k in turned { order.push(k + many.to_u32()) }
+    plated(mut m, "${name}_plate", move points, move order, s.dye)
+
+    // the rolled rim, a second one where the dome begins, and rivets between them
+    let (metal, turns): (Vec<u8>, Vec<u32>) = ([], [])
+    let all: Vec<math.Vec3> = []
+    for (j, thick_) in [(RINGS - 1, 0.0062f32), (12u64, 0.0042)] {
+        let first = all.len()
+        for i in 0..SPOKES {
+            let k = ring(j, i)
+            let out = spots[k].sub(spots[ring(j - 1, i)]).normalize_or_zero()
+            for h in 0u64..8 {
+                let (sn, cs) = std.f32.sin_cos(h.to_f32() / 8.0 * 2.0 * std.f32.PI)
+                let n = out.scale(cs).add(faces[k].scale(sn))
+                all.push(spots[k].add(n.scale(thick_ * size)))
+                Dot { at: all[all.len() - 1], face: n, u: i.to_f32() / SPOKES.to_f32() * 3.0, v: h.to_f32() * 0.02, bones, shares: held[k] }.put(mut metal)
+            }
+        }
+        for i in 0..SPOKES { for h in 0u64..8 {
+            let (p, q) = (first + i * 8, first + (i + 1) % SPOKES * 8)
+            let o = all[p + h].sub(spots[ring(j, i)])
+            for t in [[p + h, q + h, q + (h + 1) % 8], [p + h, q + (h + 1) % 8, p + (h + 1) % 8]] { facing(mut turns, all, t, o) }
+        } }
+    }
+    for i in 0..SPOKES {
+        if i % 7 != 3 { continue }
+        let k = ring(RINGS - 4, i)
+        let (x, y) = (flat(math.Vec3.Y, faces[k]), faces[k].cross(flat(math.Vec3.Y, faces[k])))
+        let first = all.len()
+        for (tall, broad) in [(0.0f32, 0.0062f32), (0.0032, 0.0048), (0.0046, 0.0)] { for h in 0u64..8 {
+            let around = round_at(x, y, h.to_f32() / 8.0)
+            all.push(spots[k].add(around.scale(broad * size)).add(faces[k].scale(tall * size)))
+            Dot { at: all[all.len() - 1], face: around.scale(broad * 160.0).add(faces[k].scale(0.6)).normalize_or_zero(), u: 0.3 + h.to_f32() * 0.004, v: 0.4 + tall, bones, shares: held[k] }.put(mut metal)
+        } }
+        for l in 0u64..2 { for h in 0u64..8 {
+            let (p, q) = (first + l * 8 + h, first + l * 8 + (h + 1) % 8)
+            for t in [[p, q, q + 8], [p, q + 8, p + 8]] { facing(mut turns, all, t, faces[k]) }
+        } }
+    }
+    plated(mut m, "${name}_rim", move metal, move turns, s.trim)
+}
+/// A triangle the right way round.
+fn facing(mut order: Vec<u32>, at: Vec<math.Vec3>, t: [u64; 3], out: math.Vec3) {
+    let n = at[t[1]].sub(at[t[0]]).cross(at[t[2]].sub(at[t[0]]))
+    if n.length() < 1.0e-12 { return }
+    for k in (if n.dot(out) < 0.0 { [t[0], t[2], t[1]] } else { t }) { order.push(k.to_u32()) }
+}
+fn plated(mut m: model.Model, move name: str, move points: Vec<u8>, move turns: Vec<u32>, material: u64) {
+    let order: Vec<u8> = []
+    for k in turns { four(mut order, k) }
+    let (low, high) = (math.Vec3.splat(1.0e9), math.Vec3.splat(-1.0e9))
+    let p = model.Part { name, points: move points, count: turns.len(), order: move order, material, bends: true, on: .None, lies: math.Mat4.IDENTITY, low, high }
+    for i in 0..p.points.len() / model.POINT { let q = load3(p, i, 0); low = low.min(q); high = high.max(q) }
+    p.low = low
+    p.high = high
+    m.parts.push(move p)
+}

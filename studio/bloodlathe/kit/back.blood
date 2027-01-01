@@ -1,0 +1,103 @@
+/// The top of a back, which no drawing shows: a figure is drawn from all round, never from above. It gets the scales of its own flanks,
+/// mirrored in the line where the drawings stop seeing, so that colours and scales run on over that line.
+namespace kit
+
+/// The skin of the body unrolled round a line through its middle: how far out it lies and its colour. Angle 0 is straight up.
+priv struct Hide { from: f32, y: f32, rows: u64, out: Vec<f32>, tint: Vec<math.Vec3> }
+
+priv const FINE: f32 = 0.0035
+priv const TURN: f32 = 0.0055
+priv const ACROSS: u64 = 801
+
+/// Where the drawings stop seeing, and from where on nothing of them is left, in radians from straight up.
+priv const SEEN: f32 = 0.98
+priv const BLIND: f32 = 0.80
+
+priv fn place(p: math.Vec3, y: f32) -> (f32, f32) { (std.f32.hypot(p.x, p.y - y), std.f32.atan2(p.x, p.y - y)) }
+
+priv fn Hide.of(m: shapes.Mesh, tint: Vec<math.Vec3>, tall: f32) -> Hide {
+    let (lo, hi) = (m.at[0].z, m.at[0].z)
+    for p in m.at { lo = lo.min(p.z); hi = hi.max(p.z) }
+    let step = FINE * tall
+    let rows = ((hi - lo) / step).to_u64() + 2
+    let h = Hide { from: lo, y: tall * 0.56, rows: rows, out: Vec.filled(rows * ACROSS, 0.0), tint: Vec.filled(rows * ACROSS, math.Vec3.ZERO) }
+    let many: Vec<f32> = Vec.filled(rows * ACROSS, 0.0)
+    for i in 0..m.at.len() {
+        let (r, a) = place(m.at[i], h.y)
+        let u = a / TURN + (ACROSS / 2).to_f32() + 0.5
+        if u < 0.0 || u >= ACROSS.to_f32() { continue }
+        let k = ((m.at[i].z - lo) / step).to_u64() * ACROSS + u.to_u64()
+        h.out[k] += r
+        h.tint[k] = h.tint[k].add(tint[i])
+        many[k] += 1.0
+    }
+    // a cell without a point takes the mean of its neighbours
+    for _pass in 0..12 {
+        let was = many.clone()
+        for z in 1..rows - 1 { for x in 1..ACROSS - 1 {
+            let k = z * ACROSS + x
+            if was[k] > 0.0 { continue }
+            let (r, c, n) = (0.0f32, math.Vec3.ZERO, 0.0f32)
+            for j in [k - 1, k + 1, k - ACROSS, k + ACROSS] { if was[j] > 0.0 { r += h.out[j] / was[j]; c = c.add(h.tint[j].scale(1.0 / was[j])); n += 1.0 } }
+            if n > 0.0 { h.out[k] = r / n; h.tint[k] = c.scale(1.0 / n); many[k] = 1.0 }
+        } }
+    }
+    for k in 0..many.len() { if many[k] > 1.0 { h.out[k] = h.out[k] / many[k]; h.tint[k] = h.tint[k].scale(1.0 / many[k]) } }
+    move h
+}
+
+/// The same without anything finer than `far` cells.
+priv fn Hide.calm(h: Hide, far: u64) -> Hide {
+    let now = Hide { from: h.from, y: h.y, rows: h.rows, out: h.out.clone(), tint: h.tint.clone() }
+    for way in 0u64..4 {
+        let (lines, long, over, next) = if way % 2 == 0 { (h.rows, ACROSS, ACROSS, 1u64) } else { (ACROSS, h.rows, 1u64, ACROSS) }
+        let (r, c): (Vec<f32>, Vec<math.Vec3>) = (now.out.clone(), now.tint.clone())
+        for l in 0..lines {
+            let (sum, all, n) = (0.0f32, math.Vec3.ZERO, 0.0f32)
+            for i in 0..long + far {
+                if i < long { let k = l * over + i * next; sum += r[k]; all = all.add(c[k]); n += 1.0 }
+                if i > 2 * far { let k = l * over + (i - 2 * far - 1) * next; sum -= r[k]; all = all.sub(c[k]); n -= 1.0 }
+                if i >= far { let k = l * over + (i - far) * next; now.out[k] = sum / n; now.tint[k] = all.scale(1.0 / n) }
+            }
+        }
+    }
+    move now
+}
+
+priv fn Hide.at(h: Hide, z: f32, a: f32, tall: f32) -> (f32, math.Vec3) {
+    let u = (a / TURN + (ACROSS / 2).to_f32()).max(0.0).min((ACROSS - 2).to_f32())
+    let v = ((z - h.from) / (FINE * tall) - 0.5).max(0.0).min((h.rows - 2).to_f32())
+    let (i, j) = (u.to_u64(), v.to_u64())
+    let (s, t) = (u - i.to_f32(), v - j.to_f32())
+    let k = j * ACROSS + i
+    let q = k + ACROSS
+    (shapes.mix(shapes.mix(h.out[k], h.out[k + 1], s), shapes.mix(h.out[q], h.out[q + 1], s), t), h.tint[k].lerp(h.tint[k + 1], s).lerp(h.tint[q].lerp(h.tint[q + 1], s), t))
+}
+
+/// The scales of the flanks laid over the back: only what is finer than a hand goes over, so the back keeps its form and its own light and dark.
+pub fn backed(mut m: shapes.Mesh, mut tint: Vec<math.Vec3>, tall: f32) {
+    let h = Hide.of(m, tint, tall)
+    let calm = h.calm(9)
+    let wide = h.calm(20)
+    let ups = m.ups()
+    for i in 0..m.at.len() {
+        let p = m.at[i]
+        let (r, a) = place(p, h.y)
+        let much = (1.0 - shapes.ramp(BLIND, SEEN, a.abs())) * shapes.ramp(0.25, 0.5, ups[i].y)
+        if much <= 0.0 || p.y < h.y { continue }
+        // where the body ends and falls away there is no back any more
+        let (fore, _f) = calm.at(p.z + 0.04 * tall, a, tall)
+        let (aft, _g) = calm.at(p.z - 0.04 * tall, a, tall)
+        much *= 1.0 - shapes.ramp(0.35, 0.75, (fore - aft).abs() / (0.08 * tall))
+        let from = (2.0 * SEEN - a.abs()) * (if a < 0.0 { -1.0f32 } else { 1.0 })
+        let (fine, hue) = h.at(p.z, from, tall)
+        let (even, _c) = calm.at(p.z, from, tall)
+        let (own, _d) = calm.at(p.z, a, tall)
+        let (_r, there) = wide.at(p.z, from, tall)
+        let (_s, here) = wide.at(p.z, a, tall)
+        let lit_ = math.Vec3.new(hue.x * here.x / there.x.max(0.004), hue.y * here.y / there.y.max(0.004), hue.z * here.z / there.z.max(0.004)).min(math.Vec3.ONE)
+        let to = shapes.mix(r, own + (fine - even).max(-0.012 * tall).min(0.012 * tall), much)
+        if r > 0.001 { m.at[i] = math.Vec3.new(p.x * to / r, h.y + (p.y - h.y) * to / r, p.z) }
+        tint[i] = tint[i].lerp(lit_, much)
+    }
+}

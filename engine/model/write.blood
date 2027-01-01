@@ -1,0 +1,173 @@
+/// Writes a model back into a .glb file, so what is made in Blood opens anywhere: in Bloodshot, and in this engine again.
+namespace model
+
+priv struct Out { bin: std.bytes.Bytes, views: Vec<str>, lists: Vec<str> }
+
+priv fn Out.list(mut o: Out, from: u64, count: u64, kind: u64, sort: str, more: str) -> u64 {
+    while o.bin.len() % 4 != 0 { o.bin.push_byte(0) }
+    let id = o.lists.len()
+    let view_id = o.views.len()
+    o.views.push("{\"buffer\":0,\"byteOffset\":$from,\"byteLength\":${o.bin.len() - from}}")
+    o.lists.push("{\"bufferView\":$view_id,\"componentType\":$kind,\"count\":$count,\"type\":\"$sort\"$more}")
+    id
+}
+priv fn put(mut o: Out, values: [f32]) { for v in values { o.bin.push_u32_le(v.to_bits()) } }
+/// Is there anything where a point keeps its place on a drawing?
+priv fn told(points: [u8]) -> bool {
+    for i in 0..points.len() / POINT { for k in 40u64..52 { if points[i * POINT + k] != 0 { return true } } }
+    false
+}
+priv fn commas(list: [str]) -> str {
+    let out = ""
+    for i in 0..list.len() {
+        if i > 0 { out.push(",") }
+        out.push(list[i])
+    }
+    out
+}
+priv fn sixteen(m: math.Mat4) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for c in [m.x_axis, m.y_axis, m.z_axis, m.w_axis] { for v in [c.x, c.y, c.z, c.w] { out.push(v) } }
+    out
+}
+priv fn triple(p: math.Vec3) -> str { "[${p.x},${p.y},${p.z}]" }
+priv fn four_of(q: math.Quat) -> [f32; 4] { [q.x, q.y, q.z, q.w] }
+
+/// Everything a model holds, pictures and all. What only a sheet of drawings needs (`painted`) isn't written yet and is refused.
+pub fn Model.write(m: Model) -> Vec<u8> fails { Bad } {
+    for s in m.materials { if s.painted.len() > 0 { fail Bad { why: "writing a sheet of drawings (${s.name}) isn't built yet" } } }
+    let o = Out { bin: std.bytes.Bytes.new(), views: [], lists: [] }
+    let nodes: Vec<str> = []
+    let top: Vec<str> = []
+    for i in 0..m.bones.len() {
+        let b: view Bone = m.bones[i]
+        let below: Vec<str> = []
+        for k in 0..m.bones.len() { if m.bones[k].up == .Some(i) { below.push("$k") } }
+        for k in 0..m.parts.len() { if !m.parts[k].bends && m.parts[k].on == .Some(i) { below.push("${m.bones.len() + k}") } }
+        if b.up is .None { top.push("$i") }
+        let q = b.rest.turn
+        let hangs = if below.is_empty() { "" } else { ",\"children\":[${commas(below)}]" }
+        nodes.push("{\"name\":\"${b.name}\",\"translation\":${triple(b.rest.at)},\"rotation\":[${q.x},${q.y},${q.z},${q.w}]$hangs}")
+    }
+    let meshes: Vec<str> = []
+    for k in 0..m.parts.len() + m.worn.len() {
+        let p: view Part = if k < m.parts.len() { m.parts[k] } else { m.worn[k - m.parts.len()] }
+        let n = p.points.len() / POINT
+        let ways: Vec<str> = []
+        let coloured = n > 0 && p.points[55] == 1
+        for (key, from, wide, sort) in [("POSITION", 0u64, 12u64, "VEC3"), ("NORMAL", 12, 12, "VEC3"), ("TEXCOORD_0", 24, 8, "VEC2"), ("JOINTS_0", 32, 4, "VEC4"), ("WEIGHTS_0", 36, 4, "VEC4"), (if coloured { "COLOR_0" } else { "_ART" }, 40, 12, "VEC3")] {
+            if !p.bends && (key == "JOINTS_0" || key == "WEIGHTS_0") { continue }
+            // most models have nothing there
+            if key == "_ART" && !told(p.points) { continue }
+            let start = o.bin.len()
+            for i in 0..n { o.bin.push_bytes(p.points[i * POINT + from..i * POINT + from + wide]) }
+            let more = if key == "POSITION" { ",\"min\":${triple(p.low)},\"max\":${triple(p.high)}" } else if key == "WEIGHTS_0" { ",\"normalized\":true" } else { "" }
+            let id = o.list(start, n, if wide == 4 { 5121 } else { 5126 }, sort, more)
+            ways.push("\"$key\":$id")
+        }
+        if p.coat.len() == n && n > 0 {
+            let start = o.bin.len()
+            for v in p.coat { put(mut o, [v.x, v.y, v.z]) }
+            let id = o.list(start, n, 5126, "VEC3", "")
+            ways.push("\"_COAT\":$id")
+        }
+        if p.hold.len() == n && n > 0 {
+            let start = o.bin.len()
+            put(mut o, p.hold)
+            let id = o.list(start, n, 5126, "SCALAR", "")
+            ways.push("\"_HOLD\":$id")
+        }
+        let start = o.bin.len()
+        let short = n < 65536
+        if short { for i in 0..p.count { o.bin.push_u16_le(std.bytes.load_u32_le(p.order, i * 4).to_u16()) } } else { o.bin.push_bytes(p.order) }
+        let order = o.list(start, p.count, if short { 5123 } else { 5125 }, "SCALAR", "")
+        meshes.push("{\"name\":\"${p.name}\",\"primitives\":[{\"attributes\":{${commas(ways)}},\"indices\":$order,\"material\":${p.material}}]}")
+        let at = nodes.len()
+        if p.bends {
+            nodes.push("{\"name\":\"${p.name}\",\"mesh\":$k,\"skin\":0}")
+            top.push("$at")
+        } else {
+            // Bloodshot accepts bare mesh nodes. Omit the redundant identity matrix.
+            let values = sixteen(p.lies)
+            let identity = sixteen(math.Mat4.IDENTITY)
+            let placed = false
+            for i in 0..16 { if values[i] != identity[i] { placed = true } }
+            let pose = if placed { ",\"matrix\":[${commas([ "$v" for v in values ])}]" } else { "" }
+            nodes.push("{\"name\":\"${p.name}\",\"mesh\":$k$pose}")
+            if p.on is .None { top.push("$at") }
+        }
+    }
+    let skins = ""
+    if m.bones.len() > 0 {
+        let start = o.bin.len()
+        for b in m.bones { put(mut o, sixteen(b.undo)) }
+        let undo = o.list(start, m.bones.len(), 5126, "MAT4", "")
+        skins = ",\"skins\":[{\"inverseBindMatrices\":$undo,\"joints\":[${commas([ "$i" for i in 0..m.bones.len() ])}]}]"
+    }
+    let stuff: Vec<str> = []
+    for s in m.materials {
+        let c = s.colour
+        let more = ""
+        let colour = ""
+        if s.picture is .Some(k) { colour.push(",\"baseColorTexture\":{\"index\":$k}") }
+        if s.surface is .Some(k) {
+            colour.push(",\"metallicRoughnessTexture\":{\"index\":$k}")
+            if s.shuts { more.push(",\"occlusionTexture\":{\"index\":$k}") }
+        }
+        if s.normal is .Some(k) { more.push(",\"normalTexture\":{\"index\":$k,\"scale\":${s.bumps}}") }
+        if s.glow_picture is .Some(k) { more.push(",\"emissiveTexture\":{\"index\":$k}") }
+        if s.cut > 0.0 { more.push(",\"alphaMode\":\"MASK\",\"alphaCutoff\":${s.cut}") }
+        let (i, t) = (s.skin_colour, s.thin_colour)
+        if s.clear > 0.0 { more.push(",\"alphaMode\":\"BLEND\"") }
+        let map = if s.skin_picture is .Some(k) { ",\"skin_map\":{\"index\":$k}" } else { "" }
+        if s.skin > 0.0 || s.thin > 0.0 || s.clear > 0.0 || map.len() > 0 { more.push(",\"extras\":{\"skin\":${s.skin},\"skin_colour\":[${i[0]},${i[1]},${i[2]}],\"thin\":${s.thin},\"thin_colour\":[${t[0]},${t[1]},${t[2]}],\"clear\":${s.clear}$map}") }
+        stuff.push("{\"name\":\"${s.name}\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[${c[0]},${c[1]},${c[2]},${c[3]}],\"metallicFactor\":${s.metal},\"roughnessFactor\":${s.rough}$colour},\"emissiveFactor\":[${s.glow[0]},${s.glow[1]},${s.glow[2]}]$more}")
+    }
+    let images: Vec<str> = []
+    for p in m.pictures {
+        while o.bin.len() % 4 != 0 { o.bin.push_byte(0) }
+        let kind = if p.len() > 3 && p[0] == 137 { "png" } else if p.len() > 3 && p[0] == 255 { "jpeg" } else { "webp" }
+        images.push("{\"bufferView\":${o.views.len()},\"mimeType\":\"image/$kind\"}")
+        o.views.push("{\"buffer\":0,\"byteOffset\":${o.bin.len()},\"byteLength\":${p.len()}}")
+        o.bin.push_bytes(p)
+        while o.bin.len() % 4 != 0 { o.bin.push_byte(0) }
+    }
+    let paint = if images.is_empty() { "" } else { ",\"images\":[${commas(images)}],\"textures\":[${commas([ "{\"source\":$i}" for i in 0..images.len() ])}]" }
+    let moves: Vec<str> = []
+    for v in m.moves {
+        let ways: Vec<str> = []
+        let runs: Vec<str> = []
+        for t in v.tracks {
+            // a track of sizes is read as an empty one: nothing here changes size
+            if t.turns.is_empty() && t.places.is_empty() { continue }
+            let start = o.bin.len()
+            put(mut o, t.times)
+            let times = o.list(start, t.times.len(), 5126, "SCALAR", ",\"min\":[${t.times[0]}],\"max\":[${t.times[t.times.len() - 1]}]")
+            start = o.bin.len()
+            let turns = t.turns.len() > 0
+            if turns { for q in t.turns { put(mut o, four_of(q)) } } else { for p in t.places { put(mut o, [p.x, p.y, p.z]) } }
+            let values = o.list(start, t.times.len(), 5126, if turns { "VEC4" } else { "VEC3" }, "")
+            ways.push("{\"sampler\":${runs.len()},\"target\":{\"node\":${t.bone},\"path\":\"${if turns { "rotation" } else { "translation" }}\"}}")
+            runs.push("{\"input\":$times,\"output\":$values}")
+        }
+        let path = if v.path.is_empty() { "" } else { ",\"path\":[${commas([ "[$t,${p.x},${p.y},${p.z}]" for (t, p) in v.path ])}]" }
+        if !v.hits.is_empty() { path.push(",\"hits\":[${commas([ "$h" for h in v.hits ])}]") }
+        moves.push("{\"name\":\"${v.name}\",\"extras\":{\"loop\":${v.loops},\"hit\":${v.hit}$path},\"channels\":[${commas(ways)}],\"samplers\":[${commas(runs)}]}")
+    }
+    let dance = if moves.is_empty() { "" } else { ",\"animations\":[${commas(moves)}]" }
+    let fights = if m.attack is .Some(a) { ",\"extras\":{\"attack\":${a.told()}}" } else { "" }
+    let size = o.bin.len()
+    let json = "{\"asset\":{\"version\":\"2.0\",\"generator\":\"made in Blood\"},\"scene\":0,\"scenes\":[{\"nodes\":[${commas(top)}]$fights}],\"nodes\":[${commas(nodes)}],\"meshes\":[${commas(meshes)}]$skins,\"materials\":[${commas(stuff)}]$paint$dance,\"accessors\":[${commas(o.lists)}],\"bufferViews\":[${commas(o.views)}],\"buffers\":[{\"byteLength\":$size}]}"
+    while json.len() % 4 != 0 { json.push(" ") }
+    let out = std.bytes.Bytes.with_capacity(size + json.len() + 28)
+    out.push_u32_le(0x46546c67)
+    out.push_u32_le(2)
+    out.push_u32_le((size + json.len() + 28).to_u32())
+    out.push_u32_le(json.len().to_u32())
+    out.push_u32_le(0x4e4f534a)
+    out.push_str(json)
+    out.push_u32_le(size.to_u32())
+    out.push_u32_le(0x004e4942)
+    out.push_bytes(o.bin)
+    std.bytes.Bytes.into_vec(move out)
+}

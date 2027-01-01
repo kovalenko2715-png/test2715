@@ -1,0 +1,50 @@
+namespace spin
+
+/// Four bars in each of two rows; the first runs over its cell's edge.
+priv fn bars(long: u64) -> image.Image {
+    let dots: Vec<u8> = Vec.with_capacity(800 * 400 * 4)
+    for y in 0..400u64 {
+        for x in 0..800u64 {
+            let u = x % 200
+            let on = y % 200 > 90 && y % 200 < 110 && ((u > 60 && u < 140) || (y < 200 && x > 20 && x < long))
+            for c in 0..3u64 { dots.push(if on { 200 } else if c == 2 { 80 } else { 56 }) }
+            dots.push(255)
+        }
+    }
+    image.Image { w: 800, h: 400, pixels: move dots }
+}
+
+test "a sheet whose figures stay in their cells is left alone" {
+    assert cuts_of(bars(190)) is .None
+}
+
+test "an arm over the edge goes back to its own figure" {
+    let p = bars(215)
+    let .Some(c) = cuts_of(p) else { assert false; return }
+    let q = relaid(p, c, p.w)
+    assert q.w == q.h * 2
+    assert cuts_of(q) is .None
+    // the second figure has nothing of the first
+    let size = c.size
+    assert q.pixels[(size / 2 * size * 4 + size + 6) * 4] < 100
+}
+
+test "a forearm that begins above the middle goes to the lower row" {
+    let p = bars(190)
+    for y in 192..290u64 { for x in 90..110u64 { p.pixels[(y * 800 + x) * 4] = 230 } }
+    let .Some(c) = cuts_of(p) else { assert false; return }
+    assert c.mid < 193
+    assert cuts_of(relaid(p, c, p.w)) is .None
+}
+
+priv fn feet(x: f32) -> Vec<math.Vec3> { [math.Vec3.new(x - 10.0, 0.0, 0.0), math.Vec3.new(x + 10.0, 1.0, 0.0), math.Vec3.new(90.0, 80.0, 0.0)] }
+
+test "a body drawn far beside the middle of its cell is moved there, one a little beside it stays" {
+    assert off_middle(feet(5.0), 100.0) == 5.0
+    assert off_middle(feet(2.0), 100.0) == 0.0
+}
+
+test "a front drawn beside the middle of its cell reaches farther to one side" {
+    let v = View { w: 100, h: 1, d: [if i >= 20 && i <= 90 { -1.0f32 } else { 1.0f32 } for i in 0..100u64], light: [] }
+    assert tips_of(v, Cam { yaw: 0.0, cx: 50.0, cy: 0.0 }) == (40.0, 30.0)
+}

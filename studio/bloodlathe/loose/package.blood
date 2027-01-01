@@ -1,0 +1,15 @@
+/// loose: hoses, tongues, rings, glass, boxes and hair on a finished body, all told in one file, and the bones they swing on.
+Package {
+    name: "loose"
+    version: "0.1.0"
+    entry: "loose.main"
+    deps: [
+        Dep { name: "shapes", source: .Path { path: "../shapes" } },
+        Dep { name: "model", source: .Path { path: "../../../engine/model" }, caps: [.Fs] },
+        Dep { name: "moves", source: .Path { path: "../../../engine/play/moves" }, caps: [.Fs] },
+        Dep { name: "spin", source: .Path { path: "../spin" }, caps: [.Fs] },
+        Dep { name: "math", source: .Blood },
+        Dep { name: "image", source: .Blood },
+    ]
+    ffi: .Some { value: Ffi { symbols: [], macos: Link { c_sources: ["older_clang.c"] } } }
+}

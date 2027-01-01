@@ -1,0 +1,90 @@
+/// How large a machine's head is and where it sits, read from the drawings alone: its own large front view is laid over the front of the body, smaller and smaller, until the two pictures agree.
+/// `seated` compares skins, and that goes wrong where the small head on the body lost its aerials and hides between high shoulders: the gold mech's came out a quarter too large.
+namespace spin
+
+/// The part's dots are `size` times as large on the body, its column and row nought fall on x and y there. alike: 1 if the pictures agree in full, 0 if not at all.
+@derive(Copy)
+pub struct Overlay { pub size: f32, pub x: f32, pub y: f32, pub alike: f32 }
+
+/// Both are fronts. The lowest fifth of the part, its neck, doesn't count.
+pub fn laid_over(body: View, part: View) -> Overlay needs { std.tasks.Tasks } {
+    let (px0, px1, py0, py1) = part.reach()
+    let (bx0, bx1, by0, by1) = body.reach()
+    let mid = body.middle(by0, by1)
+    let end = py0 + (py1 - py0) * 0.8
+    // half the head of a giant up to a third of a dwarf's whole height
+    let tries: Vec<Overlay> = [Overlay { size: (by1 - by0) * 0.07 / (py1 - py0) * std.f32.exp(i.to_f32() * 0.04), x: 0.0, y: 0.0, alike: -1.0 } for i in 0u64..40]
+    std.tasks.par_for_chunks_mut(mut tries.view_of_mut(), 1, { (_i: u64, mut out: [Overlay]) -> () =>
+        let l = out[0]
+        // the large picture as it would look so small: the mean of the dots that fall on one
+        let (w, h) = (((px1 - px0) * l.size).to_u64() + 1, ((end - py0) * l.size).to_u64() + 1)
+        let (at, light): (Vec<(u64, u64)>, Vec<f32>) = ([], [])
+        let mean: f32 = 0.0
+        for y in 0..h { for x in 0..w {
+            let (sum, many): (f32, f32) = (0.0, 0.0)
+            for v in 0u64..5 { for u in 0u64..5 {
+                let (c, r) = (px0 + (x.to_f32() + (u.to_f32() + 0.5) / 5.0) / l.size, py0 + (y.to_f32() + (v.to_f32() + 0.5) / 5.0) / l.size)
+                if r >= end || c >= px1 { continue }
+                let i = r.to_u64() * part.w + c.to_u64()
+                if part.d[i] < 0.0 { sum += part.light[i]; many += 1.0 }
+            } }
+            if many < 15.0 { continue }
+            at.push((x, y))
+            light.push(sum / many)
+            mean += sum / many
+        } }
+        if at.len() < 60 { return }
+        mean /= light.len().to_f32()
+        let own: f32 = 0.0
+        for v in mut light { v -= mean; own += v * v }
+        let wide = l.size * (px1 - px0)
+        let aside = (by1 - by0) * 0.06
+        let (x0, x1) = ((mid - wide * 0.5 - aside).max(0.0).to_u64(), (mid - wide * 0.5 + aside).max(0.0).to_u64())
+        for top in by0.to_u64()..(by0 + (by1 - by0) * 0.25).to_u64() { for left in x0..x1 + 1 {
+            if top + h >= body.h || left + w >= body.w { continue }
+            let (sum, squares, both): (f32, f32, f32) = (0.0, 0.0, 0.0)
+            for k in 0..at.len() {
+                let v = body.light[(top + at[k].1) * body.w + left + at[k].0]
+                sum += v
+                squares += v * v
+                both += v * light[k]
+            }
+            let spread = squares - sum * sum / at.len().to_f32()
+            let alike = both / std.f32.sqrt((spread * own).max(0.0000001))
+            if alike > out[0].alike { out[0] = Overlay { size: l.size, x: left.to_f32() - px0 * l.size, y: top.to_f32() - py0 * l.size, alike } }
+        } }
+    })
+    let best = tries[0]
+    for t in tries { if t.alike > best.alike { best = t } }
+    best
+}
+
+/// The first and last column and row on which something is drawn.
+pub fn View.reach(v: View) -> (f32, f32, f32, f32) {
+    let (x0, x1, y0, y1) = (v.w, 0u64, v.h, 0u64)
+    for i in 0..v.d.len() {
+        if v.d[i] >= 0.0 { continue }
+        x0 = std.num.min(x0, i % v.w)
+        x1 = std.num.max(x1, i % v.w + 1)
+        y0 = std.num.min(y0, i / v.w)
+        y1 = std.num.max(y1, i / v.w + 1)
+    }
+    (x0.to_f32(), x1.to_f32(), y0.to_f32(), y1.to_f32())
+}
+
+/// Halfway between left and right of the trunk: the row where the figure is thinnest is no arm.
+priv fn View.middle(v: View, y0: f32, y1: f32) -> f32 {
+    let (least, mid) = (v.w.to_f32(), v.w.to_f32() * 0.5)
+    for y in (y0 + (y1 - y0) * 0.3).to_u64()..(y0 + (y1 - y0) * 0.6).to_u64() {
+        let (a, b) = (v.w, 0u64)
+        for x in 0..v.w { if v.d[y * v.w + x] < 0.0 { a = std.num.min(a, x); b = x } }
+        if b > a && (b - a).to_f32() < least { least = (b - a).to_f32(); mid = (a + b).to_f32() * 0.5 }
+    }
+    mid
+}
+
+/// The same as a seat: size, side and height are what the pictures say, how far forward it sits is left to `seated`.
+pub fn Overlay.seat(l: Overlay, body: Cam, part: Cam) -> Seat {
+    Seat { at: math.Vec3.new((l.x + part.cx * l.size - body.cx) / body.s, (body.cy - l.y - part.cy * l.size) / body.s, 0.0), size: l.size * part.s / body.s,
+        x: math.Vec3.new(1.0, 0.0, 0.0), y: math.Vec3.new(0.0, 1.0, 0.0), z: math.Vec3.new(0.0, 0.0, 1.0) }
+}

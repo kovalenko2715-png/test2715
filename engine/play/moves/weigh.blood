@@ -1,0 +1,127 @@
+/// What a body weighs where, taken from its skin alone: the room inside it is filled with dots, and each goes to the bone that moves the
+/// nearest skin. One even density; a guess, and good enough to balance by.
+namespace moves
+
+@derive(Copy)
+priv struct Corner { x: f32, y: f32, z: f32, bone: u64 }
+@derive(Copy)
+priv struct Hit { y: f32, down: bool }
+
+pub fn weigh(m: model.Model, kilos: f64) -> Weight fails { Bad } {
+    let skin: Vec<Corner> = []
+    let order: Vec<u64> = []
+    for p in m.parts {
+        if !p.bends { continue }
+        let first = skin.len()
+        for i in 0..p.points.len() / model.POINT {
+            let k = i * model.POINT
+            let best = 0u64
+            for e in 1u64..4 { if p.points[k + 36 + e] > p.points[k + 36 + best] { best = e } }
+            skin.push(Corner { x: real(p.points, k), y: real(p.points, k + 4), z: real(p.points, k + 8), bone: p.points[k + 32 + best].to_u64() })
+        }
+        for i in 0..p.order.len() / 4 { order.push(first + std.bytes.load_u32_le(p.order, i * 4).to_u64()) }
+    }
+    if order.is_empty() { fail Bad { why: "it has no skin to weigh" } }
+    let low = math.Vec3.splat(1.0e9)
+    let high = math.Vec3.splat(-1.0e9)
+    for c in skin {
+        let v = math.Vec3.new(c.x, c.y, c.z)
+        low = low.min(v)
+        high = high.max(v)
+    }
+    let size = high.sub(low)
+    // about seventy dots along its longest side
+    let step = size.x.max(size.y).max(size.z) / 70.0
+    if step <= 0.0 { fail Bad { why: "its skin is flat" } }
+    let wide_ = (size.x / step).to_u64() + 1
+    let deep = (size.z / step).to_u64() + 1
+    let hits: Vec<Vec<Hit>> = [Vec<Hit>.new() for _ in 0..wide_ * deep]
+    // dots stand a little off the grid of round numbers, where edges like to lie
+    let x0 = low.x + step * 0.4871
+    let z0 = low.z + step * 0.5137
+    for t in 0..order.len() / 3 {
+        let a: view Corner = skin[order[t * 3]]
+        let b: view Corner = skin[order[t * 3 + 1]]
+        let c: view Corner = skin[order[t * 3 + 2]]
+        let area = (b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z)
+        if area.abs() < 1.0e-12 { continue }
+        let i0 = ((a.x.min(b.x).min(c.x) - x0) / step).ceil().max(0.0).to_u64()
+        let i1 = ((a.x.max(b.x).max(c.x) - x0) / step).floor()
+        let j0 = ((a.z.min(b.z).min(c.z) - z0) / step).ceil().max(0.0).to_u64()
+        let j1 = ((a.z.max(b.z).max(c.z) - z0) / step).floor()
+        if i1 < 0.0 || j1 < 0.0 { continue }
+        for i in i0..least(i1.to_u64() + 1, wide_) {
+            for j in j0..least(j1.to_u64() + 1, deep) {
+                let x = x0 + step * i.to_f32()
+                let z = z0 + step * j.to_f32()
+                let v = ((x - a.x) * (c.z - a.z) - (c.x - a.x) * (z - a.z)) / area
+                let w = ((b.x - a.x) * (z - a.z) - (x - a.x) * (b.z - a.z)) / area
+                if v < 0.0 || w < 0.0 || v + w > 1.0 { continue }
+                hits[i * deep + j].push(Hit { y: a.y + v * (b.y - a.y) + w * (c.y - a.y), down: area > 0.0 })
+            }
+        }
+    }
+    // a few thousand points of the skin are enough to say whose flesh a dot is
+    let hop = skin.len() / 4000 + 1
+    let bones = m.bones.len()
+    let mass: Vec<f64> = Vec.filled(bones, 0.0)
+    let sum: Vec<Triple> = Vec.filled(bones, Triple {})
+    let dots: Vec<(u64, Triple)> = []
+    for i in 0..wide_ {
+        for j in 0..deep {
+            let h = hits[i * deep + j].clone()
+            h.sort_by({ a, b => if a.y < b.y { .Less } else if a.y > b.y { .Greater } else { .Equal } })
+            let ends = 0i64
+            for q in h { ends += if q.down { 1 } else { -1 } }
+            // a hole in the skin above or below: leave this line out
+            if ends != 0 { continue }
+            let inside = 0i64
+            for k in 0..h.len() {
+                if inside != 0 {
+                    let n = ((h[k].y - low.y) / step + 0.5).floor().max(0.0).to_u64()
+                    let from = ((h[k - 1].y - low.y) / step + 0.5).floor().max(0.0).to_u64()
+                    for e in from..n {
+                        let at = math.Vec3.new(x0 + step * i.to_f32(), low.y + step * (e.to_f32() + 0.5), z0 + step * j.to_f32())
+                        let near: f32 = 1.0e9
+                        let whose = 0u64
+                        let s = 0u64
+                        while s < skin.len() {
+                            let c: view Corner = skin[s]
+                            let d = (c.x - at.x) * (c.x - at.x) + (c.y - at.y) * (c.y - at.y) + (c.z - at.z) * (c.z - at.z)
+                            if d < near {
+                                near = d
+                                whose = c.bone
+                            }
+                            s += hop
+                        }
+                        mass[whose] += 1.0
+                        sum[whose] = sum[whose].add(wide(at))
+                        dots.push((whose, wide(at)))
+                    }
+                }
+                inside += if h[k].down { 1 } else { -1 }
+            }
+        }
+    }
+    if dots.len() < 200 { fail Bad { why: "its skin doesn't close round a body: give it a body file" } }
+    let one = kilos / dots.len().to_f64()
+    let rest = resting(m)
+    let out = Weight { mass: [], centre: [], inertia: Vec.filled(bones, [0.0f64, 0.0, 0.0, 0.0, 0.0, 0.0]) }
+    let mid: Vec<Triple> = []
+    for b in 0..bones {
+        let at = wide(rest[b].w_axis.truncate())
+        let c = if mass[b] > 0.0 { sum[b].scale(1.0 / mass[b]) } else { at }
+        mid.push(c)
+        let d = c.sub(at)
+        out.centre.push(math.Vec3.new(d.x.to_f32(), d.y.to_f32(), d.z.to_f32()))
+        out.mass.push(mass[b] * one)
+    }
+    for (b, p) in dots {
+        let d = p.sub(mid[b])
+        let h = out.inertia[b]
+        out.inertia[b] = [h[0] + one * (d.y * d.y + d.z * d.z), h[1] + one * (d.x * d.x + d.z * d.z), h[2] + one * (d.x * d.x + d.y * d.y), h[3] - one * d.x * d.y, h[4] - one * d.x * d.z, h[5] - one * d.y * d.z]
+    }
+    out
+}
+priv fn least(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
+priv fn real(b: Vec<u8>, at: u64) -> f32 { std.f32.from_bits(std.bytes.load_u32_le(b, at)) }

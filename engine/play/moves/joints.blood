@@ -1,0 +1,323 @@
+/// Which way the joints of a body on two legs may go. One rule for everybody and everywhere: falling bodies are held to it, and a finished figure is checked by it.
+///
+///     for b in f.beyond(now) { b.name, b.degrees }       what of this pose no joint could do; empty if all is well
+///
+/// Knees and elbows bend one way only. Which way that is follows the thigh and the upper arm, as in a person: an arm that hangs bends forwards, one stretched
+/// ahead bends upwards or in front of the chest, one held up bends back over the head. Hips, shoulders, trunk and neck reach so far and no farther.
+/// The limits are what our 252 recorded human moves do, looked at ten times a second on 29 December 2026: 99 of 100 of those poses lie within them.
+namespace moves
+
+/// How far a joint is past its limit.
+pub struct Beyond { pub name: str, pub degrees: f32 }
+/// Does it bend the wrong way, or does it only lean or reach farther than a person could? A creature may do that.
+pub fn Beyond.bends(b: Beyond) -> bool { b.name.contains("knee") || b.name.contains("elbow") || b.name.contains("wrist") || b.name.contains("ankle") }
+
+/// A bend this small may go any way: a stretched knee isn't quite straight.
+priv const SLACK: f32 = 8.0
+/// Knees: how far they fold, and how far to either side the hip may turn their way. Elbows: the same, round the middle between up and in front of the chest.
+priv const KNEE_GOES: (f32, f32) = (158.0, 60.0)
+priv const ELBOW_GOES: (f32, f32, f32) = (145.0, 80.0, 35.0)
+priv const THIGH_MID: math.Vec3 = math.Vec3.new(0.0, -0.70710678, 0.70710678)
+priv const DOWN_TO_MID: math.Quat = math.Quat.from_xyzw(-0.38268343, 0.0, 0.0, 0.92387953)
+/// Hips and shoulders: the middle of where they reach on the left, and how far from it.
+priv const HIP: (math.Vec3, f32) = (math.Vec3.new(0.25, -0.72, 0.65), 95.0)
+priv const SHOULDER: (math.Vec3, f32) = (math.Vec3.new(0.64, -0.43, 0.64), 95.0)
+/// Trunk and neck: how far they lean, and how far they turn. Somebody who strikes with all their might bends farther than one who is limp.
+priv const TRUNK: (f32, f32) = (95.0, 80.0)
+priv const NECK: (f32, f32) = (65.0, 85.0)
+priv const LIMP_TRUNK: (f32, f32) = (70.0, 40.0)
+priv const LIMP_NECK: (f32, f32) = (50.0, 65.0)
+priv const WRIST: f32 = 90.0
+priv const ANKLE: f32 = 80.0
+
+fn degrees_of(x: f32) -> f32 { x * 360.0 / std.f32.TAU }
+fn angle_of(x: f32) -> f32 { x * std.f32.TAU / 360.0 }
+fn spread(a: math.Vec3, b: math.Vec3) -> f32 { degrees_of(std.f32.atan2(a.cross(b).length(), a.dot(b))) }
+
+/// The nearest way to `is` that lies no more than `most` degrees from `mid`, and how far off it was.
+fn cone(is: math.Vec3, mid: math.Vec3, most: f32) -> (math.Vec3, f32) {
+    if is.dot(mid) >= std.f32.cos(angle_of(most)) { return (is, 0.0) }
+    let over = spread(mid, is) - most
+    if over <= 0.0 { return (is, 0.0) }
+    let about = mid.cross(is).normalize_or_zero()
+    (math.Quat.from_axis_angle(about, angle_of(most)).mul_vec3(mid), over)
+}
+
+/// The nearest way a shin or a forearm can go. upper, lower: which way both parts go, seen from the hips or the chest. left: 1 or -1.
+fn hinge(upper: math.Vec3, lower: math.Vec3, knee: bool, left: f32) -> (math.Vec3, f32) {
+    // the bend seen from the part above, as it is when that hangs down or is stretched ahead
+    let from = if knee { math.Vec3.NEG_Y } else { math.Vec3.Z }
+    // a thigh goes there by way of the middle of its reach: straight from hanging down to high up, the shortest way tips over
+    let carry = if knee { math.Quat.from_rotation_arc(THIGH_MID, upper).mul(DOWN_TO_MID) } else { math.Quat.from_rotation_arc(from, upper) }
+    let e = carry.conjugate().mul_vec3(lower)
+    let (most, half, turn) = if knee { (KNEE_GOES.0, KNEE_GOES.1, 0.0f32) } else { (ELBOW_GOES.0, ELBOW_GOES.1, ELBOW_GOES.2) }
+    // knees: 0 is backwards, and grows outwards. Elbows: 0 is up, and grows in front of the chest
+    let (ahead, beside) = if knee { (-e.z, e.x * left) } else { (e.y, -e.x * left) }
+    // nearly always all is well, and this says so without working out an angle
+    let straight = e.dot(from)
+    let middle = angle_of(turn)
+    if straight >= std.f32.cos(angle_of(SLACK)) { return (lower, 0.0) }
+    if straight >= std.f32.cos(angle_of(most)) && ahead * std.f32.cos(middle) + beside * std.f32.sin(middle) >= std.f32.cos(angle_of(half)) * (ahead * ahead + beside * beside).sqrt() { return (lower, 0.0) }
+    let bend = spread(from, e)
+    let way = degrees_of(std.f32.atan2(beside, ahead)) - turn
+    if way > 180.0 { way -= 360.0 }
+    if way < -180.0 { way += 360.0 }
+    let (goes, much) = (way, bend.min(most))
+    if way.abs() > half {
+        // to the edge, or straight if it bent the wrong way altogether
+        goes = if way > 0.0 { half } else { -half }
+        much = (much * std.f32.cos(angle_of(way - goes))).max(SLACK)
+    }
+    if goes == way && much == bend { return (lower, 0.0) }
+    let a = angle_of(goes + turn)
+    let out = std.f32.sin(angle_of(much))
+    let (x, y) = (std.f32.cos(a) * out, std.f32.sin(a) * out)
+    let on = std.f32.cos(angle_of(much))
+    let to = carry.mul_vec3(if knee { math.Vec3.new(y * left, -on, -x) } else { math.Vec3.new(-y * left, x, on) })
+    (to, spread(to, lower))
+}
+
+/// How far `q` turns about `axis`, in degrees, whatever else it does.
+fn about(q: math.Quat, axis: math.Vec3) -> f32 {
+    let a = degrees_of(2.0 * std.f32.atan2(math.Vec3.new(q.x, q.y, q.z).dot(axis), q.w))
+    if a > 180.0 { a - 360.0 } else if a < -180.0 { a + 360.0 } else { a }
+}
+
+fn side_of(v: math.Vec3, left: f32) -> math.Vec3 { math.Vec3.new(v.x * left, v.y, v.z).normalize_or_zero() }
+fn hip(way: math.Vec3, left: f32) -> (math.Vec3, f32) { cone(way, side_of(HIP.0, left), HIP.1) }
+fn shoulder(way: math.Vec3, left: f32) -> (math.Vec3, f32) { cone(way, side_of(SHOULDER.0, left), SHOULDER.1) }
+/// What brings the chest back over the hips, or the head over the chest, as a turn seen from the part below. j: how the upper part is turned against the lower.
+fn unlean(j: math.Quat, neck: bool) -> math.Quat { unleaned(j, if neck { LIMP_NECK } else { LIMP_TRUNK }) }
+priv fn unleaned(j: math.Quat, most: (f32, f32)) -> math.Quat {
+    let (lean, turn) = most
+    let up = j.mul_vec3(math.Vec3.Y)
+    if up.y >= std.f32.cos(angle_of(lean)) && j.y.abs() <= std.f32.tan(angle_of(turn * 0.5)) * j.w.abs() { return math.Quat.IDENTITY }
+    let (to, _) = cone(up, math.Vec3.Y, lean)
+    let back = math.Quat.from_rotation_arc(up, to)
+    // what is left of the turn about its own length, once the lean is taken out
+    let spun = math.Quat.from_rotation_arc(math.Vec3.Y, to).conjugate().mul(back).mul(j)
+    let much = about(spun, math.Vec3.Y)
+    let over = much - much.max(-turn).min(turn)
+    math.Quat.from_axis_angle(to, angle_of(-over)).mul(back)
+}
+
+/// How a bone is turned from the way it stands at rest, in the body's own space.
+fn Frame.turned_by(f: Frame, now: Vec<model.Stand>, bone: u64) -> math.Quat { f.joint(now, bone).turn.mul(f.turn[bone].conjugate()).normalize_or_identity() }
+
+/// Which way a foot or a hand points at rest.
+priv fn Frame.end_of(f: Frame, s: u64, knee: bool) -> math.Vec3 { (if knee { f.at[f.toes[s]].sub(f.at[f.foot[s]]) } else { f.at[f.hand[s]].sub(f.at[f.fore[s]]) }).normalize_or_zero() }
+
+/// Every joint of this pose that is past its limit, and by how much. Works for any proportions: it asks where the joints are, not how the bones are turned.
+pub fn Frame.beyond(f: Frame, now: Vec<model.Stand>) -> Vec<Beyond> { f.beyond_by(now, f.carriers()) }
+/// The bones the limits look at, and all they hang from: a parent always comes before its child.
+priv fn Frame.carriers(f: Frame) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for end in [f.head, f.hand[0], f.hand[1], f.foot[0], f.foot[1], f.chest] {
+        let chain: Vec<u64> = [end]
+        let i = end
+        while f.up[i] != i { i = f.up[i]; chain.push(i) }
+        for k in 0..chain.len() { let b = chain[chain.len() - 1 - k]; if !out.any({ o => o == b }) { out.push(b) } }
+    }
+    out
+}
+priv fn Frame.turned_from(f: Frame, turn: math.Quat, bone: u64) -> math.Quat { turn.mul(f.turn[bone].conjugate()).normalize_or_identity() }
+priv fn Frame.beyond_by(f: Frame, now: Vec<model.Stand>, carriers: Vec<u64>) -> Vec<Beyond> {
+    let out: Vec<Beyond> = []
+    // where each of them stands, worked out once
+    let spot = [model.Stand {}; 96]
+    for b in carriers {
+        let up = f.up[b]
+        spot[b] = now[b]
+        if up != b { spot[b].at = spot[up].at.add(spot[up].turn.mul_vec3(now[b].at)); spot[b].turn = spot[up].turn.mul(now[b].turn) }
+    }
+    let hips = f.turned_from(spot[f.hips].turn, f.hips)
+    let chest = f.turned_from(spot[f.chest].turn, f.chest)
+    let head = f.turned_from(spot[f.head].turn, f.head)
+    for (name, below, above, neck) in [("trunk", hips, chest, false), ("neck", chest, head, true)] {
+        let j = below.conjugate().mul(above)
+        let (lean, turn) = if neck { NECK } else { TRUNK }
+        let over = (spread(math.Vec3.Y, j.mul_vec3(math.Vec3.Y)) - lean).max(about(j, math.Vec3.Y).abs() - turn)
+        if over > 0.0 { out.push(Beyond { name: name.clone(), degrees: over }) }
+    }
+    for s in 0u64..2 {
+        let (left, word) = if s == 0 { (1.0f32, "left") } else { (-1.0f32, "right") }
+        for knee in [true, false] {
+            let back = (if knee { hips } else { chest }).conjugate()
+            let (a, b, c) = if knee { (f.thigh[s], f.shin[s], f.foot[s]) } else { (f.arm[s], f.fore[s], f.hand[s]) }
+            let (p, q, r) = (spot[a].at, spot[b].at, spot[c].at)
+            let upper = back.mul_vec3(q.sub(p)).normalize_or_zero()
+            let lower = back.mul_vec3(r.sub(q)).normalize_or_zero()
+            let (_, off) = if knee { hip(upper, left) } else { shoulder(upper, left) }
+            if off > 0.0 { out.push(Beyond { name: "$word ${if knee { "hip" } else { "shoulder" }}", degrees: off }) }
+            let (_, bent) = hinge(upper, lower, knee, left)
+            if bent > 0.0 { out.push(Beyond { name: "$word ${if knee { "knee" } else { "elbow" }}", degrees: bent }) }
+            let j = f.turned_from(spot[b].turn, b).conjugate().mul(f.turned_from(spot[c].turn, c))
+            let end = f.end_of(s, knee)
+            let far = spread(end, j.mul_vec3(end)) - (if knee { ANKLE } else { WRIST })
+            if far > 0.0 { out.push(Beyond { name: "$word ${if knee { "ankle" } else { "wrist" }}", degrees: far }) }
+        }
+    }
+    out
+}
+
+/// Turns `bone` by `by`, in the body's own space, with all that hangs from it.
+fn Frame.turns(f: Frame, mut now: Vec<model.Stand>, bone: u64, by: math.Quat) {
+    let is = f.joint(now, bone).turn
+    let up = is.mul(now[bone].turn.conjugate())
+    now[bone].turn = up.conjugate().mul(by).mul(is).normalize_or_identity()
+}
+
+priv fn fits(upper: math.Vec3, lower: math.Vec3, knee: bool, left: f32, roots: bool) -> bool {
+    let (u, l) = (upper.normalize_or_zero(), lower.normalize_or_zero())
+    hinge(u, l, knee, left).1 <= 0.0 && (!roots || (if knee { hip(u, left) } else { shoulder(u, left) }).1 <= 0.0)
+}
+priv fn turns_fit(axis: math.Vec3, degrees: f32, upper: math.Vec3, lower: math.Vec3, knee: bool, left: f32, roots: bool) -> bool {
+    let q = math.Quat.from_axis_angle(axis, angle_of(degrees))
+    fits(q.mul_vec3(upper), q.mul_vec3(lower), knee, left, roots)
+}
+/// A knee that points the wrong way can often be turned the right way round without moving the foot: the leg swivels about the line from hip to ankle. The smallest such turn, if one
+/// is needed and one will do. The same for elbows.
+priv fn swivel(upper: math.Vec3, lower: math.Vec3, knee: bool, left: f32, roots: bool) -> Option<math.Quat> {
+    if fits(upper, lower, knee, left, roots) { return .None }
+    let axis = upper.add(lower).normalize_or_zero()
+    for k in 1u64..37 {
+        for side in [1.0f32, -1.0] {
+            let (no, yes) = ((k - 1).to_f32() * 5.0, k.to_f32() * 5.0)
+            if !turns_fit(axis, side * yes, upper, lower, knee, left, roots) { continue }
+            for _ in 0u64..5 { let mid = (no + yes) * 0.5; if turns_fit(axis, side * mid, upper, lower, knee, left, roots) { yes = mid } else { no = mid } }
+            return .Some(math.Quat.from_axis_angle(axis, angle_of(side * yes)))
+        }
+    }
+    .None
+}
+
+/// Brings every joint of a pose back to its limit. A pose that is well stays as it is. For what is mixed or carried over from another body: two poses that are both
+/// possible can have an impossible one between them.
+pub fn Frame.ease(f: Frame, mut now: Vec<model.Stand>) { f.eased(mut now, true) }
+/// The same, with hips and shoulders held or left as they are.
+fn Frame.eased(f: Frame, mut now: Vec<model.Stand>, roots: bool) {
+    f.upright(mut now)
+    f.limbs(mut now, roots)
+}
+priv fn Frame.upright(f: Frame, mut now: Vec<model.Stand>) {
+    for neck in [false, true] {
+        let (a, b) = if neck { (f.chest, f.head) } else { (f.hips, f.chest) }
+        let below = f.turned_by(now, a)
+        let fix = unleaned(below.conjugate().mul(f.turned_by(now, b)), if neck { NECK } else { TRUNK })
+        if fix.w.abs() < 0.9999999 { f.turns(mut now, b, below.mul(fix).mul(below.conjugate())) }
+    }
+}
+priv fn Frame.limbs(f: Frame, mut now: Vec<model.Stand>, roots: bool) {
+    for s in 0u64..2 {
+        let left = if s == 0 { 1.0f32 } else { -1.0 }
+        for knee in [true, false] {
+            let sees = f.turned_by(now, if knee { f.hips } else { f.chest })
+            let back = sees.conjugate()
+            let (a, b, c) = if knee { (f.thigh[s], f.shin[s], f.foot[s]) } else { (f.arm[s], f.fore[s], f.hand[s]) }
+            // where the three joints are; looked up again only when something was turned
+            let (ja, jb, jc) = (f.joint(now, a), f.joint(now, b), f.joint(now, c))
+            if swivel(back.mul_vec3(jb.at.sub(ja.at)), back.mul_vec3(jc.at.sub(jb.at)), knee, left, roots) is .Some(q) {
+                // hand and foot stay where they are, and as they lie
+                f.turns(mut now, a, sees.mul(q).mul(back))
+                now[c].turn = f.joint(now, b).turn.conjugate().mul(jc.turn).normalize_or_identity()
+                jb = f.joint(now, b)
+                jc = f.joint(now, c)
+            }
+            let upper = back.mul_vec3(jb.at.sub(ja.at)).normalize_or_zero()
+            let (to, off) = if !roots { (upper, 0.0f32) } else if knee { hip(upper, left) } else { shoulder(upper, left) }
+            if off > 0.0 {
+                f.turns(mut now, a, sees.mul(math.Quat.from_rotation_arc(upper, to)).mul(back))
+                jb = f.joint(now, b)
+                jc = f.joint(now, c)
+            }
+            let lower = back.mul_vec3(jc.at.sub(jb.at)).normalize_or_zero()
+            let (goes, bent) = hinge(to, lower, knee, left)
+            if bent > 0.0 {
+                f.turns(mut now, b, sees.mul(math.Quat.from_rotation_arc(lower, goes)).mul(back))
+                jb = f.joint(now, b)
+                jc = f.joint(now, c)
+            }
+            let on = f.turned_from(jb.turn, b)
+            let end = f.end_of(s, knee)
+            let points = on.conjugate().mul(f.turned_from(jc.turn, c)).mul_vec3(end)
+            let (may, far) = cone(points, end, if knee { ANKLE } else { WRIST })
+            if far > 0.0 { f.turns(mut now, c, on.mul(math.Quat.from_rotation_arc(points, may)).mul(on.conjugate())) }
+        }
+    }
+}
+
+/// The bones a limit can turn.
+priv fn Frame.limited(f: Frame) -> [u64; 14] { [f.chest, f.head, f.arm[0], f.arm[1], f.fore[0], f.fore[1], f.thigh[0], f.thigh[1], f.shin[0], f.shin[1], f.hand[0], f.hand[1], f.foot[0], f.foot[1]] }
+fn turned_at(rest: Vec<model.Stand>, tracks: Vec<model.Track>, t: f32, mut is: Vec<model.Stand>) {
+    is.clear()
+    for s in rest { is.push(s) }
+    for k in tracks {
+        let (a, z, u) = k.when(t)
+        if k.turns.len() > 0 { is[k.bone].turn = k.turns[a].slerp(k.turns[z], u) }
+    }
+}
+/// The worst a move does to any joint that bends, or to one that leans or reaches, looked at sixty times a second: which, how far past its limit, and when. Nothing if all of it is well.
+pub fn Frame.worst(f: Frame, rest: Vec<model.Stand>, mv: model.Move, bends: bool) -> Option<(Beyond, f32)> {
+    let out: Option<(Beyond, f32)> = .None
+    let is: Vec<model.Stand> = []
+    let (most, t) = (0.0f32, 0.0f32)
+    while t <= mv.seconds {
+        turned_at(rest, mv.tracks, t, mut is)
+        for b in f.beyond(is) { if b.bends() == bends && b.degrees > most { most = b.degrees; out = .Some((b.clone(), t)) } }
+        t += 1.0 / 60.0
+    }
+    out
+}
+/// The tracks of a finished move that have to change so that knees, elbows, wrists and ankles stay within their limits. How far a creature leans, and how far it reaches from hip and
+/// shoulder, is its maker's to say. They keep their own times, so they fit where the old ones lay.
+pub fn Frame.mend(f: Frame, rest: Vec<model.Stand>, mv: model.Move) -> Vec<model.Track> {
+    let out: Vec<model.Track> = []
+    let is: Vec<model.Stand> = []
+    let bones = f.limited()
+    for k in mv.tracks {
+        if k.turns.is_empty() || !bones.any({ b => b == k.bone }) { continue }
+        let new = k.clone()
+        let changed = false
+        for i in 0..k.times.len() {
+            turned_at(rest, mv.tracks, k.times[i], mut is)
+            let was = is[k.bone].turn
+            f.limbs(mut is, false)
+            if is[k.bone].turn.dot(was).abs() < 0.99999 { new.turns[i] = is[k.bone].turn; changed = true }
+        }
+        if changed { out.push(move new) }
+    }
+    out
+}
+/// Brings a whole recorded move within what the joints allow. A bone that never goes too far keeps its keys; one that does gets a key for every picture.
+fn Frame.right(f: Frame, rest: Vec<model.Stand>, mut tracks: Vec<model.Track>, pictures: u64) {
+    let bones = f.limited()
+    let keys: Vec<Vec<math.Quat>> = [[] for _ in bones]
+    let past = [false; 14]
+    let is: Vec<model.Stand> = []
+    let carriers = f.carriers()
+    let own: Vec<model.Track> = []
+    for k in tracks { if carriers.any({ b => b == k.bone }) { own.push(k.clone()) } }
+    // most moves are well: a look at every third picture says so
+    let well = true
+    for i in 0..pictures {
+        if i % 3 != 0 && i + 1 < pictures { continue }
+        turned_at(rest, own, i.to_f32() / 30.0, mut is)
+        if !f.beyond_by(is, carriers).is_empty() { well = false; break }
+    }
+    if well { return }
+    for i in 0..pictures {
+        turned_at(rest, own, i.to_f32() / 30.0, mut is)
+        let was = [is[b].turn for b in bones]
+        if !f.beyond_by(is, carriers).is_empty() { f.ease(mut is) }
+        for j in 0u64..14 {
+            let now = is[bones[j]].turn
+            if now.dot(was[j]).abs() < 0.99999 { past[j] = true }
+            keys[j].push(now)
+        }
+    }
+    for j in 0u64..14 {
+        if !past[j] { continue }
+        let track = model.Track { bone: bones[j], turns: keys[j].clone(), places: [], times: times(1, pictures) }
+        if tracks.find_index({ k => k.bone == bones[j] }) is .Some(at) { tracks[at] = track } else { tracks.push(track) }
+    }
+}

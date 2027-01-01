@@ -1,0 +1,97 @@
+/// Turns, softening and lag for rows of samples that go round: the last one is followed by the first.
+namespace weight
+
+/// 0 below `low`, 1 above `high`, and soft between.
+pub fn fade(x: f64, low: f64, high: f64) -> f64 {
+    let u = ((x - low) / (high - low)).max(0.0).min(1.0)
+    u * u * (3.0 - 2.0 * u)
+}
+pub fn unit(a: sinew.V) -> sinew.V { a.scale(1.0 / a.long().max(0.000000000001)) }
+pub fn mix(a: sinew.V, b: sinew.V, u: f64) -> sinew.V { a.scale(1.0 - u).add(b.scale(u)) }
+
+/// The turn that undoes this one.
+pub fn undone(m: sinew.M) -> sinew.M { sinew.M { a: sinew.v(m.a.x, m.b.x, m.c.x), b: sinew.v(m.a.y, m.b.y, m.c.y), c: sinew.v(m.a.z, m.b.z, m.c.z) } }
+
+/// About the direction of `r`, by its length in radians.
+pub fn about(r: sinew.V) -> sinew.M {
+    let angle = r.long()
+    if angle < 0.000000000001 { return sinew.STILL }
+    let k = r.scale(1.0 / angle)
+    let s = std.f64.sin(angle)
+    let c = std.f64.cos(angle)
+    sinew.M { a: swung(sinew.STILL.a, k, s, c), b: swung(sinew.STILL.b, k, s, c), c: swung(sinew.STILL.c, k, s, c) }
+}
+priv fn swung(e: sinew.V, k: sinew.V, s: f64, c: f64) -> sinew.V { e.scale(c).add(k.cross(e).scale(s)).add(k.scale(k.dot(e) * (1.0 - c))) }
+/// First about x, then y, then z, all of them axes that stand still. In degrees.
+pub fn turned(x: f64, y: f64, z: f64) -> sinew.M {
+    let k = std.f64.PI / 180.0
+    sinew.STILL.turned(2, z * k).turned(1, y * k).turned(0, x * k)
+}
+/// For the model file.
+pub fn quat(m: sinew.M) -> math.Quat {
+    // the largest of the four is found first, so that nothing is divided by a small number
+    let t = [1.0 + m.a.x - m.b.y - m.c.z, 1.0 - m.a.x + m.b.y - m.c.z, 1.0 - m.a.x - m.b.y + m.c.z, 1.0 + m.a.x + m.b.y + m.c.z]
+    let k = 0u64
+    for i in 1u64..4 { if t[i] > t[k] { k = i } }
+    let yz = m.b.z - m.c.y
+    let zx = m.c.x - m.a.z
+    let xy = m.a.y - m.b.x
+    let q = if k == 0 { [t[0], m.a.y + m.b.x, m.c.x + m.a.z, yz] }
+        else if k == 1 { [m.a.y + m.b.x, t[1], m.b.z + m.c.y, zx] }
+        else if k == 2 { [m.c.x + m.a.z, m.b.z + m.c.y, t[2], xy] }
+        else { [yz, zx, xy, t[3]] }
+    let s = 0.5 / std.f64.sqrt(t[k])
+    math.Quat.from_xyzw((q[0] * s).to_f32(), (q[1] * s).to_f32(), (q[2] * s).to_f32(), (q[3] * s).to_f32())
+}
+pub fn turn_of(q: math.Quat) -> sinew.M { sinew.M { a: wide(q.mul_vec3(math.Vec3.X)), b: wide(q.mul_vec3(math.Vec3.Y)), c: wide(q.mul_vec3(math.Vec3.Z)) } }
+pub fn wide(p: math.Vec3) -> sinew.V { sinew.v(p.x.to_f64(), p.y.to_f64(), p.z.to_f64()) }
+
+/// Softens a round. much: how far a sample spreads, in samples.
+pub fn softened(x: Vec<sinew.V>, much: f64) -> Vec<sinew.V> {
+    let n = x.len()
+    let far = (4.0 * much + 0.5).to_u64()
+    let share: Vec<f64> = []
+    let all = 0.0
+    for i in 0..far * 2 + 1 {
+        let d = (i.to_f64() - far.to_f64()) / much
+        let w = std.f64.exp(-0.5 * d * d)
+        share.push(w)
+        all += w
+    }
+    let out: Vec<sinew.V> = Vec.with_capacity(n)
+    for i in 0..n {
+        let sum = sinew.V {}
+        for k in 0..share.len() { sum = sum.add(x[(i + n * (far / n + 1) + k - far) % n].scale(share[k] / all)) }
+        out.push(sum)
+    }
+    out
+}
+/// How fast a round changes, per second. step: seconds between samples.
+pub fn speeds(x: Vec<sinew.V>, step: f64) -> Vec<sinew.V> {
+    let n = x.len()
+    [x[(i + 1) % n].sub(x[(i + n - 1) % n]).scale(0.5 / step) for i in 0..n]
+}
+
+/// What hangs loose on a body follows late and swings past: a head, ears, a tail. Run round until it repeats.
+/// quick: how eagerly it follows, per second. damp: 1 never swings past, 0.2 swings on for a while.
+pub fn lag(goal: Vec<sinew.V>, step: f64, quick: f64, damp: f64) -> Vec<sinew.V> {
+    let n = goal.len()
+    let at = goal[0]
+    let fast = sinew.V {}
+    let h = step / 8.0
+    let out: Vec<sinew.V> = Vec.filled(n, sinew.V {})
+    for _lap in 0u64..5 {
+        for i in 0..n {
+            out[i] = at
+            for _k in 0u64..8 {
+                fast = fast.add(goal[i].sub(at).scale(quick * quick * h)).sub(fast.scale(2.0 * damp * quick * h))
+                at = at.add(fast.scale(h))
+            }
+        }
+    }
+    // what is still missing at the seam is taken up in the last 0.3 s
+    let gap = out[0].sub(at)
+    let tail = 0.3 / step
+    for i in 0..n { out[i] = out[i].add(gap.scale(fade(i.to_f64(), n.to_f64() - tail, n.to_f64()))) }
+    out
+}

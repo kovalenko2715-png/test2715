@@ -1,0 +1,238 @@
+/// weight ride IN.glb RIDE.json OUT.glb: works the ride out and puts it in place of the move of that name.
+/// weight stand BODY.glb RIG.glb OUT.glb [under=BARE.glb] [joints=FILE.json] [PART=BONE ...] [humanoid.moves NAME ...]: gives a body on two legs the human rig, its rest pose and the moves named.
+/// under: the bare body of somebody dressed, for finding the joints and for moving the clothes; it isn't in OUT. PART=BONE: this part goes stiffly with that bone.
+/// joints: where the joints are, as the body was drawn. Written if the file isn't there. If it is, they are taken from it, so a new coat of paint or a few new folds don't upset the moves.
+/// plates=yes: a machine. Its plates stay flat, and only a narrow seam at each joint gives: Shares.plated in stood.blood.
+/// used=FILE.json writes down all the joints it went by, so that a slimmer model can stand on the same ones.
+/// RIG and the moves are in library/parts/humanoid: mannequin-m.glb and humanoid.moves.
+/// weight act IN.glb OUT.glb [ACT.json ...]: adds moves of its own, each told on top of one the file has: act.blood. Without any, it only does the next line.
+/// Afterwards every move in the file keeps its hands out of the body, if it stands on the shared human skeleton.
+/// weight tread IN.glb humanoid.moves OUT.glb: works the hips' height out anew in the ready-made moves of a finished file, so that its soles meet the ground: engine/play/moves/tread.blood.
+/// Everything else stays. Files made before 29 December 2026 may need it; `stand` does it by itself.
+/// weight falls FILE.glb [humanoid.moves]: throws a finished creature down from every side, trips it over a log and a crate, and says whether it gets up as it should. Ends with 2 if something is wrong: engine/play/moves/tumble.blood.
+/// weight soles FILE.glb [OUT.glb]: poses the skin of the finished file 120 times a second in every move it has, and names the worst moment of each: how deep in the floor, when, and by which bone. With OUT the hips are lifted first wherever the skin stood in the floor. Ends with 2 if one is still too deep: soles.blood.
+/// weight bends FILE.glb [OUT.glb]: does a joint bend the wrong way in any of its moves? With OUT it is put right first, and the file is written. Ends with 2 if a joint is still past its limit: engine/play/moves/joints.blood, and fingers.blood beside it.
+/// weight find BODY.glb: where its joints are. If the file has a skeleton already, how far each is from the one that is there.
+/// weight shares BODY.glb KIND shares.json: compares the body's proportions with those of its kind (human, dwarf, goblin-big ...) and says what is off: shares.blood.
+namespace weight
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { command()?; 0u8 } catch {
+            Wrong { many } => { std.sys.Stdio.eprintln("$many went wrong"); 2u8 },
+            Unknown { name } => { std.sys.Stdio.eprintln("couldn't find $name"); 1u8 },
+            moves.Bad { why } => { std.sys.Stdio.eprintln(why); 1u8 },
+            model.Bad { why } => { std.sys.Stdio.eprintln(why); 1u8 },
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("can't read or write $path"); 1u8 },
+            std.json.Bad { .. } => { std.sys.Stdio.eprintln("the ride isn't written as it should be"); 1u8 },
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("the keys don't fit together"); 1u8 },
+        }
+    }
+}
+priv fn command() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Unknown, Wrong, model.Bad, moves.Bad, std.sys.IoError, std.json.Bad, std.Malformed } {
+    let args = std.os.args()
+    if args.len() == 2 && args[0] == "find" { return find(model.read(std.sys.Fs.read(args[1])?)?)? }
+    if args.len() == 4 && args[0] == "shares" {
+        let all = std.json.decode<Vec<Kin>>(std.sys.Fs.read_text(args[3])?)?
+        let k = all.find_index { k => k.name == args[2] } ?? fail Unknown { name: args[2].clone() }
+        let f = skin(model.read(std.sys.Fs.read(args[1])?)?, 0).stands()?
+        let off = 0u64
+        for (name, much, least, most) in f.shares(all[k])? {
+            let round = (much * 10.0).round() / 10.0
+            let fits = much >= least && much <= most
+            if !fits { off += 1 }
+            std.sys.Stdio.write_out("${if fits { "  " } else { "! " }}$name $round %, ${all[k].what}: $least to $most\n")?
+        }
+        std.sys.Stdio.write_out("${if off == 0 { "built as its kind" } else { "$off measures are off" }}\n")?
+        return
+    }
+    if args.len() == 2 && args[0] == "four" {
+        let m = model.read(std.sys.Fs.read(args[1])?)?
+        let f = skin(m, 0).four(eyes_of(m))?
+        for l in f.legs { let (a, b) = (l.at(0.0), l.at(FAR)); std.sys.Stdio.write_out("leg at ${millis(a.x)} ${millis(a.z)}, up to ${millis(l.top())}, there ${millis(b.x)} ${millis(b.z)}\n")? }
+        std.sys.Stdio.write_out("back ${millis(f.tall)}, neck ${millis(f.neck.long())} from ${millis(f.neck.at[0].y)} ${millis(f.neck.at[0].z)}, eyes ${millis(f.eyes)}, tail ${if f.tail.at.is_empty() { 0.0 } else { millis(f.tail.long()) }}\n")?
+        for l in [f.neck, f.tail] { let line = "line"; for i in 0..l.at.len() { if i % 5 == 0 { line.push("  ${millis(l.at[i].y)},${millis(l.at[i].z)}:${millis(l.round[i])}") } }; std.sys.Stdio.write_out("$line\n")? }
+        for note in f.notes { std.sys.Stdio.write_out("note: $note\n")? }
+        return
+    }
+    if args.len() == 3 && args[0] == "dinosaur" {
+        std.sys.Fs.write(args[2], dinosaur(model.read(std.sys.Fs.read(args[1])?)?)?.write()?)?
+        return
+    }
+    if args.len() >= 5 && args[0] == "beast" {
+        let dress = Dress {}
+        let kilos: f64 = 0.0
+        for a in args[5..] {
+            if a == "plates=yes" { dress.plates = true }
+            if a.starts_with("kilos=") { kilos = std.num.parse_f64(a.split("=")[1])? }
+        }
+        // a fish's size is its length, that of others the height of their back
+        let (rig, size) = (model.read(std.sys.Fs.read(args[2])?)?, std.num.parse_f64(args[4])?)
+        let (m, notes) = if swims(rig) { stood_fish(model.read(std.sys.Fs.read(args[1])?)?, rig, size, dress)? } else { stood_four(model.read(std.sys.Fs.read(args[1])?)?, rig, size, dress)? }
+        for note in notes { std.sys.Stdio.write_out("note: $note\n")? }
+        if kilos > 0.0 { m.attack = .Some(if swims(m) { snaps(m, kilos.to_f32()) } else { head_first(m, kilos.to_f32()) }) }
+        std.sys.Fs.write(args[3], m.write()?)?
+        std.sys.Stdio.write_out("${m.bones.len()} bones, ${m.moves.len()} moves\n")?
+        return
+    }
+    if args.len() >= 4 && args[0] == "stand" {
+        let body = model.read(std.sys.Fs.read(args[1])?)?
+        let dress = Dress {}
+        let more: Vec<str> = []
+        let kept = ""
+        let told = ""
+        for a in args[4..] {
+            let said = a.split("=")
+            if said.len() != 2 { more.push(a.clone()); continue }
+            let (key, value) = (said[0].clone(), said[1].clone())
+            if key == "joints" { kept = value.clone(); continue }
+            if key == "plates" { dress.plates = value != "no"; continue }
+            if key == "used" { told = value.clone(); continue }
+            if key != "under" { dress.stiff.push((key, value)); continue }
+            let bare = model.read(std.sys.Fs.read(value)?)?
+            dress.under = bare.parts.len()
+            let parts: Vec<model.Part> = [p.clone() for p in bare.parts]
+            for p in body.parts { parts.push(p.clone()) }
+            body.parts = parts
+        }
+        let found = skin(body, dress.under).stands()?
+        for note in found.notes { std.sys.Stdio.write_out("note: $note\n")? }
+        if kept != "" && std.sys.Fs.exists(kept)? {
+            let far: f64 = 0.0
+            for j in std.json.decode<Vec<Kept>>(std.sys.Fs.read_text(kept)?)? {
+                let at = sinew.v(j.at[0], j.at[1], j.at[2])
+                // the slim model is too coarse to tell every finger: what it can't find itself it still gets
+                if found.joints.any({ k => k.0 == j.name }) { far = far.max(at.sub(found.place(j.name)?).long()) }
+                found.put(j.name, at)
+            }
+            std.sys.Stdio.write_out("joints from $kept; found anew the furthest would lie ${(far * 1000.0).round()} mm away\n")?
+        } else if kept != "" {
+            std.sys.write_text(kept, std.json.encode([Kept { name: j.0.clone(), at: [millis(j.1.x), millis(j.1.y), millis(j.1.z)] } for j in found.joints]))?
+        }
+        if told != "" {
+            std.sys.write_text(told, std.json.encode([Kept { name: j.0.clone(), at: [millis(j.1.x), millis(j.1.y), millis(j.1.z)] } for j in found.joints]))?
+        }
+        let whole = stood(body, found, model.read(std.sys.Fs.read(args[2])?)?, dress)?
+        for (name, share) in loose_round(whole, dress) { std.sys.Stdio.write_out("note: the skin round $name goes only ${(share * 100.0).round()} % with its bone, so it will slide out when that turns. Is the joint too high? Put it right in joints=FILE.json\n")? }
+        if more.len() > 1 {
+            let all = moves.library(std.sys.Fs.read(more[0])?, whole)?
+            for name in more[1..] { whole.moves.push(all.all[all.find(name) ?? fail Unknown { name: name.clone() }].act.clone()) }
+        }
+        std.sys.Fs.write(args[3], whole.write()?)?
+        return
+    }
+    if args.len() >= 3 && args[0] == "act" {
+        let m = model.read(std.sys.Fs.read(args[1])?)?
+        for file in args[3..] {
+            let made = std.json.decode<Act>(std.sys.Fs.read_text(file)?)?.made(m)?
+            if m.move_named(made.name) is .Some(old) { m.moves[old] = move made } else { m.moves.push(move made) }
+        }
+        // a drawn move doesn't know how fat the body is that wears it
+        let solid: Option<moves.Bulk> = try { .Some(moves.Bulk.of(m)?) } catch { moves.Bad { .. } => .None }
+        if solid is .Some(bulk) {
+            for i in 0..m.moves.len() {
+                let (clear, did) = bulk.keep_out(m, m.moves[i])
+                m.moves[i] = move clear
+                std.sys.Stdio.write_out("${m.moves[i].name}: hands ${(did.was * 1000.0).round()} mm deep in the body, now ${(did.deep * 1000.0).round()}; arms turned by up to ${(did.turned * 57.29578).round()} degrees\n")?
+            }
+        } else { std.sys.Stdio.write_out("note: not on the shared human skeleton, so its hands may go into its body\n")? }
+        std.sys.Fs.write(args[2], m.write()?)?
+        return
+    }
+    if args.len() == 4 && args[0] == "tread" {
+        let file = std.sys.Fs.read(args[1])?
+        let m = model.read(file)?
+        let hips = m.bone("pelvis") ?? fail Unknown { name: "pelvis" }
+        let all = moves.library(std.sys.Fs.read(args[2])?, m)?
+        let told: Vec<(u64, Vec<model.Track>)> = []
+        for i in 0..m.moves.len() {
+            let .Some(n) = all.find(m.moves[i].name) else { continue }
+            for t in all.all[n].act.tracks { if t.bone == hips && t.places.len() > 0 { told.push((i, [t.clone()])) } }
+        }
+        std.sys.Fs.write(args[3], model.retell(file, told)?)?
+        std.sys.Stdio.write_out("${told.len()} of ${m.moves.len()} moves have their hips' height anew\n")?
+        return
+    }
+    if args.len() >= 2 && args[0] == "bends" { return bends(args[1], if args.len() > 2 { .Some(args[2].clone()) } else { .None })? }
+    if args.len() >= 2 && args[0] == "soles" { return soles(args[1], if args.len() > 2 { .Some(args[2].clone()) } else { .None })? }
+    if args.len() >= 2 && args[0] == "falls" { return falls(model.read(std.sys.Fs.read(args[1])?)?, if args.len() > 2 { args[2].clone() } else { moves.HUMAN_MOVES.clone() })? }
+    if args.len() != 4 || args[0] != "ride" { fail Unknown { name: "that. Say: weight ride IN.glb RIDE.json OUT.glb, or: weight find BODY.glb" } }
+    let file = std.sys.Fs.read(args[1])?
+    let m = model.read(file)?
+    let ride = std.json.decode<Ride>(std.sys.Fs.read_text(args[2])?)?
+    let which = m.move_named(ride.name) ?? fail Unknown { name: ride.name.clone() }
+    let (made, gap) = ride.made(m)?
+    std.sys.Fs.write(args[3], model.retell(file, [(which, made.tracks.clone())])?)?
+    std.sys.Stdio.write_out("${ride.name}: ${made.tracks.len()} tracks, rounds meet within ${gap * 1000.0} mm\n")?
+}
+
+priv struct Wrong { many: u64 }
+/// The joint a move bends worst, fingers too.
+priv fn worst(f: moves.Frame, fingers: moves.Fingers, rest: Vec<model.Stand>, mv: model.Move) -> Option<(moves.Beyond, f32)> {
+    let (a, b) = (f.worst(rest, mv, true), fingers.worst(rest, mv))
+    let (x, y) = (if a is .Some((j, _)) { j.degrees } else { 0.0f32 }, if b is .Some((j, _)) { j.degrees } else { 0.0f32 })
+    if y > x { b } else { a }
+}
+priv fn bends(from: str, to: Option<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Wrong, model.Bad, moves.Bad, std.sys.IoError } {
+    let file = std.sys.Fs.read(from)?
+    let m = model.read(file)?
+    let f = moves.Frame.of(m, moves.Names {})?
+    let fingers = moves.Fingers.of(m, f)
+    let rest = [b.rest for b in m.bones]
+    let told: Vec<(u64, Vec<model.Track>)> = []
+    let many = 0u64
+    for i in 0..m.moves.len() {
+        let was = worst(f, fingers, rest, m.moves[i])
+        let line = m.moves[i].name.clone()
+        if was is .Some((b, t)) && b.degrees > 1.0 {
+            line.push(": ${b.name} ${b.degrees.round()} degrees past its limit at ${(t * 100.0).round() / 100.0} s")
+            if to is .Some(_) {
+                let new = f.mend(rest, m.moves[i])
+                for t in fingers.mend(m.moves[i]) { new.push(t.clone()) }
+                for t in new { for k in mut m.moves[i].tracks { if k.bone == t.bone && k.turns.len() > 0 { k.turns = t.turns.clone() } } }
+                told.push((i, move new))
+                was = worst(f, fingers, rest, m.moves[i])
+                line.push(", put right")
+            }
+        } else { line.push(": every joint within its limit") }
+        let left = if was is .Some((b, _)) { b.degrees } else { 0.0 }
+        if left > 15.0 { many += 1; line.push(", STILL ${left.round()}") }
+        if f.worst(rest, m.moves[i], false) is .Some((b, t)) && b.degrees > 10.0 { line.push(". Its ${b.name} goes ${b.degrees.round()} degrees farther than a person's at ${(t * 100.0).round() / 100.0} s: is that meant?") }
+        std.sys.Stdio.write_out("${if left > 15.0 { "WRONG" } else { "good" }}  $line\n")?
+    }
+    if to is .Some(path) { std.sys.Fs.write(path, if told.is_empty() { file } else { model.retell(file, told)? })? }
+    if many > 0 { fail Wrong { many } }
+}
+priv fn falls(m: model.Model, human: str) needs { std.sys.Fs, std.sys.Stdio } fails { Wrong, moves.Bad, std.sys.IoError } {
+    let book = moves.library(std.sys.Fs.read(human)?, m)?
+    let leg = moves.Frame.of(m, moves.Names {})?.leg
+    let stands = moves.idle(m, book)?
+    std.sys.Stdio.write_out("stands in ${stands.name}, legs ${(leg * 100.0).round()} cm\n")?
+    let many = 0u64
+    for t in moves.tumbles(m, book, stands)? {
+        let wrong = t.wrong(leg)
+        if wrong is .Some(_) { many += 1 }
+        std.sys.Stdio.write_out("${if wrong is .None { "good" } else { "WRONG" }}  ${t.what}: ${if t.fell { "falls" } else { "keeps its feet" }}, stands after ${(t.up * 10.0).round() / 10.0} s, at most ${(t.sinks * 100.0).round()} cm in the floor, joints at most ${t.bends.round()} degrees past their limits${if wrong is .Some(why) { ". But $why" } else { "" }}\n")?
+    }
+    if many > 0 { fail Wrong { many } }
+}
+
+@derive(std.Json)
+priv struct Kept { name: str, at: Vec<f64> }
+
+priv fn find(m: model.Model) needs { std.sys.Stdio } fails { Unknown, std.sys.IoError } {
+    let f = skin(m, 0).stands()?
+    let now: Vec<model.Stand> = [b.rest for b in m.bones]
+    let at: Vec<math.Mat4> = []
+    let bent: Vec<math.Mat4> = []
+    m.stand(now, mut at, mut bent)
+    for (name, p) in f.joints {
+        let known = match m.bone(name) {
+            .Some(b) => "  off ${(p.sub(wide(at[b].transform_point3(math.Vec3.ZERO))).long() / f.tall * 1000.0).round() / 10.0} %",
+            .None => "",
+        }
+        std.sys.Stdio.write_out("$name  ${millis(p.x)} ${millis(p.y)} ${millis(p.z)}$known\n")?
+    }
+    for note in f.notes { std.sys.Stdio.write_out("note: $note\n")? }
+}
+priv fn millis(x: f64) -> f64 { (x * 1000.0).round() / 1000.0 }

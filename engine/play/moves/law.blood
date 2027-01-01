@@ -1,0 +1,400 @@
+/// The law every move answers to: a body goes only where the ground pushes it. From where the bones are and what
+/// they weigh follows the push the ground would have to give, and where. `Asks.judge` says how far that is from what
+/// standing feet can do; `Asks.lawful` finds the smallest smooth change of the body that mends it.
+/// Metres, seconds, kilograms, radians; +y up, the body looks along +z. The ground is level, at y = 0.
+namespace moves
+
+pub const GRAVITY: f64 = 9.81
+
+@derive(Copy)
+pub struct Triple { pub x: f64 = 0.0, pub y: f64 = 0.0, pub z: f64 = 0.0 }
+pub fn wide(v: math.Vec3) -> Triple { Triple { x: v.x.to_f64(), y: v.y.to_f64(), z: v.z.to_f64() } }
+pub fn Triple.add(a: Triple, b: Triple) -> Triple { Triple { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+pub fn Triple.sub(a: Triple, b: Triple) -> Triple { Triple { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+pub fn Triple.scale(a: Triple, k: f64) -> Triple { Triple { x: a.x * k, y: a.y * k, z: a.z * k } }
+pub fn Triple.cross(a: Triple, b: Triple) -> Triple { Triple { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x } }
+pub fn Triple.dot(a: Triple, b: Triple) -> f64 { a.x * b.x + a.y * b.y + a.z * b.z }
+
+/// What a body weighs, bone by bone, in the order of its skeleton. centre: from the bone's joint, along the resting body's x, y and z.
+/// inertia: xx, yy, zz, xy, xz, yz about that centre; zeros count the bone as a point.
+pub struct Weight { pub mass: Vec<f64>, pub centre: Vec<math.Vec3>, pub inertia: Vec<[f64; 6]> }
+
+pub fn Weight.all(w: Weight) -> f64 {
+    let m = 0.0f64
+    for k in w.mass { m += k }
+    m
+}
+
+/// How hard the resting body is to tip forward (about x) and to roll (about z), about its own middle.
+pub fn Weight.heft(w: Weight, rest: [math.Mat4]) -> (f64, f64) {
+    let mid = w.middle(rest)
+    let tip = 0.0f64
+    let roll = 0.0f64
+    for i in 0..w.mass.len() {
+        let d = wide(rest[i].transform_point3(w.centre[i])).sub(mid)
+        tip += w.mass[i] * (d.y * d.y + d.z * d.z) + w.inertia[i][0]
+        roll += w.mass[i] * (d.x * d.x + d.y * d.y) + w.inertia[i][2]
+    }
+    (tip, roll)
+}
+
+/// The middle of the weight.
+pub fn Weight.middle(w: Weight, bones: [math.Mat4]) -> Triple {
+    let s = Triple {}
+    for i in 0..w.mass.len() { s = s.add(wide(bones[i].transform_point3(w.centre[i])).scale(w.mass[i])) }
+    s.scale(1.0 / w.all())
+}
+
+/// A standing leg pulled straight. arm: from the middle of the weight to the top of the leg; way: from there to the foot, one long; lack: metres it is short.
+@derive(Copy)
+pub struct Pull { pub arm: Triple, pub way: Triple, pub lack: f64 }
+
+/// One picture of a move: where its weight is, how it is pushed about, how its spin changes, and which spots stand on the ground (x and z).
+pub struct Asked { pub middle: Triple, pub push: Triple, pub spin: Triple, pub stands: Vec<math.Vec2>, pub pulls: Vec<Pull> }
+
+/// A whole move, seen by the law. dt: seconds from picture to picture. loops: the last picture is the first again, further on.
+pub struct Asks { pub mass: f64, pub tip: f64, pub roll: f64, pub dt: f64, pub loops: bool, pub at: Vec<Asked> }
+
+/// frames: every bone's place in each picture, evenly spaced. stands: the spots on the ground in each picture.
+pub fn Weight.asks(w: Weight, rest: [math.Mat4], frames: Vec<Vec<math.Mat4>>, stands: Vec<Vec<math.Vec2>>, dt: f64, loops: bool) -> Asks requires frames.len() > 4 && stands.len() == frames.len() {
+    let n = frames.len()
+    let bones = w.mass.len()
+    let all = w.all()
+    let (tip, roll) = w.heft(rest)
+    // two pictures more at each end: a loop goes on, any other move holds still
+    let trail = Triple {}
+    if loops { trail = w.middle(frames[n - 1]).sub(w.middle(frames[0])) }
+    let which: Vec<u64> = []
+    let shift: Vec<Triple> = []
+    for i in 0..n + 4 {
+        if i < 2 {
+            which.push(if loops { n - 3 + i } else { 0 })
+            shift.push(trail.scale(-1.0))
+        } else if i >= n + 2 {
+            which.push(if loops { i - n - 1 } else { n - 1 })
+            shift.push(trail)
+        } else {
+            which.push(i - 2)
+            shift.push(Triple {})
+        }
+    }
+    let spots: Vec<Triple> = Vec.with_capacity((n + 4) * bones)
+    let middles: Vec<Triple> = []
+    for i in 0..n + 4 {
+        let s = Triple {}
+        for b in 0..bones {
+            let p = wide(frames[which[i]][b].transform_point3(w.centre[b])).add(shift[i])
+            spots.push(p)
+            s = s.add(p.scale(w.mass[b]))
+        }
+        middles.push(s.scale(1.0 / all))
+    }
+    let whirl: Vec<Triple> = [Triple {} for _ in 0..n + 4]
+    for i in 1..n + 3 {
+        let sum = Triple {}
+        let vm = middles[i + 1].sub(middles[i - 1]).scale(0.5 / dt)
+        for b in 0..bones {
+            if w.mass[b] <= 0.0 { continue }
+            let v = spots[(i + 1) * bones + b].sub(spots[(i - 1) * bones + b]).scale(0.5 / dt)
+            sum = sum.add(spots[i * bones + b].sub(middles[i]).cross(v.sub(vm)).scale(w.mass[b]))
+            let h = w.inertia[b]
+            if h[0] + h[1] + h[2] <= 0.0 { continue }
+            let now = math.Mat3.from_mat4(frames[which[i]][b])
+            let turned = math.Mat3.from_mat4(frames[which[i + 1]][b]).mul(math.Mat3.from_mat4(frames[which[i - 1]][b]).transpose())
+            let o = math.Vec3.new(turned.y_axis.z - turned.z_axis.y, turned.z_axis.x - turned.x_axis.z, turned.x_axis.y - turned.y_axis.x)
+            let own = wide(now.transpose().mul_vec3(o)).scale(0.25 / dt)
+            let l = Triple { x: h[0] * own.x + h[3] * own.y + h[4] * own.z, y: h[3] * own.x + h[1] * own.y + h[5] * own.z, z: h[4] * own.x + h[5] * own.y + h[2] * own.z }
+            sum = sum.add(wide(now.x_axis).scale(l.x)).add(wide(now.y_axis).scale(l.y)).add(wide(now.z_axis).scale(l.z))
+        }
+        whirl[i] = sum
+    }
+    let at: Vec<Asked> = []
+    for i in 2..n + 2 {
+        let still = !loops && (i == 2 || i == n + 1)
+        let push = if still { Triple {} } else { middles[i + 1].add(middles[i - 1]).sub(middles[i].scale(2.0)).scale(1.0 / (dt * dt)) }
+        let spin = if still { Triple {} } else { whirl[i + 1].sub(whirl[i - 1]).scale(0.5 / dt) }
+        at.push(Asked { middle: middles[i], push, spin, stands: stands[i - 2].clone(), pulls: [] })
+    }
+    Asks { mass: all, tip, roll, dt, loops, at: move at }
+}
+
+/// The rim round some spots, going round one way.
+pub fn rim(spots: [math.Vec2]) -> Vec<math.Vec2> {
+    let p = spots.to_vec()
+    p.sort_by({ a, b => if a.x < b.x || (a.x == b.x && a.y < b.y) { .Less } else if a.x == b.x && a.y == b.y { .Equal } else { .Greater } })
+    if p.len() < 3 { return p }
+    let out: Vec<math.Vec2> = []
+    for pass in 0u64..2 {
+        let from = out.len()
+        for k in 0..p.len() {
+            let q = p[if pass == 0 { k } else { p.len() - 1 - k }]
+            while out.len() >= from + 2 && turns(out[out.len() - 2], out[out.len() - 1], q) <= 0.0 { out.truncate(out.len() - 1) }
+            out.push(q)
+        }
+        out.truncate(out.len() - 1)
+    }
+    if out.is_empty() { [p[0]] } else { move out }
+}
+priv fn turns(a: math.Vec2, b: math.Vec2, c: math.Vec2) -> f64 {
+    (b.x - a.x).to_f64() * (c.y - a.y).to_f64() - (b.y - a.y).to_f64() * (c.x - a.x).to_f64()
+}
+
+/// How far a spot lies outside a rim: 0 within.
+pub fn outside(rim: [math.Vec2], x: f64, z: f64) -> f64 {
+    let p = math.Vec2.new(x.to_f32(), z.to_f32())
+    let n = rim.len()
+    if n == 0 { return std.f64.INFINITY }
+    let near = std.f64.INFINITY
+    let within = n > 2
+    for i in 0..n {
+        let a = rim[i]
+        let b = rim[(i + 1) % n]
+        if n > 2 && turns(a, b, p) < 0.0 { within = false }
+        let d = b.sub(a)
+        let u = (p.sub(a).dot(d) / d.length_sq().max(0.000000000001)).max(0.0).min(1.0)
+        near = near.min(p.distance(a.add(d.scale(u))).to_f64())
+    }
+    if within { 0.0 } else { near }
+}
+
+/// From where to where the rim reaches along one axis (true: z), on the line across it at `at`, less `room` at either end.
+priv fn reach(rim: [math.Vec2], along_z: bool, at: f64, room: f64) -> (f64, f64) {
+    let least = std.f64.INFINITY
+    let most = -std.f64.INFINITY
+    for q in rim {
+        let o = (if along_z { q.x } else { q.y }).to_f64()
+        least = least.min(o)
+        most = most.max(o)
+    }
+    let line = if most - least > 0.0002 { at.max(least + 0.0001).min(most - 0.0001) } else { (least + most) * 0.5 }
+    let lo = std.f64.INFINITY
+    let hi = -std.f64.INFINITY
+    for i in 0..rim.len() {
+        let a = rim[i]
+        let b = rim[(i + 1) % rim.len()]
+        let (ao, bo, av, bv) = if along_z { (a.x.to_f64(), b.x.to_f64(), a.y.to_f64(), b.y.to_f64()) } else { (a.y.to_f64(), b.y.to_f64(), a.x.to_f64(), b.x.to_f64()) }
+        if (ao - line) * (bo - line) > 0.0 { continue }
+        if (ao - bo).abs() > 0.000000001 {
+            let v = av + (line - ao) / (bo - ao) * (bv - av)
+            lo = lo.min(v)
+            hi = hi.max(v)
+        } else {
+            lo = lo.min(av).min(bv)
+            hi = hi.max(av).max(bv)
+        }
+    }
+    if lo > hi {
+        // one spot, or a line seen end on
+        for q in rim {
+            let v = (if along_z { q.y } else { q.x }).to_f64()
+            lo = lo.min(v)
+            hi = hi.max(v)
+        }
+    }
+    let m = room.min((hi - lo) * 0.4)
+    (lo + m, hi - m)
+}
+
+/// Where the push of the ground would have to stand, for a push of `up` newtons: x and z.
+pub fn Asks.foot(a: Asks, i: u64, up: f64) -> (f64, f64) {
+    let q: view Asked = a.at[i]
+    (q.middle.x + (q.spin.z - q.middle.y * a.mass * q.push.x) / up, q.middle.z - (q.spin.x + q.middle.y * a.mass * q.push.z) / up)
+}
+
+/// What the ground would have to do for a move to be true. least and most: its push, in body weights. nowhere: seconds in which
+/// it would have to pull down a standing body, or hold one up that touches nothing. worst: metres the push would have to stand outside the feet,
+/// in the worst twentieth of the time. share: how much of the time that is more than 5 cm.
+@derive(Copy, Show, std.Json)
+pub struct Verdict { pub least: f64, pub most: f64, pub nowhere: f64, pub worst: f64, pub share: f64 }
+
+pub fn Asks.judge(a: Asks) -> Verdict {
+    let v = Verdict { least: std.f64.INFINITY, most: -std.f64.INFINITY, nowhere: 0.0, worst: 0.0, share: 0.0 }
+    let far: Vec<f64> = []
+    for i in 1..a.at.len() - 1 {
+        let q: view Asked = a.at[i]
+        let up = q.push.y / GRAVITY + 1.0
+        v.least = v.least.min(up)
+        v.most = v.most.max(up)
+        let some = !q.stands.is_empty()
+        if (some && up < -0.01) || (!some && up.abs() > 0.25) { v.nowhere += a.dt }
+        if some && up > 0.3 {
+            let (x, z) = a.foot(i, up * a.mass * GRAVITY)
+            far.push(outside(rim(q.stands), x, z))
+        }
+    }
+    if far.is_empty() { return v }
+    let many = 0.0f64
+    for d in far { if d > 0.05 { many += 1.0 } }
+    v.share = many / far.len().to_f64()
+    far.sort_by({ x, y => if x < y { .Less } else if x > y { .Greater } else { .Equal } })
+    v.worst = far[((far.len() - 1).to_f64() * 0.95).to_u64()]
+    v
+}
+
+/// How the body is moved to obey: metres up, along (z) and across (x) of its middle, and turns about it, tipping forward and rolling.
+@derive(Copy)
+pub struct Give { pub up: f64 = 0.0, pub along: f64 = 0.0, pub tip: f64 = 0.0, pub across: f64 = 0.0, pub roll: f64 = 0.0 }
+
+/// low, high: the push a standing body may ask for, in body weights. grip: how much of it may go sideways. room: metres kept from the rim of the feet.
+/// far, rough: the price of moving the body, and of moving it suddenly. A tiny `rough` makes the answer chatter.
+@derive(Copy)
+pub struct Leave { pub low: f64 = 0.12, pub high: f64 = 3.6, pub grip: f64 = 0.8, pub room: f64 = 0.035, pub far: f64 = 1.0, pub rough: f64 = 0.02 }
+
+/// How far a move is from the law, in one number: 0 is true. Only for telling a better answer from a worse one.
+pub fn Asks.fault(a: Asks, how: Leave) -> f64 {
+    let sum = 0.0f64
+    let mg = a.mass * GRAVITY
+    for i in 1..a.at.len() - 1 {
+        let q: view Asked = a.at[i]
+        let up = q.push.y / GRAVITY + 1.0
+        if q.stands.is_empty() {
+            let side = q.push.x * q.push.x + q.push.z * q.push.z
+            sum += 9.0 * (up * up + side / (GRAVITY * GRAVITY)) + 4.0 * (q.spin.x * q.spin.x + q.spin.z * q.spin.z) / (mg * mg)
+            continue
+        }
+        let f = up.max(how.low)
+        let off = f - up.max(how.low).min(how.high) + (how.low - up).max(0.0)
+        let (x, z) = a.foot(i, f * mg)
+        let far = outside(rim(q.stands), x, z) * f
+        sum += 4.0 * (off * off + far * far)
+        for p in q.pulls { sum += 100.0 * p.lack.max(0.0) * p.lack.max(0.0) }
+    }
+    sum * a.dt
+}
+
+/// One round. so_far: what has been given already, so that the whole change stays small, not only this step. The law isn't a straight line, so go round: apply the answer, ask again; about fourteen times (`mend`).
+pub fn Asks.lawful(a: Asks, so_far: [Give], how: Leave) -> Vec<Give> {
+    // the last picture of a loop is its first
+    let n = if a.loops { a.at.len() - 1 } else { a.at.len() }
+    let m = a.mass
+    let mg = m * GRAVITY
+    let sides = Rows.new(n, 3, a.loops, a.dt)
+    let front = Rows.new(n, 2, a.loops, a.dt)
+    for i in 0..n {
+        if !a.loops && (i == 0 || i == n - 1) { continue }
+        let q: view Asked = a.at[i]
+        let y = q.middle.y
+        for p in q.pulls {
+            sides.row(i, 10.0, [(0.0, p.way.y), (0.0, p.way.z), (0.0, p.arm.y * p.way.z - p.arm.z * p.way.y)], p.lack)
+            front.row(i, 10.0, [(0.0, p.way.x), (0.0, -p.arm.y * p.way.x)], 0.0)
+        }
+        let fx = m * q.push.x
+        let fy = m * (q.push.y + GRAVITY)
+        let fz = m * q.push.z
+        if q.stands.is_empty() {
+            // nothing touches: only gravity, and no change of spin
+            sides.row(i, 3.0 / mg, [(m, 0.0), (0.0, 0.0), (0.0, 0.0)], -fy)
+            sides.row(i, 3.0 / mg, [(0.0, 0.0), (m, 0.0), (0.0, 0.0)], -fz)
+            sides.row(i, 2.0 / mg, [(0.0, 0.0), (0.0, 0.0), (a.tip, 0.0)], -q.spin.x)
+            front.row(i, 3.0 / mg, [(m, 0.0), (0.0, 0.0)], -fx)
+            front.row(i, 2.0 / mg, [(0.0, 0.0), (a.roll, 0.0)], -q.spin.z)
+            continue
+        }
+        let lo = how.low * mg
+        let hi = how.high * mg
+        if fy < lo || fy > hi { sides.row(i, 2.0 / mg, [(m, 0.0), (0.0, 0.0), (0.0, 0.0)], fy.max(lo).min(hi) - fy) }
+        let f = fy.max(lo)
+        let (zx, zz) = a.foot(i, f)
+        let edge = rim(q.stands)
+        let (az, bz) = reach(edge, true, zx, how.room)
+        let tz = zz.max(az).min(bz)
+        let (ax, bx) = reach(edge, false, tz, how.room)
+        let tx = zx.max(ax).min(bx)
+        // where it already stands well it is only asked to stay, a quarter as hard
+        let kz = 2.0 / mg * (if (tz - zz).abs() > 0.0001 { 1.0 } else { 0.25 })
+        let kx = 2.0 / mg * (if (tx - zx).abs() > 0.0001 { 1.0 } else { 0.25 })
+        let dz = q.middle.z - tz
+        let dx = q.middle.x - tx
+        sides.row(i, kz, [(dz * m, -fz), (-y * m, f), (-a.tip, 0.0)], -(f * dz - q.spin.x - y * fz))
+        front.row(i, kx, [(-y * m, f), (a.roll, 0.0)], -(f * dx + q.spin.z - y * fx))
+        if fz.abs() > how.grip * f { sides.row(i, 1.0 / mg, [(0.0, 0.0), (m, 0.0), (0.0, 0.0)], std.f64.signum(fz) * how.grip * f - fz) }
+        if fx.abs() > how.grip * f { front.row(i, 1.0 / mg, [(m, 0.0), (0.0, 0.0)], std.f64.signum(fx) * how.grip * f - fx) }
+    }
+    let gone: Vec<f64> = []
+    let aside: Vec<f64> = []
+    for i in 0..n {
+        let g = so_far[i]
+        for v in [g.up, g.along, g.tip] { gone.push(v) }
+        for v in [g.across, g.roll] { aside.push(v) }
+    }
+    let s = sides.solve([1.0, 0.6, 1.2], gone, how)
+    let l = front.solve([1.0, 1.0], aside, how)
+    let out: Vec<Give> = [Give { up: s[i * 3], along: s[i * 3 + 1], tip: s[i * 3 + 2], across: l[i * 2], roll: l[i * 2 + 1] } for i in 0..n]
+    if a.loops { out.push(out[0]) }
+    out
+}
+
+/// A least-squares problem in which a picture only knows its neighbours: `wide` unknowns for each. A loop is folded flat like a
+/// belt (first, last, second, last but one), so its ends are neighbours too and the table stays narrow.
+priv struct Rows { n: u64, wide: u64, loops: bool, dt: f64, band: u64, table: Vec<f64>, right: Vec<f64> }
+
+priv fn Rows.new(n: u64, wide: u64, loops: bool, dt: f64) -> Rows {
+    let band = (if loops { 5u64 } else { 3 }) * wide
+    Rows { n, wide, loops, dt, band, table: Vec.filled(n * wide * band, 0.0), right: Vec.filled(n * wide, 0.0) }
+}
+priv fn Rows.place(r: Rows, i: u64) -> u64 { if !r.loops { i } else if i * 2 < r.n { i * 2 } else { (r.n - 1 - i) * 2 + 1 } }
+
+priv fn Rows.put(mut r: Rows, where: [u64], what: [f64], b: f64) {
+    for p in 0..where.len() {
+        if what[p] == 0.0 { continue }
+        r.right[where[p]] += what[p] * b
+        for q in 0..where.len() { if where[q] <= where[p] && what[q] != 0.0 { r.table[where[p] * r.band + (where[p] - where[q])] += what[p] * what[q] } }
+    }
+}
+/// parts: for each unknown, how its acceleration counts, and how it counts itself.
+priv fn Rows.row(mut r: Rows, i: u64, k: f64, parts: [(f64, f64)], b: f64) {
+    let e = k / (r.dt * r.dt)
+    let where: Vec<u64> = []
+    let what: Vec<f64> = []
+    for (j, share) in [((i + r.n - 1) % r.n, 1.0f64), (i, -2.0f64), ((i + 1) % r.n, 1.0f64)] {
+        for c in 0..parts.len() {
+            let (bend, own) = parts[c]
+            where.push(r.place(j) * r.wide + c)
+            what.push(bend * share * e + (if j == i { own * k } else { 0.0 }))
+        }
+    }
+    r.put(where, what, b * k)
+}
+priv fn Rows.solve(mut r: Rows, price: [f64], gone: [f64], how: Leave) -> Vec<f64> {
+    let root = r.dt.sqrt()
+    for i in 0..r.n {
+        for c in 0..r.wide {
+            let me = r.place(i) * r.wide + c
+            r.put([me], [how.far * price[c] * root], -how.far * price[c] * root * gone[i * r.wide + c])
+            if r.loops || (i > 0 && i + 1 < r.n) {
+                let e = how.rough * root / (r.dt * r.dt)
+                let before = (i + r.n - 1) % r.n
+                let after = (i + 1) % r.n
+                let bent = gone[before * r.wide + c] + gone[after * r.wide + c] - 2.0 * gone[i * r.wide + c]
+                r.put([r.place(before) * r.wide + c, me, r.place(after) * r.wide + c], [e, -2.0 * e, e], -e * bent)
+            }
+            // a move that ends keeps its first and last two pictures
+            if !r.loops && (i < 2 || i + 2 >= r.n) { r.put([me], [30.0], 0.0) }
+        }
+    }
+    // Cholesky, only as wide as the band
+    let n = r.n * r.wide
+    let w = r.band
+    for i in 0..n {
+        for d in 0..w {
+            let back = w - 1 - d
+            if back > i { continue }
+            let j = i - back
+            let s = r.table[i * w + back]
+            for k in 1..w - back { if k <= j { s -= r.table[i * w + back + k] * r.table[j * w + k] } }
+            r.table[i * w + back] = if back == 0 { s.max(0.000000000001).sqrt() } else { s / r.table[j * w] }
+        }
+    }
+    for i in 0..n {
+        let s = r.right[i]
+        for k in 1..w { if k <= i { s -= r.table[i * w + k] * r.right[i - k] } }
+        r.right[i] = s / r.table[i * w]
+    }
+    for up in 0..n {
+        let i = n - 1 - up
+        let s = r.right[i]
+        for k in 1..w { if i + k < n { s -= r.table[(i + k) * w + k] * r.right[i + k] } }
+        r.right[i] = s / r.table[i * w]
+    }
+    [r.right[r.place(k / r.wide) * r.wide + k % r.wide] for k in 0..n]
+}

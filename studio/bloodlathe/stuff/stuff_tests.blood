@@ -1,0 +1,114 @@
+namespace stuff
+
+const STEEL: str = "#8a8c90"
+const FLESH: str = "#c08060"
+
+/// A post two metres high and as thick as an arm: its upper half is painted as flesh, its lower half as steel with a dark seam round it. The sheet is laid round it once.
+priv fn post(gloss: bool) -> model.Model fails { image.Error } {
+    let (points, order): (Vec<u8>, Vec<u8>) = ([], [])
+    for i in 0u64..=40 { for k in 0u64..=24 {
+        let (sn, cs) = std.f32.sin_cos(k.to_f32() / 24.0 * std.f32.TAU)
+        let high = i.to_f32() / 20.0
+        for x in [cs * 0.05, high, sn * 0.05, cs, 0.0, sn, k.to_f32() / 24.0, 1.0 - i.to_f32() / 40.0] { points.push_u32_le(x.to_bits()) }
+        for b in [if i < 20 { 1u8 } else { 2 }, 0, 0, 0, 255, 0, 0, 0] { points.push(b) }
+        for _ in 0u64..16 { points.push(0) }
+    } }
+    for i in 0u32..40 { for k in 0u32..24 { let (a, b) = (i * 25 + k, i * 25 + k + 1); for x in [a, a + 25, b, b, a + 25, b + 25] { order.push_u32_le(x) } } }
+    let (paint, flat): (Vec<u8>, Vec<u8>) = ([], [])
+    for y in 0u64..256 { for _x in 0u64..256 {
+        let seam = y > 190 && y < 194
+        for c in if y < 128 { [192u8, 128, 96, 255] } else if seam { [60u8, 61, 63, 255] } else { [138u8, 140, 144, 255] } { paint.push(c) }
+        for c in [255u8, 200, 0, 255] { flat.push(c) }
+    } }
+    let pictures: Vec<Vec<u8>> = [image.png_encode(image.Image { w: 256, h: 256, pixels: move paint })?]
+    if gloss { pictures.push(image.png_encode(image.Image { w: 256, h: 256, pixels: move flat })?) }
+    let skin = model.Material { name: "body", colour: [1.0, 1.0, 1.0, 1.0], rough: 1.0, metal: 1.0, picture: .Some(0), painted: [], normal: .None, bumps: 1.0, surface: if gloss { .Some(1) } else { .None }, shuts: false, glow: [0.0, 0.0, 0.0], glow_picture: .None, skin: 0.0, thin: 0.0, thin_colour: [1.0, 1.0, 1.0], cut: 0.0 }
+    let bones: Vec<model.Bone> = []
+    for (name, up, high) in [("root", Option<u64>.None, 0.0f32), ("thigh_l", .Some(0), 0.1), ("spine_03", .Some(1), 1.0)] {
+        let from = if name == "spine_03" { 0.1f32 } else { 0.0 }
+        bones.push(model.Bone { name: name.clone(), up, rest: model.Stand { turn: math.Quat.IDENTITY, at: math.Vec3.new(0.0, high - from, 0.0) }, undo: math.Mat4.from_translation(math.Vec3.new(0.0, -high, 0.0)) })
+    }
+    model.Model { bones: move bones, parts: [model.Part { name: "body", points: move points, order: move order, count: 5760, material: 0, bends: true, on: .None, lies: math.Mat4.IDENTITY, low: math.Vec3.new(-0.05, 0.0, -0.05), high: math.Vec3.new(0.05, 2.0, 0.05) }], materials: [move skin], pictures: move pictures, moves: [] }
+}
+priv fn entry(made_of: str, colour: str, on: Vec<str>) -> Entry { Entry { name: made_of.clone(), made_of: made_of.clone(), colour: colour.clone(), on: on.clone() } }
+priv fn done_to(mut m: model.Model, told: Vec<Entry>, bare: Vec<str>) -> Done needs { std.tasks.Tasks } fails { Wrong, image.Error } { laid(mut m, Told { materials: told.clone() }, bare)? }
+/// A picture's channel at one height of the post, 0 to 255.
+priv fn at(m: model.Model, which: Option<u64>, v: f32, c: u64) -> f32 fails { image.Error } {
+    let .Some(k) = which else { return -1.0 }
+    let p = image.decode(m.pictures[k], image.Caps.default())?
+    let (w, y) = (p.w.to_u64(), (v * p.h.to_f32()).to_u64())
+    let sum = 0.0f32
+    for x in 0..w { sum += p.pixels[(y * w + x) * 4 + c].to_f32() }
+    sum / w.to_f32()
+}
+
+test "steel is metal, flesh isn't, and light goes into the flesh alone" {
+    provide { std.tasks.PoolTasks } {
+        let m = post(true)?
+        let done = done_to(mut m, [entry("bare metal", STEEL, ["all"]), entry("skin", FLESH, ["all"])], [])?
+        assert((done.share[0] - 0.5).abs() < 0.05 && (done.share[1] - 0.5).abs() < 0.05)
+        assert(at(m, m.materials[0].surface, 0.85, 2)? > 190.0)
+        assert(at(m, m.materials[0].surface, 0.2, 2)? < 12.0)
+        assert(at(m, m.materials[0].surface, 0.85, 1)? < at(m, m.materials[0].surface, 0.2, 1)?)
+        // the flesh is a part of its own, with the same pictures, and every triangle is still there once
+        assert(m.parts.len() == 2)
+        assert(m.parts[1].name == "body-skin")
+        assert(m.parts[0].count + m.parts[1].count == 5760)
+        let (steel, flesh): (view model.Material, view model.Material) = (m.materials[m.parts[0].material], m.materials[m.parts[1].material])
+        assert(steel.skin == 0.0 && flesh.skin > 0.2)
+        assert(flesh.picture == steel.picture && flesh.skin_picture is .Some(_))
+        assert(at(m, flesh.skin_picture, 0.2, 0)? > 240.0)
+        assert(at(m, flesh.skin_picture, 0.85, 0)? < 12.0)
+        // a game's file keeps all of it
+        let again = model.read(m.write()?)?
+        assert(again.materials[again.parts[1].material].skin_picture is .Some(_))
+    }
+}
+test "of two stuffs that look alike each is found where it was said to be" {
+    provide { std.tasks.PoolTasks } {
+        let m = post(true)?
+        let done = done_to(mut m, [entry("bare metal", STEEL, ["thighs"]), entry("leather", FLESH, ["chest"]), entry("bone", FLESH, ["tail"]), entry("cloth", STEEL, ["pack"])], [])?
+        assert(done.share[0] > 0.45 && done.share[1] > 0.45)
+        assert(done.share[2] < 0.01 && done.share[3] < 0.01)
+    }
+}
+test "a painted seam is felt, and with nothing told the model is otherwise as it was" {
+    provide { std.tasks.PoolTasks } {
+        for gloss in [true, false] {
+            let m = post(gloss)?
+            let done = done_to(mut m, [], [])?
+            assert(done.share.is_empty() && done.glows == 0.0)
+            assert(m.parts.len() == 1 && m.materials.len() == 1 && m.materials[0].skin_picture is .None)
+            // above the seam the surface leans one way, below it the other
+            let (over, under) = (at(m, m.materials[0].normal, 0.744, 1)?, at(m, m.materials[0].normal, 0.76, 1)?)
+            assert((over - under).abs() > 6.0)
+            assert((at(m, m.materials[0].normal, 0.3, 1)? - 127.5).abs() < 2.0)
+            if gloss { assert(at(m, m.materials[0].surface, 0.85, 2)? < 3.0) }
+        }
+    }
+}
+test "ready-made bare hands let light in, whatever else is told" {
+    provide { std.tasks.PoolTasks } {
+        let m = post(true)?
+        let _done = done_to(mut m, [], ["body"])?
+        assert(m.parts.len() == 1)
+        assert(m.materials[0].skin > 0.2 && m.materials[0].skin_picture is .Some(_))
+    }
+}
+test "bones of people, animals and crawlers say where they are" {
+    for (bone, place) in [("lowerarm_l", "forearms"), ("calf_r", "shins"), ("spine_03", "chest"), ("FrontUpperLeg.L", "thighs"), ("Head", "head"), ("pelvis", "hips"), ("Tail3", "tail"), ("thumb_02_l", "hands"), ("ball_r", "feet"), ("TopFlipper.L", "fins")] { assert(place_of(bone) == .Some(place.clone())) }
+    assert(place_of("root") is .None)
+    assert(means("trunk", "belly") && means("all", "fins") && means("legs", "shins"))
+    assert(!means("legs", "feet") && !means("arms", "hands") && !means("head", "neck"))
+}
+test "a stuff or a colour nobody knows is said aloud" {
+    assert(try { stuff_of(entry("rubber", FLESH, ["all"]))?; false } catch { Wrong { why } => why.contains("rubber") })
+    assert(try { colour_of("grey")?; false } catch { Wrong { .. } => true })
+    assert(stuff_of(Entry { made_of: "leather", colour: "#000000", shine: "shiny" })?.rough < stuff_of(Entry { made_of: "leather", colour: "#000000" })?.rough)
+}
+
+test "a grain is worn flat in some places and rough in others" {
+    let (low, high) = (1.0f32, 0.0f32)
+    for i in 0u64..400 { let v = worn_at(math.Vec3.new(i.to_f32() * 0.37, i.to_f32() * 0.11, 0.5)); low = low.min(v); high = high.max(v) }
+    assert(low >= 0.2 && low < 0.4 && high > 0.8 && high <= 1.0001)
+}

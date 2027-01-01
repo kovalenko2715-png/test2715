@@ -1,0 +1,193 @@
+/// loose on GEAR.json BODY.glb OUT.glb       puts every piece of the file on the body, and writes OUT.lines.json for `tie`
+/// loose words GEAR.json full|game|stand     prints what `light` and `weigh stand` want to hear about the pieces
+/// loose tie GEAR.json BEFORE.glb STOOD.glb LINES.json OUT.glb
+/// loose make GEAR.json OUT.glb              the pieces by themselves, without a body: a tool or a load, measured from where it is held (hand.blood)
+/// loose fit FIT.json FIGURE.glb OUT.glb FOLDER   the last step: a glass globe round the head, things on the back and in the hand, FOLDER/NAME.glb each (fit.blood). Ends with 2 if something isn't good
+/// loose things FIT.json                     the things it tells of, a line each: name, metres, made of, triangles, dots
+/// loose seen FIGURE.glb OUT.png              looks at all it carries, on the finished figure from eight sides: hidden, flat, or two on one spot (seen.blood). OUT.png shows it, the gear in colours. Ends with 2 if something isn't good
+/// loose give THING.glb FIGURE.glb OUT.glb hand|arms [MOVE ...]   puts it into the hand or the arms of any finished figure on the human skeleton; with moves, only those stay
+/// loose steps FIGURE.glb humanoid.moves OUT.glb MOVE ...   feet stand still or step, along the recorded path, which goes into the file: steps.blood. Do it before `again`
+/// loose heavy FIGURE.glb moves.json OUT.glb own|0..1 MOVE ...   swings as heavily as what it holds is, or as this says: heavy.blood. The last step
+/// loose again FIGURE.glb humanoid.moves OUT.glb   holds what a finished figure has in its hand off the floor anew, by the way it is done now
+///
+/// tie: BEFORE is the light model, STOOD the same on its skeleton. Tubes with `bones` get a chain, `stiff` skin its two bones. All the words of the file: told.blood.
+/// Pieces the body already carries go through as they are, so a creature can still have something written for it alone.
+namespace loose
+
+pub fn real(b: [u8], at: u64) -> f32 { std.f32.from_bits(std.bytes.load_u32_le(b, at)) }
+priv fn lies(b: [u8], at: u64) -> math.Vec3 { v3(real(b, at), real(b, at + 4), real(b, at + 8)) }
+priv fn folder(file: str) -> str {
+    let cut = 0u64
+    for i in 0..file.len() { if file.byte(i) == 47 { cut = i + 1 } }
+    file[0..cut]
+}
+
+/// How far forward the skin comes near this spot. Beside the outline it looks wider.
+priv fn before(at: [math.Vec3], x: f32, y: f32, r: f32) -> f32 {
+    let best: f32 = -1000.0
+    for p in at { if (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y) < r * r && p.z > best { best = p.z } }
+    if best < -999.0 && r < 0.3 { return before(at, x, y, r * 1.5) }
+    best
+}
+
+/// Builds one piece on the skin `at` that faces `ups` and is painted `tint`.
+priv fn built(p: Told, b: Brush, at: [math.Vec3], ups: [math.Vec3], tint: [math.Vec3], mut lines: Vec<Line>) -> Piece {
+    let seat = Seat { mid: three(p.at), across: p.across, deep: p.deep, tip: p.tip * std.f32.PI / 180.0 }
+    match p.kind {
+        "tube" => {
+            let path: Vec<Spot> = [Spot { at: v3(r[0], r[1], if p.laid { before(at, r[0], r[1], 0.02) + r[2] } else { r[2] }), wide: r[3], thick: r[4] } for r in p.path]
+            let (long, thick) = (0.0f32, 0.0f32)
+            for i in 0..path.len() {
+                thick = thick.max(path[i].wide)
+                if i > 0 { long += path[i].at.distance(path[i - 1].at) }
+            }
+            if p.bones > 0 { lines.push(Line { name: p.name.clone(), on: p.on.clone(), bones: p.bones, at: [[q.at.x, q.at.y, q.at.z] for q in [along(path, i.to_f32() / 64.0) for i in 0u64..65]] }) }
+            // fine enough for its rings and its paint
+            let rows = std.num.max((long / 0.0012).to_u64(), if p.rings.len() == 2 { (p.rings[0] * 30.0).to_u64() } else { 60 })
+            tube(p, path, b, std.num.min(rows, 1500), std.num.min(std.num.max((thick * 6.3 / 0.0016).to_u64(), 24), 120))
+        }
+        "ring" => {
+            let out = band(p, seat, b, 480)
+            let far: f32 = -1.0e9
+            for q in p.form { far = far.max(q[0]) }
+            for l in p.lumps { out.with(knob(l, seat, far * 0.8)) }
+            out
+        }
+        "shards" => shards(p, seat),
+        "box" => boxed(p, b),
+        _ => hair(p, at, ups, tint),
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { run()? } catch {
+            Wrong { why } => { std.sys.Stdio.eprintln(why); 1u8 },
+            moves.Bad { why } => { std.sys.Stdio.eprintln(why); 1u8 },
+            model.Bad { why } => { std.sys.Stdio.eprintln(why); 1u8 },
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("can't read or write $path"); 1u8 },
+            std.json.Bad { at, field, expected, .. } => { std.sys.Stdio.eprintln("the file isn't written as told.blood says: at letter $at, in ${field ?? "the outermost list"}, it wants $expected"); 1u8 },
+            _ => { std.sys.Stdio.eprintln("a file or a picture is broken"); 1u8 },
+        }
+    }
+}
+
+/// Builds all pieces of the file. beside: the folder its pictures are counted from.
+priv fn lay(g: Gear, beside: str, at: [math.Vec3], ups: [math.Vec3], tint: [math.Vec3], mut extras: Vec<shapes.Extra>) -> Vec<Line> needs { std.sys.Fs, std.sys.Stdio } fails { Wrong, image.Error, std.sys.IoError } {
+    let lines: Vec<Line> = []
+    for told in g.pieces {
+        let p = if told.kind == "hat" { hatted(told, image.decode(std.sys.Fs.read("${beside}${told.paint.picture}")?, image.Caps.default())?, at)? } else { told.clone() }
+        let b = Brush { p: if p.paint.picture == "" { .None } else { .Some(image.decode(std.sys.Fs.read("${beside}${p.paint.picture}")?, image.Caps.default())?) }, how: p.paint.clone() }
+        let q = built(p, b, at, ups, tint, mut lines)
+        if q.at.is_empty() { fail Wrong { why: "${p.name}: nothing of it came about. Hair wants dark skin inside its roots" } }
+        let faces = shapes.Mesh { at: q.at.clone(), tri: q.tri.clone() }.ups()
+        if faces.len() != q.at.len() { fail Wrong { why: "${p.name} has points no triangle uses" } }
+        std.sys.Stdio.eprintln("${p.name}: ${q.tri.len() / 3} triangles")
+        extras.push(shapes.Extra { name: p.name.clone(), at: q.at.clone(), face: move faces, uv: Vec.filled(q.at.len(), math.Vec2.ZERO), tint: [vivid(c, p.paint.vivid) for c in q.tint], tri: q.tri.clone(), rough: p.rough, made_of: p.made_of.clone() })
+    }
+    lines
+}
+
+priv fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Wrong, model.Bad, moves.Bad, image.Error, std.sys.IoError, std.json.Bad, std.Malformed } {
+    let a = std.os.args()
+    let what = if a.is_empty() { "" } else { a[0].clone() }
+    if !(what == "on" && a.len() == 4 || what == "words" && a.len() == 3 || what == "tie" && a.len() == 6 || what == "again" && a.len() == 4 || what == "steps" && a.len() >= 4 || what == "heavy" && a.len() >= 5 || what == "change" && a.len() >= 6 || what == "make" && a.len() == 3 || what == "give" && a.len() >= 5 || what == "fit" && a.len() == 5 || what == "things" && a.len() == 2 || what == "seen" && a.len() == 3) { fail Wrong { why: "loose on GEAR.json BODY.glb OUT.glb | loose words GEAR.json full|game|stand | loose tie GEAR.json BEFORE.glb STOOD.glb LINES.json OUT.glb | loose make GEAR.json OUT.glb | loose give THING.glb FIGURE.glb OUT.glb hand|arms [MOVE ...] | loose again FIGURE.glb humanoid.moves OUT.glb | loose seen FIGURE.glb OUT.png" } }
+    if what == "seen" {
+        let (said, good, picture) = looked_at(model.read(std.sys.Fs.read(a[1])?)?)
+        std.sys.Stdio.write_out(said)?
+        std.sys.Fs.write(a[2], picture.file()?)?
+        return if good { 0 } else { 2 }
+    }
+    if what == "fit" || what == "things" {
+        let f = std.json.decode<Fit>(std.sys.Fs.read_text(a[1])?)?
+        f.checked()?
+        if what == "things" { std.sys.Stdio.write_out(f.lines())?; return 0 }
+        let m = model.read(std.sys.Fs.read(a[2])?)?
+        let things: Vec<model.Model> = []
+        for t in f.things { things.push(model.read(std.sys.Fs.read("${a[4]}/${t.name}.glb")?)?) }
+        let (said, good) = fitted(mut m, f, things)?
+        std.sys.Stdio.write_out(said)?
+        std.sys.Fs.write(a[3], m.write()?)?
+        return if good { 0 } else { 2 }
+    }
+    if what == "again" {
+        let m = model.read(std.sys.Fs.read(a[1])?)?
+        let book = moves.library(std.sys.Fs.read(a[2])?, m)?
+        let many = again(mut m, book)?
+        std.sys.Stdio.eprintln("$many spots of what it holds are kept off the floor")
+        std.sys.Fs.write(a[3], m.write()?)?
+        return 0
+    }
+    if what == "steps" {
+        let m = model.read(std.sys.Fs.read(a[1])?)?
+        let book = moves.library(std.sys.Fs.read(a[2])?, m)?
+        std.sys.Stdio.eprintln("${firm(mut m)?} points of the soles taken off the shins")
+        for (name, many, down) in stepped(mut m, book, a[4..])? { std.sys.Stdio.eprintln("$name: $many steps, the hips up to ${(down * 1000.0).round()} mm lower") }
+        std.sys.Fs.write(a[3], m.write()?)?
+        return 0
+    }
+    if what == "heavy" {
+        let m = model.read(std.sys.Fs.read(a[1])?)?
+        let told = std.json.Value.parse_bytes(std.sys.Fs.read(a[2])?) catch { _ => fail Wrong { why: "${a[2]} isn't readable" } }
+        let own = heft(m, m.bone("hand_r") ?? 0)?
+        let much = if a[4] == "own" { own } else { (std.num.parse_f32(a[4])?).max(0.0).min(1.0) }
+        let now = laden(mut m, much, a[5..], [beats(told, name) for name in a[5..]])?
+        std.sys.Stdio.eprintln("what it holds weighs ${(own * 100.0).round()} of 100, swung as ${(much * 100.0).round()}")
+        for i in 0..now.len() { if m.move_named(a[5 + i]) is .None { continue }; std.sys.Stdio.eprintln("${a[5 + i]}: blows at ${now[i]}") }
+        std.sys.Fs.write(a[3], m.write()?)?
+        return 0
+    }
+    if what == "change" {
+        let m = model.read(std.sys.Fs.read(a[1])?)?
+        let book = moves.library(std.sys.Fs.read(a[2])?, m)?
+        let old: Option<f32> = if a[4] == "steps" { .None } else { .Some(std.num.parse_f32(a[4])?) }
+        for scene in a[5..] { std.sys.Stdio.eprintln("$scene: ${bake(mut m, book, scene, old)?}") }
+        std.sys.Fs.write(a[3], m.write()?)?
+        return 0
+    }
+    if what == "give" {
+        let m = model.read(std.sys.Fs.read(a[2])?)?
+        for (name, low, when) in given(mut m, model.read(std.sys.Fs.read(a[1])?)?, a[4], a[5..a.len()])? { std.sys.Stdio.eprintln("$name: the thing's lowest spot is ${(low * 1000.0).round()} mm above the floor, at $when s") }
+        std.sys.Fs.write(a[3], m.write()?)?
+        return 0
+    }
+    let g = std.json.decode<Gear>(std.sys.Fs.read_text(a[1])?)?
+    g.checked()?
+    if what == "words" { std.sys.Stdio.write_out("${g.words(a[2])}\n")?; return 0 }
+    if what == "tie" {
+        let old = model.read(std.sys.Fs.read(a[2])?)?
+        let m = model.read(std.sys.Fs.read(a[3])?)?
+        for p in std.json.decode<Vec<Line>>(std.sys.Fs.read_text(a[4])?)? { std.sys.Stdio.eprintln("${p.name}: ${p.bones} bones along ${strung(old, mut m, p)?} m, on ${p.on}") }
+        std.sys.Stdio.eprintln("${stiffened(mut m, g)?} points of skin made stiff, ${m.bones.len()} bones in all")
+        std.sys.Fs.write(a[5], m.write()?)?
+        return 0
+    }
+    if what == "make" {
+        let extras: Vec<shapes.Extra> = []
+        lay(g, folder(a[1]), [], [], [], mut extras)?
+        std.sys.Fs.write(a[2], shapes.glb_with([], extras)?)?
+        return 0
+    }
+    let m = model.read(std.sys.Fs.read(a[2])?)?
+    let extras: Vec<shapes.Extra> = []
+    let n = m.parts.len()
+    for p in m.parts {
+        if (g.pieces.any { q => q.name == p.name }) { continue }
+        if p.name == "body" { n = extras.len() }
+        let e = shapes.Extra { name: p.name.clone(), at: [], face: [], uv: [], tint: [], tri: [std.bytes.load_u32_le(p.order, i * 4) for i in 0..p.count], rough: m.materials[p.material].rough, made_of: if p.name.starts_with("eye-") { "eye" } else { "" } }
+        for i in 0..p.points.len() / model.POINT {
+            let k = i * model.POINT
+            e.at.push(lies(p.points, k))
+            e.face.push(lies(p.points, k + 12))
+            e.uv.push(math.Vec2.ZERO)
+            e.tint.push(lies(p.points, k + 40))
+        }
+        extras.push(move e)
+    }
+    if n >= extras.len() { fail Wrong { why: "no piece called body in ${a[2]}" } }
+    let (at, ups, tint) = (extras[n].at.clone(), extras[n].face.clone(), extras[n].tint.clone())
+    let lines = lay(g, folder(a[1]), at, ups, tint, mut extras)?
+    std.sys.Fs.write(a[3], shapes.glb_with([], extras)?)?
+    std.sys.write_text("${a[3]}.lines.json", std.json.encode(lines))?
+    0
+}

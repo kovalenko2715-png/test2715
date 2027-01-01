@@ -1,0 +1,109 @@
+/// A heavy model that already has a skeleton gives it to the light one: bones, skin and moves.
+namespace light
+
+/// Points in cells, for finding the nearest one.
+priv struct Near { lo: math.Vec3, size: f32, wide: [u64; 3], first: Vec<u32>, list: Vec<u32> }
+
+priv fn where_is(p: model.Part, i: u64) -> math.Vec3 { v3_at(p.points, i * model.POINT) }
+
+priv fn Near.cell(g: Near, p: math.Vec3) -> [u64; 3] {
+    let q = p.sub(g.lo).scale(1.0 / g.size)
+    let at = [0u64; 3]
+    let k = 0u64
+    for x in [q.x, q.y, q.z] {
+        at[k] = std.num.min(std.f32.max(x, 0.0).to_u64(), g.wide[k] - 1)
+        k += 1
+    }
+    at
+}
+
+priv fn Near.place(g: Near, c: [u64; 3]) -> u64 { (c[2] * g.wide[1] + c[1]) * g.wide[0] + c[0] }
+
+priv fn Near.of(p: model.Part, size: f32) -> Near {
+    let n = p.points.len() / model.POINT
+    let lo = math.Vec3.splat(1.0e30)
+    let hi = math.Vec3.splat(-1.0e30)
+    for i in 0..n {
+        lo = lo.min(where_is(p, i))
+        hi = hi.max(where_is(p, i))
+    }
+    let far = hi.sub(lo).scale(1.0 / size)
+    let g = Near { lo: lo, size: size, wide: [far.x.to_u64() + 1, far.y.to_u64() + 1, far.z.to_u64() + 1], first: [], list: Vec.filled(n, 0) }
+    let first: Vec<u32> = Vec.filled(g.wide[0] * g.wide[1] * g.wide[2] + 1, 0)
+    for i in 0..n { first[g.place(g.cell(where_is(p, i))) + 1] += 1 }
+    for i in 1..first.len() { first[i] += first[i - 1] }
+    let next = first.clone()
+    for i in 0..n {
+        let c = g.place(g.cell(where_is(p, i)))
+        g.list[next[c].to_u64()] = i.to_u32()
+        next[c] += 1
+    }
+    g.first = move first
+    g
+}
+
+/// The point of `p` nearest to `q`, and how far off it is. Looks in ever wider boxes until nothing outside can be nearer.
+priv fn Near.find(g: Near, p: model.Part, q: math.Vec3) -> (u64, f32) {
+    let mid = g.cell(q)
+    let most = std.num.max(std.num.max(g.wide[0], g.wide[1]), g.wide[2])
+    let best = 0u64
+    let least = 1.0e30f32
+    for r in 0..most + 1 {
+        if least <= (r.to_f32() - 1.0) * g.size { break }
+        let a = [0u64; 3]
+        let b = [0u64; 3]
+        for k in 0u64..3 {
+            a[k] = mid[k] - std.num.min(r, mid[k])
+            b[k] = std.num.min(mid[k] + r, g.wide[k] - 1)
+        }
+        for z in a[2]..b[2] + 1 { for y in a[1]..b[1] + 1 { for x in a[0]..b[0] + 1 {
+            // only the skin of the box: the inside was looked at before
+            let rim = x + r == mid[0] || x == mid[0] + r || y + r == mid[1] || y == mid[1] + r || z + r == mid[2] || z == mid[2] + r
+            if !rim { continue }
+            let c = g.place([x, y, z])
+            for i in g.first[c]..g.first[c + 1] {
+                let k = g.list[i.to_u64()].to_u64()
+                let d = where_is(p, k).distance(q)
+                if d < least {
+                    least = d
+                    best = k
+                }
+            }
+        } } }
+    }
+    (best, least)
+}
+
+/// Gives `thin` the bones and moves of `heavy`, and each of its points the bones of the nearest heavy point. from: for each thin part, the names of the heavy pieces it was made of. Returns how far the farthest point had to look, in metres.
+pub fn rigged(mut thin: model.Model, heavy: model.Model, from: Vec<Vec<str>>) -> f32 fails { model.Bad } {
+    if thin.parts.len() != from.len() { fail model.Bad { why: "${thin.parts.len()} light parts, but ${from.len()} lists of pieces" } }
+    let worst = 0.0f32
+    for k in 0..thin.parts.len() {
+        let owns: Vec<u64> = []
+        for i in 0..heavy.parts.len() {
+            if !from[k].contains(heavy.parts[i].name) { continue }
+            if !heavy.parts[i].bends { fail model.Bad { why: "${heavy.parts[i].name} doesn't bend with the bones" } }
+            owns.push(i)
+        }
+        let cells: Vec<Near> = [Near.of(heavy.parts[i], 0.02) for i in owns]
+        for j in 0..thin.parts[k].points.len() / model.POINT {
+            let q = where_is(thin.parts[k], j)
+            let (part, point, least) = (0u64, 0u64, 1.0e30f32)
+            for i in 0..owns.len() {
+                let (at, d) = cells[i].find(heavy.parts[owns[i]], q)
+                if d < least {
+                    part = owns[i]
+                    point = at
+                    least = d
+                }
+            }
+            worst = worst.max(least)
+            for b in 32u64..40 { thin.parts[k].points[j * model.POINT + b] = heavy.parts[part].points[point * model.POINT + b] }
+        }
+        thin.parts[k].bends = true
+        thin.parts[k].on = .None
+    }
+    thin.bones = heavy.bones.clone()
+    thin.moves = heavy.moves.clone()
+    worst
+}

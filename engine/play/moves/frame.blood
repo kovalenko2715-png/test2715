@@ -1,0 +1,111 @@
+/// What a body on two legs is made of, measured from its own skeleton: any proportions, any names.
+namespace moves
+
+/// The names its bones go by. The first of each pair is the left one.
+pub struct Names {
+    pub hips: str = "hips"
+    pub spine: str = "spine"
+    pub chest: str = "chest"
+    pub neck: str = "neck"
+    pub head: str = "head"
+    pub thigh: [str; 2] = ["thigh.L", "thigh.R"]
+    pub shin: [str; 2] = ["shin.L", "shin.R"]
+    pub foot: [str; 2] = ["foot.L", "foot.R"]
+    pub toes: [str; 2] = ["toes.L", "toes.R"]
+    pub arm: [str; 2] = ["arm.L", "arm.R"]
+    pub fore: [str; 2] = ["fore.L", "fore.R"]
+    pub hand: [str; 2] = ["hand.L", "hand.R"]
+}
+
+@derive(Show)
+pub struct Bad { pub why: str }
+
+/// The most bones a walking body may have.
+pub const MOST: u64 = 96
+
+/// The body looks along +z, its left is +x, and it stands on y = 0.
+@repr(C)
+@derive(Copy)
+pub struct Frame {
+    pub hips: u64
+    spine: u64
+    chest: u64
+    neck: u64
+    head: u64
+    thigh: [u64; 2]
+    shin: [u64; 2]
+    foot: [u64; 2]
+    toes: [u64; 2]
+    arm: [u64; 2]
+    fore: [u64; 2]
+    hand: [u64; 2]
+    /// where each bone starts and how it is turned, at rest
+    pub at: [math.Vec3; 96]
+    pub turn: [math.Quat; 96]
+    /// where it starts within the bone it hangs from
+    rest: [math.Vec3; 96]
+    /// the bone it hangs from, always an earlier one; its own number if there is none
+    pub up: [u64; 96]
+    pub bones: u64
+    /// hip joint to ankle, stretched
+    pub leg: f32
+}
+
+/// A body on the shared human rig (library/parts/humanoid/rig.json) is known by its bones, whatever names were asked for by default.
+pub fn Frame.of(m: model.Model, n: Names) -> Frame fails { Bad } {
+    if m.bone(n.hips) is .None && m.bone("pelvis") is .Some(_) { return Frame.with(m, Names.rig())? }
+    Frame.with(m, n)?
+}
+priv fn Frame.with(m: model.Model, n: Names) -> Frame fails { Bad } {
+    if m.bones.len() > MOST { fail Bad { why: "it has ${m.bones.len()} bones, and $MOST is the most" } }
+    let at = [math.Vec3.ZERO; 96]
+    let turn = [math.Quat.IDENTITY; 96]
+    let rest = [math.Vec3.ZERO; 96]
+    let up = [0u64; 96]
+    for i in 0..m.bones.len() {
+        let b: view model.Bone = m.bones[i]
+        let (p, q) = match b.up {
+            .Some(u) => (at[u].add(turn[u].mul_vec3(b.rest.at)), turn[u].mul(b.rest.turn)),
+            .None => (b.rest.at, b.rest.turn),
+        }
+        at[i] = p
+        turn[i] = q
+        rest[i] = b.rest.at
+        up[i] = b.up ?? i
+    }
+    let thigh = two(m, n.thigh)?
+    let shin = two(m, n.shin)?
+    let foot = two(m, n.foot)?
+    let leg = at[shin[0]].distance(at[thigh[0]]) + at[foot[0]].distance(at[shin[0]])
+    if at[thigh[0]].x <= at[thigh[1]].x { fail Bad { why: "its left leg isn't on +x: it has to look along +z" } }
+    Frame {
+        hips: one(m, n.hips)?, spine: one(m, n.spine)?, chest: one(m, n.chest)?, neck: one(m, n.neck)?, head: one(m, n.head)?,
+        thigh, shin, foot, toes: two(m, n.toes)?, arm: two(m, n.arm)?, fore: two(m, n.fore)?, hand: two(m, n.hand)?,
+        at, turn, rest, up, bones: m.bones.len(), leg,
+    }
+}
+priv fn one(m: model.Model, name: str) -> u64 fails { Bad } { m.bone(name) ?? fail Bad { why: "it has no bone called $name" } }
+priv fn two(m: model.Model, names: [str; 2]) -> [u64; 2] fails { Bad } { [one(m, names[0])?, one(m, names[1])?] }
+
+/// Turns `was` onto `to`, and about it until the side that was `front` shows towards `ahead`.
+priv fn aim(was: math.Vec3, front: math.Vec3, to: math.Vec3, ahead: math.Vec3) -> math.Quat {
+    let a = was.normalize_or_zero()
+    let b = to.normalize_or_zero()
+    let first = math.Quat.from_rotation_arc(a, b)
+    let shows = flat(first.mul_vec3(front), b)
+    let want = flat(ahead, b)
+    let angle = std.f32.atan2(shows.cross(want).dot(b), shows.dot(want))
+    math.Quat.from_axis_angle(b, angle).mul(first)
+}
+priv fn flat(v: math.Vec3, on: math.Vec3) -> math.Vec3 { v.sub(on.scale(v.dot(on))).normalize_or_zero() }
+
+/// The joint between two bones that reach from `from` to `to`, bent towards `ahead`. Too far away: stretched as far as it goes.
+pub fn bend(from: math.Vec3, to: math.Vec3, upper: f32, lower: f32, ahead: math.Vec3) -> math.Vec3 {
+    let way = to.sub(from)
+    let far = way.length().max(0.001)
+    let d = far.min((upper + lower) * 0.9995).max((upper - lower).abs() * 1.001 + 0.0001)
+    let along = (upper * upper - lower * lower + d * d) / (2.0 * d)
+    let out = (upper * upper - along * along).max(0.0).sqrt()
+    let dir = way.scale(1.0 / far)
+    from.add(dir.scale(along)).add(flat(ahead, dir).scale(out))
+}

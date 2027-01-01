@@ -1,0 +1,139 @@
+/// Looks at the finished file the way a player sees it: its own slim skin, bent by its own bones, in every move it carries.
+/// `perform` looks at the moves it makes, 30 times a second, before they are written. The ready-made ones nobody looked at, and a heavy body's idle can stand two centimetres in the floor.
+namespace weight
+
+priv const OFTEN: f32 = 120.0
+/// So deep nobody sees it, in metres, for legs as long as a human's; more for longer ones. The same as `perform` lets pass.
+priv const SINKS: f32 = 0.015
+
+/// The worst moment of one move, and the lowest spot at each of its moments. low: the lowest spot of the skin, in metres; when, in seconds; bone: whose skin that is.
+pub struct Deepest { pub name: str, pub low: f32, pub when: f32, pub bone: str, lows: Vec<f32> }
+
+@derive(Copy)
+priv struct Spot { at: math.Vec3, bones: [u64; 4], much: [f32; 4] }
+
+/// In the order of its moves. What is worn loose isn't looked at, for it moves by itself.
+pub fn deepest(m: model.Model) -> Vec<Deepest> {
+    let skin: Vec<Spot> = []
+    for p in m.parts {
+        if !p.bends { continue }
+        for i in 0..p.points.len() / model.POINT {
+            let k = i * model.POINT
+            let s = Spot { at: math.Vec3.new(number(p.points, k), number(p.points, k + 4), number(p.points, k + 8)), bones: [0; 4], much: [0.0; 4] }
+            for e in 0u64..4 { s.bones[e] = p.points[k + 32 + e].to_u64(); s.much[e] = p.points[k + 36 + e].to_f32() / 255.0 }
+            skin.push(s)
+        }
+    }
+    let out: Vec<Deepest> = []
+    let now: Vec<model.Stand> = []
+    let at: Vec<math.Mat4> = []
+    let bent: Vec<math.Mat4> = []
+    for v in m.moves {
+        let worst = Deepest { name: v.name.clone(), low: 1.0e9, when: 0.0, bone: "", lows: [] }
+        let count = (v.seconds * OFTEN).round().max(1.0).to_u64()
+        for i in 0..count + 1 {
+            let t = (v.seconds * i.to_f32() / count.to_f32()).min(v.seconds * 0.99999)
+            now.clear()
+            for b in m.bones { now.push(b.rest) }
+            v.pose(t, mut now)
+            m.stand(now, mut at, mut bent)
+            // only the height counts: one row of each bone's matrix
+            let rows: Vec<[f32; 4]> = [[b.transform_vector3(math.Vec3.X).y, b.transform_vector3(math.Vec3.Y).y, b.transform_vector3(math.Vec3.Z).y, b.transform_point3(math.Vec3.ZERO).y] for b in bent]
+            let low = 1.0e9f32
+            for s in skin {
+                let y = 0.0f32
+                for e in 0u64..4 {
+                    if s.much[e] <= 0.0 { continue }
+                    let r = rows[s.bones[e]]
+                    y += (r[0] * s.at.x + r[1] * s.at.y + r[2] * s.at.z + r[3]) * s.much[e]
+                }
+                low = low.min(y)
+                if y < worst.low {
+                    worst.low = y
+                    worst.when = t
+                    let most = 0u64
+                    for e in 1u64..4 { if s.much[e] > s.much[most] { most = e } }
+                    worst.bone = m.bones[s.bones[most]].name.clone()
+                }
+            }
+            worst.lows.push(low)
+        }
+        out.push(move worst)
+    }
+    out
+}
+
+/// Less than this deep is left as it was made.
+priv const LEFT: f32 = 0.003
+
+/// The hips' new track for a move that sinks: as high as before, and wherever the skin was in the floor so much higher that its lowest spot stands on it. None if it doesn't sink.
+/// The recordings themselves stand up to two centimetres in the floor, and a thick boot or a big foot goes deeper.
+pub fn raised(m: model.Model, which: u64, d: Deepest) -> Option<model.Track> fails { moves.Bad } {
+    if d.low > -LEFT { return .None }
+    let hips = moves.Frame.of(m, moves.Names {})?.hips
+    let v: view model.Move = m.moves[which]
+    let last = d.lows.len() - 1
+    // two neighbours look ahead and behind, so that it rises before it would sink; then smoothed, but never less than it needs
+    let need: Vec<f32> = [(-y).max(0.0) for y in d.lows]
+    let wide: Vec<f32> = []
+    for i in 0..need.len() {
+        let most = 0.0f32
+        for j in i.saturating_sub(4)..std.num.min(i + 5, need.len()) { most = most.max(need[j]) }
+        wide.push(most)
+    }
+    let track = model.Track { bone: hips, turns: [], places: [], times: [] }
+    let now: Vec<model.Stand> = []
+    let at: Vec<math.Mat4> = []
+    let bent: Vec<math.Mat4> = []
+    let i = 0u64
+    loop {
+        let (sum, many) = (0.0f32, 0.0f32)
+        for j in i.saturating_sub(4)..std.num.min(i + 5, need.len()) { sum += wide[j]; many += 1.0 }
+        let t = v.seconds * i.to_f32() / last.to_f32()
+        now.clear()
+        for b in m.bones { now.push(b.rest) }
+        v.pose(t.min(v.seconds * 0.99999), mut now)
+        m.stand(now, mut at, mut bent)
+        let up = math.Vec3.Y.scale(sum / many)
+        // the hips lie in the frame of the bone they hang from
+        let own = if m.bones[hips].up is .Some(u) {
+            let (x, y, z) = (at[u].transform_vector3(math.Vec3.X), at[u].transform_vector3(math.Vec3.Y), at[u].transform_vector3(math.Vec3.Z))
+            math.Vec3.new(x.dot(up) / x.dot(x), y.dot(up) / y.dot(y), z.dot(up) / z.dot(z))
+        } else { up }
+        track.times.push(t)
+        track.places.push(now[hips].at.add(own))
+        if i == last { break }
+        i = std.num.min(i + 2, last)
+    }
+    .Some(track)
+}
+
+priv fn soles(from: str, to: Option<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Wrong, model.Bad, moves.Bad, std.sys.IoError } {
+    let file = std.sys.Fs.read(from)?
+    let m = model.read(file)?
+    let most = SINKS * (moves.Frame.of(m, moves.Names {})?.leg / moves.RIG_LEG).max(1.0)
+    let seen = deepest(m)
+    if to is .Some(path) {
+        let told: Vec<(u64, Vec<model.Track>)> = []
+        for i in 0..seen.len() {
+            if raised(m, i, seen[i])? is .Some(t) {
+                std.sys.Stdio.write_out("${seen[i].name}: stood ${tenth(-seen[i].low)} mm in the floor, lifted\n")?
+                told.push((i, [t]))
+            }
+        }
+        if told.len() > 0 { file = model.retell(file, told)?; m = model.read(file)?; seen = deepest(m) }
+        std.sys.Fs.write(path, file)?
+    }
+    let many = 0u64
+    let worst = 0u64
+    for i in 0..seen.len() {
+        let d: view Deepest = seen[i]
+        let bad = d.low < -most
+        if bad { many += 1 }
+        if d.low < seen[worst].low { worst = i }
+        std.sys.Stdio.write_out("${if bad { "WRONG" } else { "good" }}  ${d.name}: lowest ${tenth(d.low)} mm at ${(d.when * 100.0).round() / 100.0} s, ${d.bone}\n")?
+    }
+    if seen.len() > 0 { std.sys.Stdio.write_out("worst frame of the exported skin: ${seen[worst].name} at ${(seen[worst].when * 100.0).round() / 100.0} s, ${seen[worst].bone} ${tenth(seen[worst].low)} mm, at most ${tenth(-most)}\n")? }
+    if many > 0 { fail Wrong { many } }
+}
+priv fn tenth(metres: f32) -> f32 { (metres * 10000.0).round() / 10.0 }

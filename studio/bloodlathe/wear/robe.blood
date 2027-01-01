@@ -1,0 +1,539 @@
+/// A robe from two drawings of it spread out flat. Front and back are two sheets on one net of threads, sewn together along the drawn outline except where a hem, a cuff,
+/// the neck and the front edges are open. The drawings lie on them as they are. Then it is let down onto the body until it hangs.
+namespace wear
+
+/// The drawing as a mask on the figure: what of it is cloth, and where each metre of the figure lies in it.
+priv struct Flat { w: u64, h: u64, cloth: Vec<bool>, left: f32, top: f32, metre: f32, mid: f32, foot: f32, arm: f32 = 0.0, sleeve: f32 = 1.0, stout: f32 = 1.0 }
+/// Which dot across lies there: up to the shoulder the drawn garment is let out for a stout figure, beyond it the drawing's sleeve is longer or shorter than the figure's.
+priv fn Flat.dot(f: Flat, x: f32) -> f32 {
+    let far = (x.abs() - f.arm).max(0.0)
+    let on = (x.abs() - far) / f.stout + far * f.sleeve
+    f.mid + (if x < 0.0 { -on } else { on }) * f.metre
+}
+
+/// The drawings come on a plain backdrop: whatever is like the picture's corners isn't cloth.
+priv fn masked(p: image.Image) -> Vec<bool> {
+    let (w, h) = (p.w.to_u64(), p.h.to_u64())
+    let back = [0.0f32; 3]
+    for at in [0u64, w - 1, (h - 1) * w, h * w - 1] { for c in 0u64..3 { back[c] += p.pixels[at * 4 + c].to_f32() * 0.25 } }
+    let like: Vec<bool> = []
+    for i in 0..w * h {
+        let far = 0.0f32
+        for c in 0u64..3 { let d = p.pixels[i * 4 + c].to_f32() - back[c]; far += d * d }
+        like.push(far < 60.0 * 60.0)
+    }
+    // only what hangs together with the rim: a dark blue star inside is cloth
+    let open = Vec.filled(w * h, false)
+    let edge: Vec<u64> = []
+    for x in 0..w { edge.push(x); edge.push((h - 1) * w + x) }
+    for y in 0..h { edge.push(y * w); edge.push(y * w + w - 1) }
+    while edge.len() > 0 {
+        let i = edge.pop() ?? 0
+        if open[i] || !like[i] { continue }
+        open[i] = true
+        if i % w > 0 { edge.push(i - 1) }
+        if i % w + 1 < w { edge.push(i + 1) }
+        if i >= w { edge.push(i - w) }
+        if i + w < w * h { edge.push(i + w) }
+    }
+    [!o for o in open]
+}
+/// Cloth goes on under the backdrop, so that no blue shows at the edges.
+priv fn bled(mut p: image.Image, cloth: Vec<bool>) {
+    let (w, h) = (p.w.to_u64(), p.h.to_u64())
+    // the outermost dots of the cloth are mixed with the backdrop already
+    let sure = cloth.clone()
+    for _ in 0u64..2 {
+        let was = sure.clone()
+        for i in w..w * (h - 1) { if was[i] && !(was[i - 1] && was[i + 1] && was[i - w] && was[i + w]) { sure[i] = false } }
+    }
+    let edge: Vec<u64> = [i for i in 0..w * h if sure[i]]
+    let at = 0u64
+    while at < edge.len() {
+        let i = edge[at]
+        at += 1
+        for q in [if i % w > 0 { i - 1 } else { i }, if i % w + 1 < w { i + 1 } else { i }, if i >= w { i - w } else { i }, if i + w < w * h { i + w } else { i }] {
+            if sure[q] { continue }
+            sure[q] = true
+            for c in 0u64..4 { p.pixels[q * 4 + c] = p.pixels[i * 4 + c] }
+            edge.push(q)
+        }
+    }
+}
+
+priv fn Flat.on(f: Flat, x: f32, y: f32) -> bool {
+    let (px, py) = (f.dot(x), f.foot - y * f.metre)
+    if px < 0.0 || py < 0.0 || px >= f.w.to_f32() || py >= f.h.to_f32() { return false }
+    f.cloth[py.to_u64() * f.w + px.to_u64()]
+}
+
+/// shoulder: how high the top of the outstretched sleeve lies. The drawing is laid so that this and the hem fit the figure.
+priv fn laid(p: image.Image, shoulder: f32, hem: f32, arm: f32, reach: f32, stout: f32 = 1.0) -> Flat fails { Bad } {
+    let f = Flat { w: p.w.to_u64(), h: p.h.to_u64(), cloth: masked(p), left: 0.0, top: 0.0, metre: 1.0, mid: 0.0, foot: 0.0 }
+    let (l, r, b) = (f.w, 0u64, 0u64)
+    for y in 0..f.h { for x in 0..f.w { if f.cloth[y * f.w + x] { l = std.num.min(l, x); r = std.num.max(r, x); b = y } } }
+    if r < l + f.w / 3 { fail Bad { why: "the drawing of the robe shows no garment on a plain backdrop" } }
+    // the sleeves' upper edge, halfway out on both sides
+    let sum = 0.0f32
+    for x in [l + (r - l) / 5, r - (r - l) / 5] {
+        let y = 0u64
+        while y + 1 < f.h && !f.cloth[y * f.w + x] { y += 1 }
+        sum += y.to_f32() * 0.5
+    }
+    f.metre = (b.to_f32() - sum) / (shoulder - hem)
+    f.mid = (l + r).to_f32() * 0.5
+    f.foot = b.to_f32() + hem * f.metre
+    f.left = (l.to_f32() - f.mid) / f.metre
+    if reach > arm + 0.1 {
+        f.arm = arm
+        f.stout = stout
+        f.sleeve = (-f.left - arm / stout) / (reach - arm)
+        f.left = -reach
+    }
+    f.top = shoulder
+    f
+}
+
+/// Bones and shares of the nearest skin, for each spot, then evened out along the threads: cloth has no knuckles.
+priv fn tied(m: model.Model, at: Vec<math.Vec3>, beside: Vec<Vec<u32>>) -> (Vec<[u8; 4]>, Vec<[u8; 4]>) {
+    let count = m.bones.len()
+    let much: Vec<Vec<f32>> = []
+    for q in at {
+        let (best, part, least) = (0u64, 0u64, 1.0e9f32)
+        for k in 0..m.parts.len() {
+            let p: view model.Part = m.parts[k]
+            if !p.bends || p.name.starts_with("eye") { continue }
+            for i in 0..p.points.len() / model.POINT { let d = spot(p, i).distance_sq(q); if d < least { least = d; best = i; part = k } }
+        }
+        let row = Vec.filled(count, 0.0f32)
+        for h in 0u64..4 { row[m.parts[part].points[best * model.POINT + 32 + h].to_u64()] += m.parts[part].points[best * model.POINT + 36 + h].to_f32() / 255.0 }
+        much.push(move row)
+    }
+    for _ in 0u64..6 {
+        let was = much.clone()
+        for i in 0..much.len() {
+            if beside[i].is_empty() { continue }
+            for b in 0..count {
+                let sum = 0.0f32
+                for q in beside[i] { sum += was[q.to_u64()][b] }
+                much[i][b] = was[i][b] * 0.4 + sum / beside[i].len().to_f32() * 0.6
+            }
+        }
+    }
+    let (bones, shares): (Vec<[u8; 4]>, Vec<[u8; 4]>) = ([], [])
+    for row in much {
+        let (b, s) = ([0u8; 4], [0.0f32; 4])
+        let left = row.clone()
+        let all = 0.0f32
+        for k in 0u64..4 {
+            let best = 0u64
+            for i in 1..count { if left[i] > left[best] { best = i } }
+            b[k] = best.to_u8()
+            s[k] = left[best]
+            all += left[best]
+            left[best] = -1.0
+        }
+        let q = [0u8; 4]
+        let rest = 255u64
+        for k in 1u64..4 { q[k] = (s[k] / all * 255.0).to_u8(); rest -= q[k].to_u64() }
+        q[0] = rest.to_u8()
+        bones.push(b)
+        shares.push(q)
+    }
+    (move bones, move shares)
+}
+
+/// How much room the figure takes under the garment. Trunk and legs by height, in steps of 2 cm from the ground: how wide it is to one side, how far it comes forward and goes back. Arms by how far out: how thick, and how high their upper side lies.
+struct Room { wide: Vec<f32>, front: Vec<f32>, back: Vec<f32>, thick: Vec<f32>, top: f32 = -1.0e9 }
+priv const BIN: f32 = 0.02
+fn Room.of(m: model.Model, arm: f32) -> Room {
+    let n = 160u64
+    let r = Room { wide: Vec.filled(n, 0.0), front: Vec.filled(n, -1.0e9), back: Vec.filled(n, 1.0e9), thick: Vec.filled(n, 0.0) }
+    let (low, high) = (Vec.filled(n, math.Vec3.splat(1.0e9)), Vec.filled(n, math.Vec3.splat(-1.0e9)))
+    let limb = [m.bones[i].name.contains("arm_") || m.bones[i].name.contains("hand_") || m.bones[i].name.contains("_0") && !m.bones[i].name.starts_with("spine") && !m.bones[i].name.starts_with("neck") for i in 0..m.bones.len()]
+    let head = m.bone("Head") ?? 0
+    for p in m.parts {
+        if !p.bends { continue }
+        for i in 0..p.points.len() / model.POINT {
+            let best = 0u64
+            for h in 1u64..4 { if p.points[i * model.POINT + 36 + h] > p.points[i * model.POINT + 36 + best] { best = h } }
+            let bone = p.points[i * model.POINT + 32 + best].to_u64()
+            if bone == head { continue }
+            let q = spot(p, i)
+            if limb[bone] && q.x.abs() > arm {
+                let k = std.num.min((q.x.abs() / BIN).to_u64(), n - 1)
+                low[k] = low[k].min(q)
+                high[k] = high[k].max(q)
+                if q.x.abs() < arm + 0.25 { r.top = r.top.max(q.y) }
+            } else if !limb[bone] && q.y > 0.0 {
+                let k = std.num.min((q.y / BIN).to_u64(), n - 1)
+                r.wide[k] = r.wide[k].max(q.x.abs())
+                r.front[k] = r.front[k].max(q.z)
+                r.back[k] = r.back[k].min(q.z)
+            }
+        }
+    }
+    for k in 0..n { if high[k].y > low[k].y { r.thick[k] = ((high[k].y - low[k].y) + (high[k].z - low[k].z)) * 0.25 } }
+    r
+}
+/// A puffed shirt fills a coat's sleeve and comes through it, and nobody sees it in there: under the sleeve the arm gets no thicker than this, in metres from its middle. from, to: where the sleeve covers it.
+priv fn slimmed(mut m: model.Model, room: Room, elbow: math.Vec3, from: f32, to: f32, most_: f32) {
+    let limb = [m.bones[i].name.contains("arm_") for i in 0..m.bones.len()]
+    for p in mut m.parts {
+        if !p.bends { continue }
+        for i in 0..p.points.len() / model.POINT {
+            let q = spot(p, i)
+            let x = q.x.abs()
+            if x < from || x > to { continue }
+            let best = 0u64
+            for h in 1u64..4 { if p.points[i * model.POINT + 36 + h] > p.points[i * model.POINT + 36 + best] { best = h } }
+            if !limb[p.points[i * model.POINT + 32 + best].to_u64()] { continue }
+            let thick = most(room.thick, x)
+            if thick <= most_ { continue }
+            // it begins and ends softly
+            let much = ((x - from) / 0.06).min((to - x) / 0.05).min(1.0)
+            let by = 1.0 + (most_ / thick - 1.0) * much
+            p.points.put_u32_le(i * model.POINT + 4, (elbow.y + (q.y - elbow.y) * by).to_bits())
+            p.points.put_u32_le(i * model.POINT + 8, (elbow.z + (q.z - elbow.z) * by).to_bits())
+        }
+    }
+}
+/// The largest within 6 cm of there: cloth doesn't follow every fold.
+priv fn most(v: Vec<f32>, at: f32) -> f32 {
+    let (k, out) = ((at.max(0.0) / BIN).to_u64(), -1.0e9f32)
+    for i in k.saturating_sub(3)..std.num.min(k + 4, v.len()) { out = out.max(v[i]) }
+    out
+}
+/// How wide the drawn garment is there, to one side.
+priv fn Flat.half(f: Flat, y: f32) -> f32 {
+    let x = 0.0f32
+    while x < 1.0 && (f.on(x, y) || f.on(-x, y) || x < 0.06) { x += 0.01 }
+    x
+}
+
+/// What gives a flat spot its place round the body. room: only for a stout figure, whose body needs more than the usual depth.
+priv struct Cut { room: Option<Room>, r: Robe, seams: Vec<math.Vec3>, shoulder: f32, arm: f32, waist: f32, sleeve: f32 }
+priv fn Cut.shaped(c: Cut, q: math.Vec3, sewn: bool, before: bool) -> math.Vec3 {
+    let near = 1.0e9f32
+    for e in c.seams { near = near.min(e.distance(q)) }
+    if sewn { near = 0.0 }
+    let deep = if q.x.abs() > c.arm + 0.05 { 0.09f32 } else { 0.17f32 }
+    // the sleeves lie round the arms, and those are often a little before or behind the body's middle
+    let mid = c.waist + (c.sleeve - c.waist) * ((q.x.abs() - c.arm * 0.6) / (c.arm * 0.6)).max(0.0).min(1.0)
+    if c.room is .Some(room) {
+        // round an arm that is thicker than the flat sleeve is high, the sleeve goes deeper
+        let thick = most(room.thick, q.x.abs()).max(0.0)
+        let sleeve = (thick * 1.35 + 0.02).max(0.09)
+        let trunk = (if before { most(room.front, q.y) - mid } else { mid + most([-z for z in room.back], q.y) }) + 0.03
+        let t = ((q.x.abs() - c.arm) / 0.08 + 0.5).max(0.0).min(1.0)
+        deep = trunk.max(0.17).min(0.6) * (1.0 - t) + sleeve * t
+    }
+    let k = 1.0 - (near / 0.2).min(1.0)
+    let z = deep * (1.0 - k * k).max(0.0).sqrt()
+    if !before { return v3(q.x, q.y, mid - z) }
+    // the front edges hang apart
+    let down = ((c.shoulder - q.y) / (c.shoulder - c.r.floor)).max(0.0).min(1.0)
+    let apart = (c.r.open[0] + (c.r.open[1] - c.r.open[0]) * down).max(if q.y > c.shoulder - 0.05 { c.r.neck } else { 0.0 })
+    let half = c.arm + 0.12 + 0.2 * down
+    let x = q.x.abs()
+    let to = if x < half { apart + x * (half - apart) / half } else { x }
+    v3(if q.x < 0.0 { -to } else { to }, q.y, mid + z)
+}
+/// Where it lies in the picture that holds both drawings.
+priv fn Flat.where_(f: Flat, x: f32, y: f32, which: f32) -> (f32, f32) { ((f.dot(x) / f.w.to_f32() + which) * 0.5, (f.foot - y * f.metre) / f.h.to_f32()) }
+
+priv fn mixed(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+/// A stiff collar that stands on the rim of the neck hole. ring: that rim from one front edge round the back to the other; mid: the middle of the neck.
+/// Its outside is what the drawings show above the shoulders: the back's as it is, the front's up to the edge that runs from the tips down to the chest.
+priv fn collar(m: model.Model, r: Robe, ring: Vec<math.Vec3>, mid: math.Vec3, ff: Flat, fb: Flat, shoulder: f32, material: u64) -> model.Part fails { Bad } {
+    let bone = (m.bone("spine_03") ?? fail Bad { why: "it has no chest" }).to_u8()
+    let w = sheet()
+    let (cols, rows) = ((ring.len() - 1) * 4 + 1, 6u64)
+    let at: Vec<math.Vec3> = []
+    let ways: Vec<math.Vec3> = []
+    for i in 0..cols {
+        let k = std.num.min(i / 4, ring.len() - 2)
+        let base = ring[k].lerp(ring[k + 1], (i - k * 4).to_f32() / 4.0)
+        let way = v3(base.x - mid.x, 0.0, base.z - mid.z).normalize_or_zero()
+        ways.push(way)
+        let much = if way.z <= 0.0 { 1.0f32 } else { 1.0 - 0.95 * way.z }
+        for j in 0..rows {
+            let t = j.to_f32() / (rows - 1).to_f32()
+            // it comes out of the robe a little below the rim
+            at.push(base.add(way.scale(r.collar[1] * t * std.f32.sqrt(t) * much - 0.004)).add(v3(0.0, r.collar[0] * much * t - 0.015 * (1.0 - t), 0.0)))
+        }
+    }
+    let ups = Vec.filled(at.len(), math.Vec3.ZERO)
+    let tri: Vec<[u64; 3]> = []
+    for i in 0..cols - 1 { for j in 0..rows - 1 {
+        let c = i * rows + j
+        for t in [[c, c + 1, c + rows], [c + 1, c + rows + 1, c + rows]] {
+            let up = at[t[1]].sub(at[t[0]]).cross(at[t[2]].sub(at[t[0]]))
+            for k in t { ups[k] = ups[k].add(up) }
+            tri.push(t)
+        }
+    } }
+    // each strip belongs to one of the two drawings, so none reaches over from one into the other
+    for i in 0..cols - 1 {
+        let behind = ways[i].z + ways[i + 1].z <= 0.0
+        let first = w.hold.len()
+        for c in [i, i + 1] { for j in 0..rows {
+            let up = j.to_f32() / (rows - 1).to_f32() * 0.92
+            let way = ways[c]
+            let (u, v) = if behind { fb.where_(-way.x * (0.12 + 0.085 * up), shoulder + 0.118 * up, 1.0) } else {
+                // the lapel: from the drawn outline to the gold edge, which run together towards the chest
+                let f = way.z.max(0.0)
+                let side = if way.x < 0.0 { -1.0f32 } else { 1.0f32 }
+                ff.where_(side * mixed(0.12 + 0.085 * up, 0.03 - 0.012 * up, f), shoulder + mixed(0.118 * up, -0.11 + 0.055 * up, f), 0.0)
+            }
+            let k = c * rows + j
+            let _ = w.point(at[k], ups[k].normalize_or_zero(), u, v, [bone, 0, 0, 0], [255, 0, 0, 0], 1.0)
+        } }
+        for t in tri[i * (rows - 1) * 2..(i + 1) * (rows - 1) * 2] { for k in t { w.order.push_u32_le((first + k - i * rows).to_u32()) } }
+    }
+    w.part("cloth-collar", material)
+}
+/// The inside: the same, turned over.
+priv fn inside(p: model.Part, name: str, material: u64) -> model.Part {
+    let i = p.clone()
+    i.name = name.clone()
+    i.material = material
+    i.hold = []
+    for k in 0..i.points.len() / model.POINT {
+        let o = k * model.POINT
+        for h in 0u64..3 { i.points.put_u32_le(o + 12 + h * 4, (-f32_of(p.points, o + 12 + h * 4)).to_bits()); i.points.put_u32_le(o + h * 4, (f32_of(p.points, o + h * 4) - 0.003 * f32_of(p.points, o + 12 + h * 4)).to_bits()) }
+    }
+    for t in 0..i.count / 3 { i.order.put_u32_le(t * 12 + 4, std.bytes.load_u32_le(p.order, t * 12 + 8)); i.order.put_u32_le(t * 12 + 8, std.bytes.load_u32_le(p.order, t * 12 + 4)) }
+    i
+}
+
+/// The net as a part of the model.
+priv struct Net { tri: Vec<u32>, uv: Vec<(f32, f32)>, bones: Vec<[u8; 4]>, shares: Vec<[u8; 4]>, material: u64 }
+priv fn Net.made(n: Net, at: Vec<math.Vec3>, hold: Vec<f32>) -> model.Part {
+    let ups = Vec.filled(at.len(), math.Vec3.ZERO)
+    for t in 0..n.tri.len() / 3 {
+        let (a, b, c) = (n.tri[t * 3].to_u64(), n.tri[t * 3 + 1].to_u64(), n.tri[t * 3 + 2].to_u64())
+        let up = at[b].sub(at[a]).cross(at[c].sub(at[a]))
+        for k in [a, b, c] { ups[k] = ups[k].add(up) }
+    }
+    let w = sheet()
+    for i in 0..at.len() { let _ = w.point(at[i], ups[i].normalize_or_zero(), n.uv[i].0, n.uv[i].1, n.bones[i], n.shares[i], hold[i]) }
+    for k in n.tri { w.order.push_u32_le(k) }
+    w.part("cloth-robe", n.material)
+}
+
+fn robe(mut m: model.Model, wish: Robe, front: image.Image, back: image.Image) -> str fails { Bad, image.Error } {
+    let (arm, hand, neck, hip) = (joint(m, "upperarm_l")?, joint(m, "hand_l")?, joint(m, "neck_01")?, joint(m, "pelvis")?)
+    let r = wish.clone()
+    let shoulder = arm.y + 0.055 * neck.y / 1.5
+    let reach = if r.sleeve > 0.0 { arm.x.abs() + (hand.x.abs() - arm.x.abs()) * r.sleeve } else { r.reach }
+    let (ff, fb) = (laid(front, shoulder, r.floor, arm.x.abs(), reach)?, laid(back, shoulder, r.floor, arm.x.abs(), reach)?)
+    // a drawing knows nothing of the belly under it: is he wider than the garment, it is let out
+    let (room, stout) = (Room.of(m, arm.x.abs()), 1.0f32)
+    let y = r.floor + 0.1
+    while y < arm.y - 0.16 { stout = stout.max((most(room.wide, y) + 0.03) / ff.half(y).min(fb.half(y))); y += BIN }
+    let big = stout > 1.12 && reach > arm.x.abs() + 0.1
+    if big {
+        stout = stout.min(2.2)
+        shoulder = shoulder.max(room.top.min(arm.y + 0.1) + 0.012)
+        slimmed(mut m, room, joint(m, "lowerarm_l")?, arm.x.abs() + 0.02, reach - 0.02, 0.07)
+        room = Room.of(m, arm.x.abs())
+        ff = laid(front, shoulder, r.floor, arm.x.abs(), reach, stout)?
+        fb = laid(back, shoulder, r.floor, arm.x.abs(), reach, stout)?
+        r.neck = r.neck.max((most(room.wide, neck.y) * 0.6).min(arm.x.abs() * 0.62))
+    }
+    let s = r.thread
+    // the net, from the middle outwards
+    let across = (-ff.left / s).to_u64() + 1
+    let high = (shoulder / s).to_u64() + 2
+    let wide = across * 2 + 1
+    let full: Vec<bool> = Vec.filled(wide * high, false)
+    for j in 0..high { for i in 0..wide - 1 {
+        let q = v3((i.to_f32() - across.to_f32() + 0.5) * s, shoulder - (j.to_f32() + 0.5) * s, 0.0)
+        // both halves alike, whatever the drawing does: the figure is
+        let x = q.x.abs()
+        full[j * wide + i] = q.y > r.floor - s * 0.3 && (ff.on(x, q.y) || ff.on(-x, q.y)) && !(x < r.neck && q.y > shoulder - 0.03)
+    } }
+    // corners in use, and which of them lie on the outline
+    let used = Vec.filled(wide * high, 0u64)
+    for j in 0..high { for i in 0..wide - 1 {
+        if !full[j * wide + i] || j + 1 >= high { continue }
+        for c in [j * wide + i, j * wide + i + 1, (j + 1) * wide + i, (j + 1) * wide + i + 1] { used[c] += 1 }
+    } }
+    let flat: Vec<math.Vec3> = []
+    for j in 0..high { for i in 0..wide { flat.push(v3((i.to_f32() - across.to_f32()) * s, shoulder - j.to_f32() * s, 0.0)) } }
+    let rim = [u > 0 && u < 4 for u in used]
+    // the rim's stairs are drawn onto the outline
+    for c in 0..flat.len() {
+        if !rim[c] { continue }
+        let q = flat[c]
+        let (best, least) = (q, s * 1.1)
+        for a in 0u64..24 {
+            let (sin, cos) = std.f32.sin_cos(a.to_f32() / 24.0 * std.f32.TAU)
+            let inside = ff.on(q.x, q.y)
+            for k in 1u64..12 {
+                let d = k.to_f32() * s * 0.1
+                if d < least && ff.on(q.x + cos * d, q.y + sin * d) != inside { least = d; best = v3(q.x + cos * d, q.y + sin * d, 0.0); break }
+            }
+        }
+        // its middle line stays one
+        flat[c] = if q.x.abs() < s * 0.5 { v3(0.0, best.y.min(shoulder), 0.0) } else { best }
+    }
+    let out = 0.0f32
+    for c in 0..flat.len() { if used[c] > 0 { out = out.max(flat[c].x.abs()) } }
+    // where nothing is sewn: hem, cuffs, neck
+    let open = Vec.filled(flat.len(), false)
+    for c in 0..flat.len() {
+        if !rim[c] { continue }
+        let q = flat[c]
+        let body = q.x.abs() < arm.x.abs() + 0.45 && q.y < hip.y * 0.75
+        let hem = body && c + wide < used.len() && (used[c + wide] == 0) && q.y < r.floor + 0.25
+        let cuff = q.x.abs() > out - s * 1.3 && q.y < shoulder - s * 0.7
+        let throat = q.x.abs() < r.neck + s * 0.5 && q.y > shoulder - 0.2
+        open[c] = hem || cuff || throat && q.x.abs() < r.neck
+    }
+    // Where the hem climbs a stair, the corner in between has cloth below it and counts as seam, which left a hole beside it. In the middle that corner is hem too;
+    // near the side seams, what the open hem doesn't reach from the middle is sewn.
+    let broad = 0.0f32
+    for c in 0..flat.len() { if open[c] && flat[c].y < r.floor + 0.25 { broad = broad.max(flat[c].x.abs()) } }
+    let low = [rim[c] && flat[c].y < r.floor + 0.3 for c in 0..flat.len()]
+    for _ in 0u64..2 {
+        let was = open.clone()
+        for c in wide..flat.len() - wide {
+            if !low[c] || was[c] || flat[c].x.abs() > broad * 0.7 { continue }
+            let beside = 0u64
+            for q in [c - 1, c + 1, c - wide, c + wide] { if low[q] && was[q] { beside += 1 } }
+            if beside >= 2 { open[c] = true }
+        }
+    }
+    let reached = Vec.filled(flat.len(), false)
+    let edge: Vec<u64> = [c for c in 0..flat.len() if low[c] && open[c] && flat[c].x.abs() < broad * 0.5]
+    while edge.len() > 0 {
+        let c = edge.pop() ?? 0
+        if reached[c] { continue }
+        reached[c] = true
+        for q in [c - 1, c + 1, c - wide, c + wide] { if q < flat.len() && low[q] && open[q] { edge.push(q) } }
+    }
+    for c in 0..flat.len() { if low[c] && !reached[c] { open[c] = false } }
+    // how far each spot is from the seams: there front and back meet, elsewhere there is room for the body
+    let seams: Vec<math.Vec3> = [flat[c] for c in 0..flat.len() if rim[c] && !open[c]]
+    let waist = 0.5 * (hip.z + neck.z)
+    let cut = Cut { room: if big { .Some(room.clone()) } else { .None }, r: r.clone(), seams: move seams, shoulder, arm: arm.x.abs(), waist, sleeve: 0.5 * (arm.z + hand.z) }
+    // spots: back sheet, front sheet; on a seam both are one; the front's middle line is two
+    let none = std.u32.MAX
+    let at: Vec<math.Vec3> = []
+    let uv: Vec<(f32, f32)> = []
+    let (hinten, vorn, other) = (Vec.filled(flat.len(), none), Vec.filled(flat.len(), none), Vec.filled(flat.len(), none))
+    for c in 0..flat.len() {
+        if used[c] == 0 { continue }
+        let q = flat[c]
+        let sewn = rim[c] && !open[c]
+        hinten[c] = at.len().to_u32()
+        at.push(cut.shaped(q, sewn, false))
+        // from behind, his left is on the left of the picture
+        uv.push(fb.where_(-q.x, q.y, 1.0))
+        vorn[c] = at.len().to_u32()
+        at.push(if rim[c] && !open[c] && q.x.abs() > s * 0.5 { at[hinten[c].to_u64()] } else { cut.shaped(q, sewn, true) })
+        uv.push(ff.where_(q.x, q.y, 0.0))
+        other[c] = vorn[c]
+        if q.x.abs() < s * 0.5 {
+            other[c] = at.len().to_u32()
+            let p = at[vorn[c].to_u64()]
+            at.push(v3(-p.x, p.y, p.z))
+            uv.push(ff.where_(q.x, q.y, 0.0))
+        }
+    }
+    let tri: Vec<u32> = []
+    for j in 0..high - 1 { for i in 0..wide - 1 {
+        if !full[j * wide + i] { continue }
+        let c = [j * wide + i, j * wide + i + 1, (j + 1) * wide + i, (j + 1) * wide + i + 1]
+        // the picture's left is his right, -x; the slant changes from square to square
+        let slant = (i + j) % 2 == 0
+        let b = [hinten[k] for k in c]
+        let left = i < across
+        let v = [if left { other[k] } else { vorn[k] } for k in c]
+        if slant {
+            for k in [b[0], b[1], b[2], b[1], b[3], b[2], v[0], v[2], v[1], v[1], v[2], v[3]] { tri.push(k) }
+        } else {
+            for k in [b[0], b[3], b[2], b[0], b[1], b[3], v[0], v[3], v[1], v[0], v[2], v[3]] { tri.push(k) }
+        }
+    } }
+    // which spots are one cloth: seams were given the same place
+    let beside: Vec<Vec<u32>> = [[] for _ in at]
+    for t in 0..tri.len() / 3 { for e in 0u64..3 { let (a, b) = (tri[t * 3 + e], tri[t * 3 + (e + 1) % 3]); beside[a.to_u64()].push(b); beside[b.to_u64()].push(a) } }
+    for c in 0..flat.len() { if used[c] > 0 && at[hinten[c].to_u64()] == at[vorn[c].to_u64()] { beside[hinten[c].to_u64()].push(vorn[c]); beside[vorn[c].to_u64()].push(hinten[c]) } }
+    let (bones, shares) = tied(m, at, beside)
+    let hold: Vec<f32> = []
+    for i in 0..at.len() {
+        let p = at[i]
+        let down = shoulder - p.y
+        // sewn on round the neck and over the shoulders, then held less and less
+        let far = std.f32.hypot((p.x.abs() - arm.x.abs() * 0.8).max(0.0), down)
+        // the upper edge of a sleeve goes with the arm, or the arm would slip out of it
+        let along = if p.x.abs() > arm.x.abs() && down < 0.07 { 0.5 * (1.0 - (p.x.abs() - hand.x.abs()).max(0.0) / 0.15).max(0.0) } else { 0.0 }
+        hold.push(if far < r.sewn { 1.0 } else if far < r.sewn * 2.0 { (0.25 * (2.0 - far / r.sewn)).max(along) } else { along })
+    }
+    let paint = beside_each_other(front, ff.cloth, back, fb.cloth)
+    let of_paint = m.pictures.len()
+    m.pictures.push(image.jpeg_encode(paint, 90)?)
+    let (outer, inner) = (m.materials.len(), m.materials.len() + 1)
+    m.materials.push(stuff("robe", [1.0, 1.0, 1.0], r.rough, .Some(of_paint), 0.0, 0.0))
+    m.materials.push(stuff("robe-lining", r.lining, r.rough, .None, 0.0, 0.0))
+    let net = Net { tri: move tri, uv: move uv, bones: move bones, shares: move shares, material: outer }
+    // let down onto the body: the skin pushes it out, its weight pulls it down
+    let soft: Vec<f32> = [if h >= 1.0 { 0.12 } else { h } for h in hold]
+    m.worn.push(net.made(at, soft))
+    let w = cloth.Worn.of(m)
+    let skin: Vec<math.Mat4> = [math.Mat4.IDENTITY for _ in m.bones]
+    let still = air.Air {}
+    for _ in 0u64..90 { w.step(math.Mat4.IDENTITY, skin, still, math.Vec3.ZERO, 1.0 / 60.0) { _, _ => 0.0 } }
+    let spots = w.spots(0)
+    for i in 0..at.len() { at[i] = w.at[spots[i].to_u64()] }
+    // what is sewn on can't give way when a shoulder moves, so it lies a little higher
+    for i in 0..at.len() { if hold[i] >= 1.0 { at[i] = at[i].add(w.ups[spots[i].to_u64()].scale(0.007)) } }
+    let (worst, mean) = w.strain()
+    let p = net.made(at, hold)
+    m.worn[m.worn.len() - 1] = p.clone()
+    m.worn.push(inside(p, "lining-robe", inner))
+    if r.collar[0] > 0.0 {
+        // the rim: from his right front edge round the back to his left one
+        let row: Vec<math.Vec3> = []
+        for c in 0..flat.len() { if used[c] > 0 && rim[c] && flat[c].y > shoulder - 0.2 && flat[c].x > s * 0.4 && flat[c].x.abs() < r.neck + s * 0.5 { row.push(at[vorn[c].to_u64()]) } }
+        let ring: Vec<math.Vec3> = []
+        let more: Vec<math.Vec3> = []
+        for c in 0..flat.len() { if used[c] > 0 && rim[c] && flat[c].y > shoulder - 0.2 && flat[c].x.abs() < r.neck + s * 0.5 { more.push(at[hinten[c].to_u64()]) } }
+        row.sort_by({ a, b => if a.z > b.z { .Less } else if a.z < b.z { .Greater } else { .Equal } })
+        more.sort_by({ a, b => if a.x < b.x { .Less } else if a.x > b.x { .Greater } else { .Equal } })
+        for p in row { ring.push(v3(-p.x, p.y, p.z)) }
+        for p in more { ring.push(p) }
+        for k in 0..row.len() { ring.push(row[row.len() - 1 - k]) }
+        let mid = v3(0.0, 0.0, neck.z)
+        let c = collar(m, r, ring, mid, ff, fb, shoulder, outer)?
+        m.worn.push(inside(c, "lining-collar", inner))
+        m.worn.push(c)
+    }
+    "${if big { "robe: let out ${(stout * 100.0).round() - 100.0} % for a stout figure\n" } else { "" }}robe: ${at.len()} points, ${net.tri.len() / 3} triangles, sleeves reach ${(out * 100.0).to_u64()} cm out; threads out of length by ${(mean * 1000.0).round() / 10.0} % on average, ${(worst * 100.0).round()} % at worst"
+}
+
+/// Front and back in one picture, 1536 dots wide: about 4 dots to the centimetre on a robe, and 6 MB on the graphics chip.
+priv fn beside_each_other(front: image.Image, a: Vec<bool>, back: image.Image, b: Vec<bool>) -> image.Image {
+    let (f, k) = (front.clone(), back.clone())
+    bled(mut f, a)
+    bled(mut k, b)
+    let (w, h) = (768u64, 768u64)
+    let pixels: Vec<u8> = Vec.with_capacity(w * h * 8)
+    for y in 0..h { for x in 0..w * 2 {
+        let p: view image.Image = if x < w { f } else { k }
+        let (u, v) = (((x % w).to_f32() + 0.5) / w.to_f32() * p.w.to_f32() - 0.5, (y.to_f32() + 0.5) / h.to_f32() * p.h.to_f32() - 0.5)
+        let (x0, y0) = (u.max(0.0).to_u64(), v.max(0.0).to_u64())
+        let (x1, y1) = (std.num.min(x0 + 1, p.w.to_u64() - 1), std.num.min(y0 + 1, p.h.to_u64() - 1))
+        let (dx, dy) = ((u - x0.to_f32()).max(0.0), (v - y0.to_f32()).max(0.0))
+        for c in 0u64..3 {
+            let sum = 0.0f32
+            for (i, j, much) in [(x0, y0, (1.0 - dx) * (1.0 - dy)), (x1, y0, dx * (1.0 - dy)), (x0, y1, (1.0 - dx) * dy), (x1, y1, dx * dy)] { sum += p.pixels[(j * p.w.to_u64() + i) * 4 + c].to_f32() * much }
+            pixels.push((sum + 0.5).to_u8())
+        }
+        pixels.push(255)
+    } }
+    image.Image { w: (w * 2).to_u32(), h: h.to_u32(), pixels: move pixels }
+}

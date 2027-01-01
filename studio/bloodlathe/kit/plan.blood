@@ -1,0 +1,133 @@
+/// Where everything sits: worked out from the trunk's own form and the strips, nothing by hand.
+namespace kit
+
+/// One neck, or the tail: it begins at `root` inside the body and goes straight along `way`. up: its back. long: of one link. thick: half its width at root and tip.
+@derive(Copy)
+pub struct Stem { pub root: math.Vec3, pub way: math.Vec3, pub turn: math.Quat, pub links: u64, pub long: f32, pub thick: f32, pub neck: bool }
+
+@derive(Copy)
+pub struct Leg { pub hip: math.Vec3, pub knee: math.Vec3, pub ankle: math.Vec3, pub r: f32 }
+
+pub struct Plan { pub tall: f32, pub stems: Vec<Stem>, pub legs: Vec<Leg>, pub belly: f32, pub mid: f32, pub hump: math.Vec3, pub rump: math.Vec3, pub front: f32 }
+
+/// How high the fold of skin climbs up a neck, and how far round it, in half widths of the neck.
+priv const CLIMB: f32 = 0.42
+priv const FOLD: f32 = 1.0
+
+pub fn Plan.stem_long(s: Stem) -> f32 { s.long * s.links.to_f32() }
+
+/// The way out of the shoulders for neck k of n, as a fan: every second one higher.
+priv fn fanned(k: u64, n: u64) -> math.Vec3 {
+    let u = if n > 1 { k.to_f32() / (n - 1).to_f32() * 2.0 - 1.0 } else { 0.0f32 }
+    let wide = if n > 3 { 74.0f32 } else { 22.0 * (n - 1).to_f32() }
+    let high = if k % 2 == 1 { 58.0f32 } else { 20.0 + 6.0 * (1.0 - u.abs()) }
+    let (a, e) = (u * wide * std.f32.PI / 180.0, high * std.f32.PI / 180.0)
+    math.Vec3.new(std.f32.sin(a) * std.f32.cos(e), std.f32.sin(e), std.f32.cos(a) * std.f32.cos(e))
+}
+
+/// How far the skin lies from `from` along `way`.
+priv fn skin_at(at: Vec<math.Vec3>, from: math.Vec3, way: math.Vec3, near: f32) -> f32 {
+    let best = 0.0f32
+    for p in at {
+        let d = p.sub(from)
+        let a = d.dot(way)
+        if a > best && d.sub(way.scale(a)).length() < near { best = a }
+    }
+    best
+}
+
+pub fn Plan.of(at: Vec<math.Vec3>, necks: u64, neck: Strip, tail: Strip) -> Plan {
+    let lo = at[0]
+    let hi = at[0]
+    for p in at { lo = lo.min(p); hi = hi.max(p) }
+    let tall = hi.y - lo.y
+    let mid = (lo.z + hi.z) * 0.5
+    // the hump is the middle of the highest skin
+    let (sum, many) = (0.0f32, 0.0f32)
+    let belly = tall
+    for p in at {
+        if p.y > lo.y + tall * 0.94 { sum += p.z; many += 1.0 }
+        if p.x.abs() < tall * 0.08 && (p.z - mid).abs() < tall * 0.12 { belly = belly.min(p.y) }
+    }
+    let hump = math.Vec3.new(0.0, lo.y + tall * 0.60, sum / many.max(1.0))
+    let legs: Vec<Leg> = []
+    for (sx, sz) in [(1.0f32, 1.0f32), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
+        let (c, n, r) = (math.Vec3.ZERO, 0.0f32, 0.0f32)
+        // the shank, between foot and belly
+        for p in at { if p.x * sx > 0.0 && (p.z - mid) * sz > 0.0 && p.y > belly * 0.45 && p.y < belly * 0.85 { c = c.add(p); n += 1.0 } }
+        c = c.scale(1.0 / n.max(1.0))
+        for p in at { if p.x * sx > 0.0 && (p.z - mid) * sz > 0.0 && p.y > belly * 0.45 && p.y < belly * 0.85 { r += std.f32.hypot(p.x - c.x, p.z - c.z) / n.max(1.0) } }
+        // an elbow points back, a knee forward
+        legs.push(Leg { hip: math.Vec3.new(c.x * 0.86, tall * 0.56, c.z + 0.02 * sz * tall), knee: math.Vec3.new(c.x * 1.0, tall * 0.33, c.z + -0.05 * sz * tall), ankle: math.Vec3.new(c.x * 1.0, tall * 0.10, c.z + 0.0), r: r })
+    }
+    let stems: Vec<Stem> = []
+    let half = tall * (if necks > 3 { 0.158f32 } else { 0.19 })
+    let links = 12u64
+    for k in 0..necks {
+        let way = fanned(k, necks)
+        let out = skin_at(at, hump, way, half * 0.5)
+        let root = hump.add(way.scale(out - half * 1.1))
+        stems.push(Stem { root: root, way: way, turn: moves.faced(way, math.Vec3.Y), links: links, long: neck.slim() * 2.0 * half * 0.76 / links.to_f32(), thick: half, neck: true })
+    }
+    let rump = math.Vec3.new(0.0, lo.y + tall * 0.6, lo.z + tall * 0.45)
+    let way = math.Vec3.new(0.0, -0.12, -1.0).normalize_or_zero()
+    let thick = tall * 0.135
+    let out = skin_at(at, rump, way, thick * 0.8)
+    stems.push(Stem { root: rump.add(way.scale(out - thick * 2.2)), way: way, turn: moves.faced(way, math.Vec3.Y), links: 10, long: tail.slim() * 2.0 * thick * 0.7 / 10.0, thick: thick, neck: false })
+    Plan { tall: tall, stems: move stems, legs: move legs, belly: belly, mid: mid, hump: hump, rump: rump, front: hi.z }
+}
+
+/// A spot as a stem sees it: how far along, how far from its middle, at which angle round it.
+pub fn Stem.sees(s: Stem, p: math.Vec3) -> (f32, f32, f32) {
+    let q = s.turn.conjugate().mul_vec3(p.sub(s.root))
+    (q.z, std.f32.hypot(q.x, q.y), std.f32.atan2(q.x, -q.y))
+}
+
+/// 1 on the stem's own skin, 0 where the body isn't touched by it.
+pub fn Stem.near(s: Stem, a: f32, r: f32) -> f32 {
+    if a < -s.thick * 0.5 { return 0.0 }
+    ((s.thick * (1.0 + FOLD) - r) / (s.thick * FOLD)).max(0.0).min(1.0) * shapes.ramp(-s.thick * 0.5, s.thick * 0.3, a)
+}
+
+/// The shares of a stem's links in a spot `a` along it: halfway into a link it belongs to that link alone. One past the last is the head.
+pub fn Stem.links_at(s: Stem, a: f32) -> (u64, u64, f32) {
+    let u = (a / s.long - 0.5).max(0.0)
+    let i = std.num.min(u.to_u64(), s.links)
+    (i, std.num.min(i + 1, s.links), if i >= s.links { 0.0 } else { u - i.to_f32() })
+}
+
+/// How much wider than drawn a stem is, t along it: at its root it runs out into the body.
+pub fn flare(t: f32) -> f32 { let u = 1.0 - shapes.ramp(0.0, 0.17, t); 1.0 + 0.42 * u * u }
+
+/// The skin of the body swells into a soft ring round each stem and takes its colours there; what lies deep inside a stem is left out. The stem itself widens into that ring, see `flare`.
+pub fn Plan.grown(p: Plan, mut m: shapes.Mesh, mut tint: Vec<math.Vec3>, neck: Strip, tail: Strip) {
+    let gone: Vec<bool> = Vec.filled(m.at.len(), false)
+    for i in 0..m.at.len() {
+        let was = m.at[i]
+        let push = math.Vec3.ZERO
+        let all = 0.0f32
+        for s in p.stems {
+            let (a, r, angle) = s.sees(was)
+            let f = s.near(a, r)
+            if f <= 0.0 { continue }
+            let strip: view Strip = if s.neck { neck } else { tail }
+            let c = strip.hue(a / Plan.stem_long(s), angle)
+            tint[i] = tint[i].lerp(math.Vec3.new(lit(c.x), lit(c.y), lit(c.z)), shapes.ramp(0.35, 0.95, f))
+            // where two stems stand close their rings are one
+            push = push.add(s.way.scale(CLIMB * s.thick * f * f))
+            all += f
+            if r < s.thick * 0.55 && a > s.thick * 0.3 { gone[i] = true }
+        }
+        m.at[i] = was.add(push.scale(1.0 / all.max(1.0)))
+    }
+    let tri: Vec<u32> = []
+    let nt = m.tri.len() / 3
+    for t in 0..nt {
+        let (a, b, c) = (m.tri[t * 3], m.tri[t * 3 + 1], m.tri[t * 3 + 2])
+        if gone[a.to_u64()] && gone[b.to_u64()] && gone[c.to_u64()] { continue }
+        for q in [a, b, c] { tri.push(q) }
+    }
+    m.tri = move tri
+}
+
+pub fn lit(x: f32) -> f32 { if x <= 0.04045 { x.max(0.0) / 12.92 } else { std.f32.pow((x + 0.055) / 1.055, 2.4) } }

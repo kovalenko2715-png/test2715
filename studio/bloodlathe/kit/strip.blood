@@ -1,0 +1,156 @@
+/// A neck or a tail, drawn as three straight rows on a plain backdrop: from above, from the side, from below. Read here as one round, tapering hide.
+namespace kit
+
+/// across: for each row and each column the first and last dot of the figure. from and wide: the columns all three rows share.
+pub struct Strip { pub pic: image.Image, pub slants: Option<image.Image>, across: Vec<Vec<math.Vec2>>, from: u64, wide: u64, pub girth: f32 }
+
+pub fn Strip.of(move pic: image.Image, move slants: Option<image.Image>) -> Strip fails { model.Bad } {
+    let (w, h) = (pic.w.to_u64(), pic.h.to_u64())
+    let back = Backdrop.of(pic)
+    // three rows of the picture that hold figure, whatever their heights
+    let full: Vec<bool> = []
+    for y in 0..h {
+        let many = 0u64
+        for x in 0..w { if !back.at(pic, y * w + x) { many += 1 } }
+        full.push(many > w / 50)
+    }
+    let bands: Vec<(u64, u64)> = []
+    let y = 0u64
+    while y < h {
+        if !full[y] { y += 1; continue }
+        let top = y
+        while y < h && full[y] { y += 1 }
+        if y - top > h / 40 { bands.push((top, y)) }
+    }
+    if bands.len() != 3 { fail model.Bad { why: "a neck, a tail or a snake's middle is drawn as three rows with plain backdrop between them, and this drawing shows ${bands.len()}" } }
+    let across: Vec<Vec<math.Vec2>> = []
+    let from = 0u64
+    let to = w
+    for b in bands {
+        // a pointed tip can be thinner than what makes a row
+        let (y0, y1) = (if b.0 > 8 { b.0 - 8 } else { 0 }, std.num.min(b.1 + 8, h))
+        let line: Vec<math.Vec2> = []
+        let first = w
+        let last = 0u64
+        for x in 0..w {
+            let (a, c) = (h, 0u64)
+            for q in y0..y1 { if !back.at(pic, q * w + x) { a = std.num.min(a, q); c = q } }
+            if c > a { first = std.num.min(first, x); last = x }
+            line.push(if c > a { math.Vec2.new(a.to_f32(), c.to_f32()) } else { math.Vec2.ZERO })
+        }
+        from = std.num.max(from, first)
+        to = std.num.min(to, last)
+        across.push(move line)
+    }
+    if to < from + w / 2 { fail model.Bad { why: "the three rows don't lie below each other" } }
+    // the very ends are the edges of the cut
+    let edge = (to - from) / 100
+    let s = Strip { pic: move pic, slants: move slants, across: move across, from: from + edge, wide: to - from - 2 * edge, girth: 1.0 }
+    s.girth = s.half(0.02).x + s.half(0.02).y
+    move s
+}
+
+/// Half width and half height at t, 0 at the body, 1 at the far end, in dots; a little smoothed.
+pub fn Strip.half(s: Strip, t: f32) -> math.Vec2 {
+    let mid = s.from + (t.max(0.0).min(1.0) * s.wide.to_f32()).to_u64()
+    let sum = math.Vec2.ZERO
+    let many = 0.0f32
+    for i in 0u64..41 {
+        let x = mid + i
+        if x < s.from + 20 || x > s.from + s.wide + 20 { continue }
+        let c = x - 20
+        let (a, b, d) = (s.across[0][c], s.across[1][c], s.across[2][c])
+        sum = sum.add(math.Vec2.new((a.y - a.x + d.y - d.x) * 0.25, (b.y - b.x) * 0.5))
+        many += 1.0
+    }
+    sum.scale(1.0 / many.max(1.0))
+}
+/// How long it is, in its own thicknesses at the body.
+pub fn Strip.slim(s: Strip) -> f32 { s.wide.to_f32() / s.girth }
+
+priv fn dot_of(p: image.Image, x: f32, y: f32) -> math.Vec3 {
+    let (w, h) = (p.w.to_u64(), p.h.to_u64())
+    let (x0, y0) = (x.max(0.0).min(w.to_f32() - 2.0), y.max(0.0).min(h.to_f32() - 2.0))
+    let (i, j) = (x0.to_u64(), y0.to_u64())
+    let (a, b) = (x0 - i.to_f32(), y0 - j.to_f32())
+    let k = j * w + i
+    dot_at(p, k).lerp(dot_at(p, k + 1), a).lerp(dot_at(p, k + w).lerp(dot_at(p, k + w + 1), a), b)
+}
+priv fn dot_at(p: image.Image, k: u64) -> math.Vec3 { math.Vec3.new(p.pixels[k * 4].to_f32(), p.pixels[k * 4 + 1].to_f32(), p.pixels[k * 4 + 2].to_f32()).scale(1.0 / 255.0) }
+
+/// How much of a spot at this angle comes from the row above or below instead of the side. Narrow, so that no scale shows twice.
+priv fn cap(cs: f32) -> f32 { shapes.ramp(0.62, 0.76, cs.abs()) }
+
+/// A dot of one row of the drawing, `up` from its middle line towards its edge.
+priv fn Strip.row(s: Strip, r: u64, x: f32, up: f32) -> math.Vec3 {
+    let e = s.across[r][x.to_u64()]
+    dot_of(s.pic, x, (e.x + e.y) * 0.5 - up * 0.47 * (e.y - e.x))
+}
+
+/// The colour at t along and at an angle round it: 0 below, a half turn above. As stored in a picture, 0 to 1.
+pub fn Strip.hue(s: Strip, t: f32, angle: f32) -> math.Vec3 {
+    let (sn, cs) = std.f32.sin_cos(angle)
+    let x = s.from.to_f32() + t.max(0.0).min(1.0) * s.wide.to_f32()
+    let much = cap(cs)
+    let side = if much < 1.0 { s.row(1, x, -cs) } else { math.Vec3.ZERO }
+    let over = if much > 0.0 { s.row(if cs < 0.0 { 0 } else { 2 }, x, sn) } else { math.Vec3.ZERO }
+    side.lerp(over, much)
+}
+
+/// Which way the skin leans there beside a smooth tube: along, round (with the angle) and out.
+fn Strip.lean(s: Strip, p: image.Image, t: f32, angle: f32) -> math.Vec3 {
+    let (sn, cs) = std.f32.sin_cos(angle)
+    let x = s.from.to_f32() + t * s.wide.to_f32()
+    let c = x.to_u64()
+    let much = cap(cs)
+    let sum = math.Vec3.ZERO
+    for r in 0u64..3 {
+        let share = if r == 1 { 1.0 - much } else if (r == 0) == (cs < 0.0) { much } else { 0.0f32 }
+        if share <= 0.0 { continue }
+        let up = if r == 1 { -cs } else { sn }
+        let on = if r == 1 { sn } else { cs }
+        let n = dot_of(p, x, (s.across[r][c].x + s.across[r][c].y) * 0.5 - up * 0.47 * (s.across[r][c].y - s.across[r][c].x)).scale(2.0).sub(math.Vec3.ONE)
+        // the tube itself leans up by asin(up): take that off
+        let flat = std.f32.sqrt((1.0 - up * up).max(0.0))
+        let round = n.y * flat - n.z * up
+        sum = sum.add(math.Vec3.new(n.x, if on < 0.0 { -round } else { round }, n.y * up + n.z * flat).scale(share))
+    }
+    sum
+}
+
+/// The hide unrolled: colour, bumps, and how rough and how shaded. Along to the right, round it downwards, the belly at the edge.
+pub fn Strip.sheets(s: Strip, long: u64 = 2048, round_: u64 = 512) -> Vec<Vec<u8>> needs { std.tasks.Tasks } fails { image.Error } {
+    let hue: Vec<math.Vec3> = Vec.filled(long * round_, math.Vec3.ZERO)
+    let tilt: Vec<math.Vec3> = Vec.filled(long * round_, math.Vec3.Z)
+    std.tasks.par_for_chunks_mut(mut hue.view_of_mut(), long, { (y: u64, mut out: [math.Vec3]) -> () =>
+        for x in 0..out.len() { out[x] = s.hue(x.to_f32() / (long - 1).to_f32(), (y.to_f32() + 0.5) / round_.to_f32() * 2.0 * std.f32.PI) }
+    })
+    if s.slants is .Some(p) {
+        std.tasks.par_for_chunks_mut(mut tilt.view_of_mut(), long, { (y: u64, mut out: [math.Vec3]) -> () =>
+            let mean = math.Vec3.ZERO
+            for x in 0..out.len() {
+                out[x] = s.lean(p, x.to_f32() / (long - 1).to_f32(), (y.to_f32() + 0.5) / round_.to_f32() * 2.0 * std.f32.PI)
+                mean = mean.add(out[x])
+            }
+            // no painter gets the round of a tube quite right: what a whole line leans is the tube, not its scales
+            mean = mean.scale(1.0 / out.len().to_f32())
+            for x in 0..out.len() { out[x] = math.Vec3.new(out[x].x - mean.x, out[x].y - mean.y, out[x].z.max(0.3)).normalize_or_zero() }
+        })
+    }
+    pictured(hue, tilt, long, round_)?
+}
+/// Colours and slants as three pictures: colour, bumps, and how rough and how shaded.
+fn pictured(hue: Vec<math.Vec3>, tilt: Vec<math.Vec3>, long: u64, round_: u64) -> Vec<Vec<u8>> fails { image.Error } {
+    let (a, b, c): (Vec<u8>, Vec<u8>, Vec<u8>) = ([], [], [])
+    for i in 0..hue.len() {
+        let (h, n) = (hue[i], tilt[i])
+        for v in [h.x, h.y, h.z, 1.0] { a.push(shapes.byte(v)) }
+        for v in [0.5 + 0.5 * n.x, 0.5 - 0.5 * n.y, 0.5 + 0.5 * n.z, 1.0] { b.push(shapes.byte(v)) }
+        // the grooves between scales are dark, rough and shut
+        let open = shapes.ramp(0.05, 0.3, (h.x + h.y + h.z) / 3.0)
+        for v in [0.6 + 0.4 * open, 0.86 - 0.24 * open, 0.0, 1.0] { c.push(shapes.byte(v)) }
+    }
+    let out: Vec<Vec<u8>> = []
+    for d in [a, b, c] { out.push(image.png_encode(image.Image { w: long.to_u32(), h: round_.to_u32(), pixels: d.clone() })?) }
+    out
+}

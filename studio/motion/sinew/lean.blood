@@ -1,0 +1,37 @@
+/// A finished clip as the pose to lean towards: its shapes and its timing stay, the weight is put right.
+namespace sinew
+
+/// The bones of a body file, in its own order.
+pub fn names_of(text: str) -> Vec<str> fails { Bad } {
+    let j = std.json.Value.parse(text) catch { _ => fail Bad { why: "the body isn't readable JSON" } }
+    let bones: view std.json.Value = j.get_view("bones") ?? fail Bad { why: "the body has no bones" }
+    let out: Vec<str> = []
+    match bones {
+        .Object { keys, values } => { for i in 0..keys.len() { out.push(keys[i].clone()) } },
+        _ => fail Bad { why: "the bones aren't a list of names" },
+    }
+    out
+}
+
+/// Reads frames, seconds between them, angles and soles; then for every frame its pose, and for every sole whether it stands, and where.
+pub fn Beast.leaning(b: Beast, text: str, taste: Taste) -> Score fails { Bad } {
+    let x: Vec<f64> = []
+    for line in text.lines() { for s in line.split(" ") { if s.len() > 0 { x.push(std.num.parse_f64(s) catch { _ => fail Bad { why: "$s isn't a number" } }) } } }
+    let n = x[0].to_u64()
+    let ns = b.soles.len()
+    if x[2].to_u64() != b.angles || x[3].to_u64() != ns { fail Bad { why: "the clip has ${x[2]} angles and ${x[3]} soles, the body ${b.angles} and $ns" } }
+    let like: Vec<f64> = []
+    let treads: Vec<Tread> = []
+    let at = 4u64
+    for t in 0..n {
+        for i in 0..b.angles { like.push(x[at + i]) }
+        at += b.angles
+        for i in 0..ns {
+            let down = x[at] > 0.5
+            let was = t > 0 && treads[(t - 1) * ns + i].down
+            treads.push(if down { Tread { down, kept: was, load: 1.5, at: v(x[at + 1], 0.0, x[at + 2]), sure: 3.0 } } else { Tread {} })
+            at += 3
+        }
+    }
+    Score { frames: n, step: x[1], round: false, way: 0.0, treads: move treads, wants: [], pushes: [], like: move like, fixed: [t < 2 || t + 2 >= n for t in 0..n], power: Vec.filled(n, 1.0), taste }
+}

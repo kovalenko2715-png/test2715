@@ -1,0 +1,147 @@
+/// One sheet, or a sheet and its coloured twin, becomes one body.
+namespace spin
+
+/// solid: the body, in dots of its sheet. alike: the drawings after they agreed with each other. cams: one for each drawing, also for one held back.
+pub struct Made { pub solid: Solid, pub views: Vec<View>, pub alike: Vec<View>, pub cams: Vec<Cam>, pub use: Vec<u64>, pub lo: math.Vec3, pub hi: math.Vec3, pub high: f32, pub text: str, pub looks: Vec<Vec<math.Vec3>> = [] }
+
+pub fn share(x: f32) -> str {
+    let t = (x * 10000.0 + 0.5).to_u64()
+    let rest = t % 100
+    if rest < 10 { "${t / 100}.0$rest %" } else { "${t / 100}.$rest %" }
+}
+
+/// The sides of one sheet, laid over each other as well as they go, before anything is shaped. before, after: which share of them no common body can fill, at the ordered angles and at those found.
+pub struct Sided { pub views: Vec<View>, pub cams: Vec<Cam>, pub use: Vec<u64>, pub half: f32, pub high: f32, pub before: f32, pub after: f32 }
+
+/// The words are those of `made`.
+pub fn laid(sheet: image.Image, hold: u64, trust: bool, straight: bool, turns: bool, square: bool = false, level: bool = false, plain: bool = false) -> Sided needs { std.tasks.Tasks } fails { Unreadable } {
+    let views = views_of(grown_over(sheet))?
+    if plain { for v in mut views { v.closed(8.0) } }
+    eyes_owned(mut views, sheet, level)
+    if hold != 99 && hold >= views.len() { fail Unreadable { why: "reserved side is missing from the sheet" } }
+    let use: Vec<u64> = []
+    for k in 0..views.len() { if k != hold && !(straight && views.len() > 4 && k % 2 == 1) { use.push(k) } }
+    let cams = ordered(views)
+    if level { levelled(views, mut cams) }
+    let (half, high) = room_for(views, cams, use)
+    let before = unfilled(views, cams, use, half, high, 1.0, 3.0)
+    let after = before
+    if !trust {
+        // small shifts can end one finger beside the right place: first lay each side over the one that looks from straight across
+        for k in views.len() / 2..views.len() { if k != hold && k - views.len() / 2 != hold { cams[k].cx = facing(views, cams, k - views.len() / 2, k) } }
+        let (better, left) = solved(views, cams, use, turns, square)
+        cams = better
+        after = left
+    }
+    Sided { views: move views, cams: move cams, use: move use, half: half, high: high, before: before, after: after }
+}
+
+/// The side that spoils it most: without it the others fit best. What is left over then.
+pub fn Sided.odd_one(g: Sided) -> (u64, f32) needs { std.tasks.Tasks } {
+    let (which, least) = (0u64, 1.0f32)
+    for k in g.use {
+        let left = unfilled(g.views, g.cams, [q for q in g.use if q != k], g.half, g.high, 1.0, 3.0)
+        if left < least { which = k; least = left }
+    }
+    (which, least)
+}
+
+/// sheet: as drawn, magenta sockets and all. second: the same sheet with each dot coloured by the way the skin looks. hold: a side that takes no part. trust: take the ordered angles as they are. straight: of eight sides only the four straight ones shape the body. turns: may a drawing be turned from its ordered angle, or only shifted? square: may only the slanted ones be turned? level: painters draw the front of a long body larger than its side; seen from far away every side is equally high, so each is brought to the height of the highest.
+pub fn made(sheet: image.Image, second: Option<image.Image>, hold: u64, trust: bool, straight: bool, turns: bool, square: bool = false, level: bool = false, plain: bool = false, coarse: bool = false, beast: bool = false, arms: bool = false) -> Made needs { std.tasks.Tasks } fails { Unreadable } {
+    let g = laid(sheet, hold, trust, straight, turns, square, level, plain)?
+    let (views, cams, use, half, high, before, after) = (g.views, g.cams, g.use, g.half, g.high, g.before, g.after)
+    let text = "The drawings leave ${share(before)} that no common body can fill at the ordered angles, ${share(after)} at the angles used.\n"
+    // with a coloured twin the four straight outlines shape the body. The slanted ones never fit them quite: they only cut off
+    // what stands out far, and say how the skin looks
+    let held: Vec<u64> = []
+    for k in use { if second is .None || views.len() <= 4 || k % 2 == 0 { held.push(k) } }
+    let mine: Vec<View> = []
+    let from: Vec<Cam> = []
+    for k in held {
+        mine.push(views[k].clone())
+        from.push(cams[k])
+    }
+    // the palm and the back of a hand are one outline seen from both sides
+    if views.len() == 4 && mine.len() == 4 { mine = [met(mine, from, 0, 2, false), met(mine, from, 1, 3, true), met(mine, from, 2, 0, false), met(mine, from, 3, 1, true)] }
+    let wide = extent(mine, from)
+    let lo = math.Vec3.new(-wide.x - 10.0, -8.0, -wide.z - 10.0)
+    let hi = math.Vec3.new(wide.x + 10.0, high + 8.0, wide.z + 10.0)
+    let (solid, alike) = body_of(mine, from, lo, hi, half, std.f32.max(if coarse { std.f32.max(high, std.f32.max(wide.x, wide.z) * 2.0) / 190.0 } else { high / 270.0 }, 1.0))
+    if beast { solid.on_fours(views, cams, high) }
+    // the better the drawings agree, the closer the slanted ones may cut
+    let spare = high * std.f32.min(std.f32.max((after - 0.004) * 1.4, 0.004), 0.04)
+    let looks: Vec<Vec<math.Vec3>> = []
+    if second is .Some(twin) {
+        let block = solid.clone()
+        for go in 0..2 {
+            // a slanted outline is only sure of its place once there is a body to hold it against
+            if go == 1 {
+                if coarse { break }
+                if held.len() == use.len() { break }
+                let m = shapes.mesh_of(solid, lo, hi, solid.step * 2.0).without_crumbs(0.002)
+                let ups = m.ups()
+                text.push("held against the first body, the slanted sides turn to")
+                for k in use {
+                    if held.contains(k) { continue }
+                    let (better, _fit) = found(m, ups, views[k], cams[k], if turns { 1.0 } else { 0.0 })
+                    cams[k] = better
+                    text.push(" ${tenths(better.yaw / DEGREE)}")
+                }
+                text.push(" degrees\n")
+                solid = block.clone()
+            }
+            let loose: Vec<View> = []
+            let aside: Vec<Cam> = []
+            for k in use {
+                if held.contains(k) { continue }
+                let v = views[k].clone()
+                for i in 0..v.d.len() { v.d[i] -= spare }
+                loose.push(move v)
+                aside.push(cams[k])
+            }
+            if loose.len() > 0 {
+                let room = room_of(loose, aside, lo, hi, solid.step)
+                room.spared(views, cams, high * 0.04)
+                solid.within(room)
+            }
+            let (deeper, how, ways) = shaped(solid, twin.clone(), views, alike, held, use, loose, aside, cams, half, high / 400.0, coarse)
+            solid = deeper
+            looks = [[] for _v in views]
+            for e in 0..use.len() { looks[use[e]] = ways[e].clone() }
+            text.push(how)
+        }
+    }
+    // the pictures shape what is there, and they thin a leg that one of them hides
+    if beast { solid.on_fours(views, cams, high) }
+    if arms { let r = solid.two_arms(views, cams, high); if r > 0.0 { text.push("two arms of ${tenths(r)} dots set in before the chest\n") } }
+    Made { solid: move solid, views: move views, alike: move alike, cams: move cams, use: move held, lo: lo, hi: hi, high: high, text: move text, looks: move looks }
+}
+
+/// Gives each side the scale that makes all of them equally high.
+priv fn levelled(views: Vec<View>, mut cams: Vec<Cam>) {
+    let tall: Vec<f32> = []
+    let most: f32 = 1.0
+    for k in 0..views.len() {
+        let v: view View = views[k]
+        let top = v.h
+        for i in 0..v.d.len() { if v.d[i] < 0.0 { top = i / v.w; break } }
+        let own = std.f32.max(cams[k].cy - top.to_f32(), 1.0)
+        tall.push(own)
+        most = std.f32.max(most, own)
+    }
+    for k in 0..cams.len() { cams[k].s = tall[k] / most }
+}
+
+/// The outline of drawing a, halfway to that of b, which looks from straight across. Two drawn fingers that lie beside each other by half
+/// their width would leave a splinter where both cover; halfway between them there is a finger as thick as drawn. both: all that either of them covers, for the narrow sides, where a thumb is forgotten behind the hand.
+priv fn met(views: Vec<View>, cams: Vec<Cam>, a: u64, b: u64, both: bool) -> View {
+    let v = views[a].clone()
+    let o: view View = views[b]
+    for i in 0..v.d.len() {
+        let x = ((i % v.w).to_f32() - cams[a].cx) / cams[a].s
+        let y = (cams[a].cy - (i / v.w).to_f32()) / cams[a].s
+        let other = at(o.d, o.w, o.h, cams[b].cx - x * cams[b].s, cams[b].cy - y * cams[b].s)
+        v.d[i] = if both { std.f32.min(v.d[i], other) } else { (v.d[i] + other) * 0.5 }
+    }
+    v
+}

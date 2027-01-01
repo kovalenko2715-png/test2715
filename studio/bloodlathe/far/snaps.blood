@@ -1,0 +1,226 @@
+/// Snapshots of a figure: one row for each side it is seen from, one frame in it for each moment of a move. On flat paint alone, without light, and a second sheet with the way each dot faces, so that a game can light them.
+namespace far
+
+/// What is drawn of one part: where its points are on the paint, its triangles, its paint.
+struct Skin { part: u64, order: Vec<u32>, paint: u64, tint: math.Vec3, cut: f32 }
+/// What every frame shows, in metres: how wide and high it is, and how high its lower edge lies. The figure stands on 0, in the middle.
+@derive(Copy)
+pub struct Frame { pub wide: f32, pub high: f32, pub low: f32 }
+/// How the snapshots are taken. dots: how many the longer side of a frame has. tilts: from how high they look down, in radians.
+pub struct Shots { pub sides: u64 = 16, pub shots: u64 = 16, pub dots: u64 = 96, pub tilts: Vec<f32> = [0.09, 0.45, 0.87] }
+/// Two sheets of one move from one height: RGBA, `wide` dots across.
+pub struct Sheet { pub wide: u64, pub high: u64, pub colours: Vec<u8>, pub facings: Vec<u8> }
+
+/// Whoever is photographed: the figure, and its paint made small enough that far away nothing flickers.
+pub struct Sitter { m: model.Model, skins: Vec<Skin>, paints: Vec<image.Image> }
+priv fn word(b: [u8], at: u64) -> u32 { b[at].to_u32() | b[at + 1].to_u32() << 8 | b[at + 2].to_u32() << 16 | b[at + 3].to_u32() << 24 }
+priv fn three(b: [u8], at: u64) -> math.Vec3 { math.Vec3.new(thin.float(b, at), thin.float(b, at + 4), thin.float(b, at + 8)) }
+
+pub fn sitter(move m: model.Model) -> Sitter fails { image.Error } {
+    // a cloak and long hair belong in the picture too, as they hang on the bones
+    for p in m.worn { m.parts.push(p.clone()) }
+    let paints: Vec<image.Image> = []
+    let which: Vec<Option<u64>> = Vec.filled(m.pictures.len(), .None)
+    let skins: Vec<Skin> = []
+    for k in 0..m.parts.len() {
+        let p = m.parts[k]
+        let s = m.materials[p.material]
+        // a glass globe would hide the head in it
+        if s.clear > 0.0 { continue }
+        let paint = std.u64.MAX
+        if s.picture is .Some(n) {
+            if which[n] == .None {
+                which[n] = .Some(paints.len())
+                paints.push(image.decode(thin.smaller(m.pictures[n].clone(), 512, 92)?, image.Caps.default())?)
+            }
+            paint = which[n] ?? 0
+        }
+        skins.push(Skin { part: k, order: [word(p.order, i * 4) for i in 0..p.count], paint, tint: math.Vec3.new(s.colour[0], s.colour[1], s.colour[2]), cut: s.cut })
+    }
+    Sitter { m: move m, skins: move skins, paints: move paints }
+}
+
+/// One part at one moment: where its points are, and which way they face.
+struct Now { at: Vec<math.Vec3>, face: Vec<math.Vec3> }
+/// All parts, `t` of the way through a move. Without a move, as it rests.
+fn Sitter.poses(s: Sitter, move_: Option<u64>, t: f32) -> Vec<Now> {
+    let now: Vec<model.Stand> = [b.rest for b in s.m.bones]
+    if move_ is .Some(k) { s.m.pose(k, t * s.m.moves[k].seconds, mut now) }
+    let at: Vec<math.Mat4> = []
+    let skin: Vec<math.Mat4> = []
+    s.m.stand(now, mut at, mut skin)
+    let out: Vec<Now> = []
+    for k in s.skins {
+        let p = s.m.parts[k.part]
+        let one = Now { at: [], face: [] }
+        for i in 0..p.points.len() / model.POINT {
+            let o = i * model.POINT
+            let (q, n) = (three(p.points, o), three(p.points, o + 12))
+            if p.bends && skin.len() > 0 {
+                let (where_, way) = (math.Vec3.ZERO, math.Vec3.ZERO)
+                for e in 0u64..4 {
+                    let share = p.points[o + 36 + e].to_f32() / 255.0
+                    if share == 0.0 { continue }
+                    let b = p.points[o + 32 + e].to_u64()
+                    where_ = where_.add(skin[b].transform_point3(q).scale(share))
+                    way = way.add(skin[b].transform_vector3(n).scale(share))
+                }
+                one.at.push(where_)
+                one.face.push(way.normalize_or_zero())
+            } else {
+                let all = if p.on is .Some(b) { at[b].mul(p.lies) } else { p.lies }
+                one.at.push(all.transform_point3(q))
+                one.face.push(all.transform_vector3(n).normalize_or_zero())
+            }
+        }
+        out.push(move one)
+    }
+    out
+}
+
+/// The smallest frame that holds the figure at all these moments, from every side and height.
+fn frame_of(all: Vec<Vec<Now>>, tilts: [f32]) -> Frame {
+    let (out, low, top) = (0.0f32, 1.0e9f32, -1.0e9f32)
+    for one in all { for k in one { for p in k.at {
+        let r = (p.x * p.x + p.z * p.z).sqrt()
+        out = out.max(r)
+        for t in tilts {
+            let (s, c) = std.f32.sin_cos(t)
+            low = low.min(p.y * c - r * s)
+            top = top.max(p.y * c + r * s)
+        }
+    } } }
+    let edge = (top - low).max(out * 2.0) * 0.02
+    Frame { wide: (out + edge) * 2.0, high: top - low + edge * 2.0, low: low - edge }
+}
+/// How many dots a frame has, each way. Even numbers, so that a sheet can be halved.
+pub fn Frame.dots(f: Frame, most: u64) -> (u64, u64) {
+    let one = most.to_f32() / f.wide.max(f.high)
+    ((f.wide * one * 0.5).ceil().to_u64() * 2, (f.high * one * 0.5).ceil().to_u64() * 2)
+}
+
+/// Each dot of a snapshot is the middle of so many, each way.
+priv const FINER: u64 = 2
+struct Canvas { w: u64, h: u64, deep: Vec<f32>, hue: Vec<math.Vec3>, way: Vec<math.Vec3> }
+/// Light is added up, and not its bytes.
+priv fn light(b: u8) -> f32 { std.f32.pow(b.to_f32() / 255.0, 2.2) }
+priv fn Sitter.hue(s: Sitter, k: Skin, u: f32, v: f32) -> Option<math.Vec3> {
+    if k.paint == std.u64.MAX { return .Some(k.tint) }
+    let p = s.paints[k.paint]
+    let (x, y) = (((u - u.floor()) * p.w.to_f32()).to_u64(), ((v - v.floor()) * p.h.to_f32()).to_u64())
+    let at = (std.num.min(y, p.h.to_u64() - 1) * p.w.to_u64() + std.num.min(x, p.w.to_u64() - 1)) * 4
+    if k.cut > 0.0 && p.pixels[at + 3].to_f32() < k.cut * 255.0 { return .None }
+    .Some(math.Vec3.new(light(p.pixels[at]) * k.tint.x, light(p.pixels[at + 1]) * k.tint.y, light(p.pixels[at + 2]) * k.tint.z))
+}
+/// One figure on one canvas, seen from `side` (radians, 0 from the front, then round to its left) and `tilt` from above.
+fn Sitter.drawn(s: Sitter, all: Vec<Now>, side: f32, tilt: f32, f: Frame, w: u64, h: u64) -> Canvas {
+    let c = Canvas { w, h, deep: Vec.filled(w * h, -1.0e9), hue: Vec.filled(w * h, math.Vec3.ZERO), way: Vec.filled(w * h, math.Vec3.ZERO) }
+    let (sin, cos) = std.f32.sin_cos(side)
+    let (down, level) = std.f32.sin_cos(tilt)
+    for n in 0..s.skins.len() {
+        let k = s.skins[n]
+        let points = s.m.parts[k.part].points
+        let at: Vec<math.Vec3> = []
+        for p in all[n].at {
+            let q = seen(p, sin, cos, down, level)
+            at.push(math.Vec3.new((q.x / f.wide + 0.5) * w.to_f32() - 0.5, (1.0 - (q.y - f.low) / f.high) * h.to_f32() - 0.5, q.z))
+        }
+        for t in 0..k.order.len() / 3 {
+            let i = [k.order[t * 3].to_u64(), k.order[t * 3 + 1].to_u64(), k.order[t * 3 + 2].to_u64()]
+            let (a, b, d) = (at[i[0]], at[i[1]], at[i[2]])
+            let area = (b.x - a.x) * (d.y - a.y) - (d.x - a.x) * (b.y - a.y)
+            if area.abs() < 1.0e-9 { continue }
+            let (x0, x1) = (a.x.min(b.x).min(d.x).ceil().max(0.0), a.x.max(b.x).max(d.x).floor().min(w.to_f32() - 1.0))
+            let (y0, y1) = (a.y.min(b.y).min(d.y).ceil().max(0.0), a.y.max(b.y).max(d.y).floor().min(h.to_f32() - 1.0))
+            let y = y0
+            while y <= y1 {
+                let x = x0
+                while x <= x1 {
+                    let v = ((x - a.x) * (d.y - a.y) - (d.x - a.x) * (y - a.y)) / area
+                    let q = ((b.x - a.x) * (y - a.y) - (x - a.x) * (b.y - a.y)) / area
+                    let u = 1.0 - v - q
+                    let deep = a.z * u + b.z * v + d.z * q
+                    let o = y.to_u64() * w + x.to_u64()
+                    x += 1.0
+                    if u < 0.0 || v < 0.0 || q < 0.0 || deep <= c.deep[o] { continue }
+                    let uv = [thin.float(points, i[0] * model.POINT + 24 + e) * u + thin.float(points, i[1] * model.POINT + 24 + e) * v + thin.float(points, i[2] * model.POINT + 24 + e) * q for e in [0u64, 4]]
+                    let .Some(hue) = s.hue(k, uv[0], uv[1]) else { continue }
+                    let way = seen(all[n].face[i[0]].scale(u).add(all[n].face[i[1]].scale(v)).add(all[n].face[i[2]].scale(q)), sin, cos, down, level).normalize_or_zero()
+                    c.deep[o] = deep
+                    c.hue[o] = hue
+                    // the far side of a wing or a cloak shows too
+                    c.way[o] = if way.z < 0.0 { way.scale(-1.0) } else { way }
+                }
+                y += 1.0
+            }
+        }
+    }
+    c
+}
+/// As the camera has it: x to the right, y up, z towards the viewer.
+priv fn seen(p: math.Vec3, sin: f32, cos: f32, down: f32, level: f32) -> math.Vec3 {
+    let (x, z) = (p.x * cos - p.z * sin, p.x * sin + p.z * cos)
+    math.Vec3.new(x, p.y * level - z * down, p.y * down + z * level)
+}
+priv fn byte(x: f32) -> u8 { (x.max(0.0).min(1.0) * 255.0 + 0.5).to_u8() }
+/// Lays a canvas into its frame of the row, each dot the middle of four. `left`: dots before the frame.
+priv fn Canvas.into(c: Canvas, mut row: [u8], across: u64, left: u64, facing: bool) {
+    let (w, h) = (c.w / FINER, c.h / FINER)
+    for y in 0..h { for x in 0..w {
+        let sum = math.Vec3.ZERO
+        let n = 0.0f32
+        for j in 0..FINER { for i in 0..FINER {
+            let o = (y * FINER + j) * c.w + x * FINER + i
+            if c.deep[o] <= -1.0e8 { continue }
+            n += 1.0
+            sum = sum.add(if facing { c.way[o] } else { c.hue[o] })
+        } }
+        if n == 0.0 { continue }
+        let to = (y * across + left + x) * 4
+        let v = if facing { sum.normalize_or_zero().scale(0.5).add(math.Vec3.new(0.5, 0.5, 0.5)) } else { let q = sum.scale(1.0 / n); math.Vec3.new(std.f32.pow(q.x, 0.45454545), std.f32.pow(q.y, 0.45454545), std.f32.pow(q.z, 0.45454545)) }
+        row[to] = byte(v.x)
+        row[to + 1] = byte(v.y)
+        row[to + 2] = byte(v.z)
+        row[to + 3] = byte(n / (FINER * FINER).to_f32())
+    } }
+}
+
+/// All snapshots of one move: what a frame shows, and one sheet for each height.
+pub fn Sitter.taken(s: Sitter, move_: Option<u64>, how: Shots) -> (Frame, Vec<Sheet>) needs { std.tasks.Tasks } {
+    let shots = if move_ == .None { 1u64 } else { how.shots }
+    // one that comes round again needs no last frame, any other shows its end
+    let last = match move_ { .Some(k) => if s.m.moves[k].loops { shots } else { std.num.max(shots, 2) - 1 }, .None => 1 }
+    let all = [s.poses(move_, n.to_f32() / last.to_f32()) for n in 0..shots]
+    let f = frame_of(all, how.tilts)
+    let (w, h) = f.dots(how.dots)
+    let across = w * shots
+    let out: Vec<Sheet> = []
+    for tilt in how.tilts {
+        let one = Sheet { wide: across, high: h * how.sides, colours: Vec.filled(across * h * how.sides * 4, 0), facings: Vec.filled(across * h * how.sides * 4, 0) }
+        // colours and facings of a side lie one behind the other while they are drawn
+        let both: Vec<u8> = Vec.filled(across * h * how.sides * 8, 0)
+        let half = across * h * 4
+        std.tasks.par_for_chunks_mut(mut both.view_of_mut(), half * 2, { (k: u64, mut row: [u8]) -> () =>
+            for n in 0..shots {
+                let c = s.drawn(all[n], k.to_f32() / how.sides.to_f32() * 6.2831855, tilt, f, w * FINER, h * FINER)
+                c.into(mut row[0..half], across, w * n, false)
+                c.into(mut row[half..half * 2], across, w * n, true)
+            }
+        })
+        for k in 0..how.sides { for i in 0..half {
+            one.colours[k * half + i] = both[k * half * 2 + i]
+            one.facings[k * half + i] = both[k * half * 2 + half + i]
+        } }
+        one.colours = filled(one.colours, across, h * how.sides)
+        one.facings = filled(one.facings, across, h * how.sides)
+        out.push(move one)
+    }
+    (f, out)
+}
+/// Where nothing is seen it takes the colour of what is next to it, still clear as glass: a game that smooths the picture finds no black rim.
+priv fn filled(dots: [u8], w: u64, h: u64) -> Vec<u8> {
+    let clear = [dots[i * 4 + 3] for i in 0..w * h]
+    let out = thin.copies([d for d in dots], w, h, [a > 0 for a in clear])[0].0.clone()
+    for i in 0..w * h { out[i * 4 + 3] = clear[i] }
+    out
+}

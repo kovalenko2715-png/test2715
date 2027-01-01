@@ -1,0 +1,80 @@
+namespace thin
+
+/// A ball of radius 1, or a tube of that length that is open at both ends: rows of points with a seam down the paint.
+priv fn turned(tube: bool, rows: u64, about: u64) -> (Vec<u8>, Vec<u8>) {
+    let (points, order): (Vec<u8>, Vec<u8>) = ([], [])
+    for r in 0..rows + 1 { for a in 0..about + 1 {
+        let (v, u) = (r.to_f32() / rows.to_f32(), a.to_f32() / about.to_f32())
+        let (s, c) = std.f32.sin_cos((a % about).to_f32() / about.to_f32() * 6.2831855)
+        let (wide, up) = if tube { (0.1f32, v) } else if r == 0 { (0.0f32, 1.0f32) } else if r == rows { (0.0f32, -1.0f32) } else { std.f32.sin_cos(v * 3.1415927) }
+        for q in [c * wide, up, s * wide, c, 0.0, s, 0.05 + 0.9 * u, 0.05 + 0.9 * v] { points.push_u32_le(q.to_bits()) }
+        points.resize_u8(points.len() + 24, 0)
+    } }
+    let line = (about + 1).to_u32()
+    for r in 0..rows.to_u32() { for a in 0..about.to_u32() { for k in [r * line + a, r * line + a + 1, (r + 1) * line + a, r * line + a + 1, (r + 1) * line + a + 1, (r + 1) * line + a] { order.push_u32_le(k) } } }
+    (points, order)
+}
+/// How many edges hang on one triangle only: 0 for a skin without a hole.
+priv fn open_edges(b: Lighter) -> u64 {
+    let known: Map<str, u32> = Map.new()
+    for t in 0..b.order.len() / 12 { for e in 0u64..3 {
+        let at = [whole(b.order, t * 12 + e * 4).to_u64() * POINT, whole(b.order, t * 12 + (e + 1) % 3 * 4).to_u64() * POINT]
+        let one = [["${float(b.points, at[k])} ${float(b.points, at[k] + 4)} ${float(b.points, at[k] + 8)}"] for k in 0u64..2]
+        let key = if one[0][0] < one[1][0] { "${one[0][0]}, ${one[1][0]}" } else { "${one[1][0]}, ${one[0][0]}" }
+        known.insert(key.clone(), (known.lookup(key) ?? 0) + 1)
+    } }
+    let n = 0u64
+    known.for_each { _k, v => if v == 1 { n += 1 } }
+    n
+}
+test "a ball with a tenth of its triangles is still a ball, without a hole along the seam of its paint" {
+    let (points, order) = turned(false, 40, 50)
+    let t = thinning()
+    t.adds(points, order)
+    let had = t.triangles()
+    t.to(had / 10)
+    let b = t.body(0)
+    assert b.order.len() / 12 <= had / 10
+    assert b.points.len() < points.len() / 5
+    assert open_edges(b) == 0
+    // the middle of every triangle is nearly as far out as the ball was
+    for k in 0..b.order.len() / 12 {
+        let mid = math.Vec3.ZERO
+        for e in 0u64..3 { let at = whole(b.order, k * 12 + e * 4).to_u64() * POINT; mid = mid.add(math.Vec3.new(float(b.points, at), float(b.points, at + 4), float(b.points, at + 8)).scale(1.0 / 3.0)) }
+        assert mid.length() > 0.9 && mid.length() < 1.001
+    }
+}
+test "a sleeve that ends stays as long as it was, whatever else gets lighter" {
+    let (points, order) = turned(true, 60, 24)
+    let t = thinning()
+    t.adds(points, order)
+    let (ball, faces) = turned(false, 40, 50)
+    t.adds(ball, faces)
+    t.to(400)
+    let b = t.body(0)
+    let (low, top) = (9.0f32, -9.0f32)
+    for i in 0..b.points.len() / POINT { let y = float(b.points, i * POINT + 4); low = low.min(y); top = top.max(y) }
+    assert low < 0.01 && top > 0.99
+    assert t.body(1).order.len() > 0
+}
+test "no triangle shows what nobody painted" {
+    let (points, order) = turned(false, 40, 50)
+    let shown = Vec.filled<bool>(64 * 64, false)
+    covers(points, order, 64, 64, mut shown)
+    // the paint lies in the middle, a rim about it is bare
+    assert shown[32 * 64 + 32]
+    assert !shown[0] && !shown[63 * 64 + 63]
+    let dots: Vec<u8> = []
+    for p in shown { for v in [if p { 200u8 } else { 0 }, 0, 0, 255] { dots.push(v) } }
+    let all = copies(dots, 64, 64, shown)
+    assert all.len() == 7
+    for one in all { for k in 0..one.0.len() / 4 { assert one.0[k * 4] == 200 } }
+}
+test "halving takes the middle of four dots, all four numbers alike" {
+    let from: Vec<u8> = []
+    for v in [0u8, 100, 200, 40] { for k in 0u8..4 { from.push(v + k) } }
+    let half = halved(from, 2, 2)
+    assert half.len() == 4
+    assert half[0] == 85
+    assert half[3] == 88
+}

@@ -1,0 +1,138 @@
+namespace fourarms
+
+/// The mannequin, standing with its arms out: the worst place for them to begin.
+fn man(name: str, loops: bool) -> model.Model needs { std.sys.Fs } fails { model.Bad, std.sys.IoError, std.Malformed, std.Overflow } {
+    let m = model.read(std.sys.Fs.read("library/parts/humanoid/mannequin-m.glb")?)?
+    m.moves = [model.Move { name: name.clone(), seconds: 1.5, loops, hit: -1.0, tracks: [] }]
+    m
+}
+test "a person gets a second pair of arms, armed, that meets nothing, and only once" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for (name, loops) in [("Sword_Idle", true), ("Sword_Attack", false), ("Walk_Loop", true)] {
+            let m = man(name, loops)?
+            let before = m.bones.len()
+            let (_, worst) = finished(mut m, math.Vec3.ONE, math.Vec3.ONE)?
+            assert(worst < 0.01)
+            // and as somebody reads it who gets the file
+            let again = model.read(m.write()?)?
+            assert(again.bones.len() == before + 6)
+            let bad = tried(again)
+            if !bad.is_empty() { fail model.Bad { why: bad[0].clone() } }
+            let twice = false
+            let _ = finished(mut again, math.Vec3.ONE, math.Vec3.ONE) catch { _ => { twice = true; (Vec<str>.new(), 0.0f32) } }
+            assert(twice)
+        }
+    }
+}
+test "every point of the new arms hangs on them alone, and their shoulders are closed" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let m = man("Walk_Loop", true)?
+        let first = m.bones.len()
+        let _ = finished(mut m, math.Vec3.ONE, math.Vec3.ONE)?
+        let seen = 0u64
+        for p in m.parts {
+            if !p.name.contains("_low_") || p.name.starts_with("socket") || !p.bends { continue }
+            seen += 1
+            for i in 0..p.points.len() / model.POINT {
+                let (sum, k) = (0u64, i * model.POINT)
+                for h in 0u64..4 { sum += p.points[k + 36 + h].to_u64(); if p.points[k + 36 + h] > 0 { assert(p.points[k + 32 + h].to_u64() >= first) } }
+                assert(sum == 255)
+            }
+        }
+        assert(seen >= 2)
+    }
+}
+test "a plate on the ribs covers each joint, and hangs on the spine alone" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let m = man("Walk_Loop", true)?
+        let _ = finished(mut m, math.Vec3.ONE, math.Vec3.ONE)?
+        let at = stands(m, resting(m))
+        for s in ["l", "r"] {
+            let joint = at[there(m, "upperarm_low_$s")?].at
+            let part = m.parts.find_index({ p => p.name == "socket_low_${s}_plate" }) ?? fail model.Bad { why: "no plate" }
+            let p: view model.Part = m.parts[part]
+            let least = 9.0f32
+            for i in 0..p.points.len() / model.POINT {
+                least = least.min(load3(p, i, 0).distance(joint))
+                let (sum, k) = (0u64, i * model.POINT)
+                for h in 0u64..4 {
+                    sum += p.points[k + 36 + h].to_u64()
+                    if p.points[k + 36 + h] > 0 { assert(m.bones[p.points[k + 32 + h].to_u64()].name.starts_with("spine")) }
+                }
+                assert(sum == 255)
+            }
+            // no thinner than the arm that turns in it
+            assert(least > thick(m, at, there(m, "upperarm_$s")?, there(m, "lowerarm_$s")?) * 0.99)
+        }
+    }
+}
+test "a shoulder is round behind its joint and pulls a torn edge shut" {
+    let b = Ball { at: math.Vec3.ZERO, way: math.Vec3.X, r: 0.1 }
+    let (p, n) = (v(-0.06, 0.3, 0.0), math.Vec3.Y)
+    b.shut(mut p, mut n, false)
+    assert((p.length() - 0.1).abs() < 0.001)
+    let (q, w) = (v(0.02, 0.09, 0.0), math.Vec3.Y)
+    b.shut(mut q, mut w, true)
+    assert(q.distance(v(-0.1, 0.0, 0.0)) < 0.001)
+    let (far, up) = (v(0.3, 0.2, 0.0), math.Vec3.Y)
+    b.shut(mut far, mut up, false)
+    assert(far.y == 0.2)
+}
+test "two lengths know their nearest spots" {
+    let (p, q, _) = nearest(Rod { a: v(-1.0, 0.0, 0.0), b: v(1.0, 0.0, 0.0), r: 0.1 }, Rod { a: v(0.3, 1.0, -1.0), b: v(0.3, 1.0, 1.0), r: 0.1 })
+    assert(p.distance(v(0.3, 0.0, 0.0)) < 0.001 && q.distance(v(0.3, 1.0, 0.0)) < 0.001)
+}
+/// The mannequin with a trunk so many times as wide and as deep.
+fn stout(by: f32, name: str) -> model.Model needs { std.sys.Fs } fails { model.Bad, moves.Bad, std.sys.IoError, std.Malformed, std.Overflow } {
+    let m = man(name, false)?
+    let book = moves.library(std.sys.Fs.read("library/parts/humanoid/humanoid.moves")?, m)?
+    m.moves = [book.all[book.find(name) ?? fail model.Bad { why: "no $name" }].act.clone()]
+    for k in 0..m.parts.len() {
+        for i in 0..m.parts[k].points.len() / model.POINT {
+            let p = load3(m.parts[k], i, 0)
+            if p.x.abs() < 0.20 && p.y > 0.8 && p.y < 1.5 {
+                for (at, x) in [(0u64, p.x * by), (8, p.z * by)] {
+                    let bytes: Vec<u8> = []
+                    four(mut bytes, std.f32.to_bits(x))
+                    for q in 0u64..4 { m.parts[k].points[i * model.POINT + at + q] = bytes[q] }
+                }
+            }
+        }
+    }
+    m
+}
+test "weapons that got stuck on each other find another way round" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // pushed apart from where they began, the sword and the shield of this one stay 32 mm in each other at 1.93 s
+        let m = stout(1.6, "Sword_Heavy_Combo")?
+        let (_, worst) = finished(mut m, math.Vec3.ONE, math.Vec3.ONE)?
+        assert(worst <= STUCK)
+    }
+}
+test "a shield that pushing alone doesn't free is held elsewhere, in a loop too, and the loop still closes" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let m = man("Walk_Loop", true)?
+        let _ = finished(mut m, math.Vec3.ONE, math.Vec3.ONE)?
+        let rest = stands(m, resting(m))
+        let arms = [arm_of(m, rest, 1.0, false, .Sword)?, arm_of(m, rest, -1.0, false, .Sword)?, arm_of(m, rest, 1.0, true, .Shield)?, arm_of(m, rest, -1.0, true, .Mace)?]
+        // so few rounds that pushing alone can't be enough
+        let rounds = 5u64
+        let body = [Rod { a: v(0.0, 0.7, 0.34), b: v(0.0, 1.5, 0.34), r: 0.16 }].to_vec()
+        for loops in [true, false] {
+            let (moments, want): (Vec<Moment>, Vec<[Want; 4]>) = ([], [])
+            for _i in 0u64..31 {
+                let from = [rest[a.bones[0]].at for a in arms]
+                let out: [Want; 4] = [Want { at: math.Vec3.ZERO, way: math.Vec3.Y, base: .None, pole: math.Vec3.Y, firm: 1.0 }; 4]
+                for h in 0u64..4 { out[h].at = from[h].add(v(0.45 * arms[h].side, if arms[h].low { -0.15 } else { 0.2 }, 0.0)); out[h].pole = v(0.3 * arms[h].side, -1.0, -0.3) }
+                out[2].at = v(0.0, from[2].y - 0.05, 0.24)
+                out[2].way = math.Vec3.Z
+                want.push(out)
+                moments.push(Moment { from: [from[0], from[1], from[2], from[3]], body: body.clone(), ahead: math.Vec3.Z })
+            }
+            let plain = want.clone()
+            assert(settled(arms, moments, mut plain, loops, rounds, 1.0).deep > 0.01)
+            assert(cleared(arms, moments, mut want, loops, rounds).deep <= STUCK)
+            if loops { assert(want[0][2].at.distance(want[30][2].at) < 0.005) }
+        }
+    }
+}

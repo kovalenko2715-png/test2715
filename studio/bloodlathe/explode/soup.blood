@@ -1,0 +1,133 @@
+/// The creature as one heap of triangles in its resting pose, whatever parts and bones it is made of.
+namespace explode
+
+const MORE: u64 = 4
+fn v(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+
+/// One corner of a triangle. on, much: its bones and their shares. label: the piece it belongs to. was: the part of the model it comes from.
+@derive(Copy)
+struct Dot {
+    at: math.Vec3
+    n: math.Vec3
+    u: f32
+    v: f32
+    on: [u32; 4]
+    much: [f32; 4]
+    tint: math.Vec3
+    /// made by a cut, not there before
+    cut: bool
+}
+@derive(Copy)
+struct Tri { a: u32, b: u32, c: u32, part: u32, shell: u32, piece: u32 }
+
+struct Soup {
+    dots: Vec<Dot>
+    tris: Vec<Tri>
+    /// the same spot has the same number, whichever triangle asks: seams of the paint are no edges
+    spots: Vec<u32>
+    /// the shells: runs of triangles that hang together
+    shells: Vec<Shell>
+}
+@derive(Copy)
+/// sheet: a fin or a cloth, with no inside to show.
+struct Shell { low: math.Vec3, high: math.Vec3, area: f32, tris: u64, part: u32, sheet: bool }
+
+fn f_at(b: [u8], at: u64) -> f32 { std.f32.from_bits(std.bytes.load_u32_le(b, at)) }
+fn v_at(b: [u8], at: u64) -> math.Vec3 { v(f_at(b, at), f_at(b, at + 4), f_at(b, at + 8)) }
+
+/// Hard things hung on a bone, a sword or a pack, are laid where that bone holds them.
+fn soup(m: model.Model, stand: Vec<math.Mat4>) -> Soup {
+    let s = Soup { dots: [], tris: [], spots: [], shells: [] }
+    for k in 0..m.parts.len() + m.worn.len() {
+        let p: view model.Part = if k < m.parts.len() { m.parts[k] } else { m.worn[k - m.parts.len()] }
+        let first = s.dots.len().to_u32()
+        let lies = if p.bends { math.Mat4.IDENTITY } else if p.on is .Some(b) { stand[b].mul(p.lies) } else { p.lies }
+        for i in 0..p.points.len() / model.POINT {
+            let o = i * model.POINT
+            let (on, much) = ([0u32; 4], [0.0f32; 4])
+            if p.bends {
+                let all = 0.0f32
+                for q in 0u64..4 { on[q] = p.points[o + 32 + q].to_u32(); much[q] = p.points[o + 36 + q].to_f32() / 255.0; all += much[q] }
+                if all <= 0.0 { much[0] = 1.0; all = 1.0 }
+                for q in 0u64..4 { much[q] /= all }
+            } else {
+                on[0] = (p.on ?? 0).to_u32()
+                much[0] = 1.0
+            }
+            let tint = if p.points[o + 55] == 1 { v_at(p.points, o + 40) } else { math.Vec3.ONE }
+            s.dots.push(Dot { at: lies.transform_point3(v_at(p.points, o)), n: lies.transform_vector3(v_at(p.points, o + 12)).normalize_or_zero(), u: f_at(p.points, o + 24), v: f_at(p.points, o + 28), on, much, tint, cut: false })
+        }
+        for t in 0..p.count / 3 {
+            let (a, b, c) = (std.bytes.load_u32_le(p.order, t * 12), std.bytes.load_u32_le(p.order, t * 12 + 4), std.bytes.load_u32_le(p.order, t * 12 + 8))
+            if a == b || b == c || a == c { continue }
+            s.tris.push(Tri { a: first + a, b: first + b, c: first + c, part: k.to_u32(), shell: 0, piece: 0 })
+        }
+    }
+    s.weld()
+    s.sorts()
+    s
+}
+
+/// A spot as a whole number: a hundredth of a millimetre for somebody two metres tall.
+priv fn key(p: math.Vec3) -> (i64, i64, i64) { ((p.x * 50000.0).round().to_i64(), (p.y * 50000.0).round().to_i64(), (p.z * 50000.0).round().to_i64()) }
+fn Soup.weld(mut s: Soup) {
+    let known: Map<(i64, i64, i64), u32> = Map.new()
+    s.spots.clear()
+    for i in 0..s.dots.len() {
+        let k = key(s.dots[i].at)
+        if known.lookup(k) is .Some(n) { s.spots.push(n) } else { known.insert(k, i.to_u32()); s.spots.push(i.to_u32()) }
+    }
+}
+fn root(mut g: Vec<u32>, i0: u32) -> u32 {
+    let i = i0
+    while g[i.to_u64()] != i { g[i.to_u64()] = g[g[i.to_u64()].to_u64()]; i = g[i.to_u64()] }
+    i
+}
+priv fn Soup.sorts(mut s: Soup) {
+    let g: Vec<u32> = [i.to_u32() for i in 0..s.dots.len()]
+    for t in s.tris {
+        let (a, b, c) = (s.spots[t.a.to_u64()], s.spots[t.b.to_u64()], s.spots[t.c.to_u64()])
+        let (x, y) = (root(mut g, a), root(mut g, b))
+        g[x.to_u64()] = y
+        let (z, w) = (root(mut g, b), root(mut g, c))
+        g[z.to_u64()] = w
+    }
+    let number: Map<u32, u32> = Map.new()
+    for i in 0..s.tris.len() {
+        let t = s.tris[i]
+        let r = root(mut g, s.spots[t.a.to_u64()])
+        let n = match number.lookup(r) { .Some(n) => n, .None => { let n = s.shells.len().to_u32(); number.insert(r, n); s.shells.push(Shell { low: math.Vec3.splat(1.0e9), high: math.Vec3.splat(-1.0e9), area: 0.0, tris: 0, part: t.part, sheet: false }); n } }
+        s.tris[i].shell = n
+        let k = n.to_u64()
+        for d in [t.a, t.b, t.c] { s.shells[k].low = s.shells[k].low.min(s.dots[d.to_u64()].at); s.shells[k].high = s.shells[k].high.max(s.dots[d.to_u64()].at) }
+        s.shells[k].area += s.area(t)
+        s.shells[k].tris += 1
+    }
+    let room: Vec<f32> = Vec.filled<f32>(s.shells.len(), 0.0)
+    for t in s.tris {
+        let k = t.shell.to_u64()
+        let mid = s.shells[k].low.add(s.shells[k].high).scale(0.5)
+        room[k] += s.dots[t.a.to_u64()].at.sub(mid).dot(s.dots[t.b.to_u64()].at.sub(mid).cross(s.dots[t.c.to_u64()].at.sub(mid))) / 6.0
+    }
+    for k in 0..s.shells.len() { s.shells[k].sheet = room[k].abs() < s.shells[k].area * s.shells[k].area.sqrt() * 0.004 }
+}
+fn Soup.area(s: Soup, t: Tri) -> f32 { let a = s.dots[t.a.to_u64()].at; s.dots[t.b.to_u64()].at.sub(a).cross(s.dots[t.c.to_u64()].at.sub(a)).length() * 0.5 }
+fn Soup.mid(s: Soup, t: Tri) -> math.Vec3 { s.dots[t.a.to_u64()].at.add(s.dots[t.b.to_u64()].at).add(s.dots[t.c.to_u64()].at).scale(1.0 / 3.0) }
+
+/// Between two corners, `f` of the way from a to b.
+fn between(a: Dot, b: Dot, f: f32) -> Dot {
+    let on: [u32; 4] = [0; 4]
+    let much: [f32; 4] = [0.0; 4]
+    let all: Vec<(u32, f32)> = []
+    for (d, w) in [(a, 1.0 - f), (b, f)] { for k in 0u64..4 {
+        if d.much[k] <= 0.0 { continue }
+        let there = false
+        for q in 0..all.len() { if all[q].0 == d.on[k] { all[q] = (all[q].0, all[q].1 + d.much[k] * w); there = true } }
+        if !there { all.push((d.on[k], d.much[k] * w)) }
+    } }
+    all.sort_by({ x, y => if x.1 > y.1 { .Less } else if x.1 < y.1 { .Greater } else { .Equal } })
+    let sum = 0.0f32
+    for k in 0..std.num.min(all.len(), 4) { on[k] = all[k].0; much[k] = all[k].1; sum += all[k].1 }
+    for k in 0u64..4 { much[k] /= sum.max(1.0e-6) }
+    Dot { at: a.at.lerp(b.at, f), n: a.n.lerp(b.n, f).normalize_or_zero(), u: a.u + (b.u - a.u) * f, v: a.v + (b.v - a.v) * f, on, much, tint: a.tint.lerp(b.tint, f), cut: true }
+}

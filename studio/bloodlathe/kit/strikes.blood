@@ -1,0 +1,97 @@
+/// What a finished beast can strike with, for the brain that makes it fight (testing/limbs/heads): written into its file as engine/model/attack.blood says. Worked out from its own bones and skin; the brief may say otherwise:
+///     "kilos": 9000, "attack": { "parts": [ { "does": ["bite", "spit"] }, { "from": "Neck2_0", "kilos": 400 } ] }
+/// A part of the brief without "from" goes for every part found here, one with the "from" of a part for that one, and one with a "from" and a "to" of its own is added.
+namespace kit
+
+/// How much of the block round a head is head.
+priv const FULL: f32 = 0.42
+/// A neck with its head weighs so much of what as much of the trunk would: the hydra that walks well in our games carries 4 of 100 parts of its weight in each of five. With all their volume it would fall on its noses.
+priv const LIGHT: f32 = 0.32
+/// No jaw opens farther than this, all in all, in radians. What the drawing has open already comes off.
+const WIDEST: f32 = 1.35
+
+/// The points that hang most on each bone.
+priv fn on_bones(m: model.Model) -> Vec<Vec<math.Vec3>> {
+    let out: Vec<Vec<math.Vec3>> = [[] for _b in m.bones]
+    for p in m.parts { if p.bends { for i in 0..p.points.len() / model.POINT {
+        let best = 0u64
+        for k in 1u64..4 { if p.points[i * model.POINT + 36 + k] > p.points[i * model.POINT + 36 + best] { best = k } }
+        out[p.points[i * model.POINT + 32 + best].to_u64()].push(at_of(p, i, 0))
+    } } }
+    out
+}
+/// Cubic metres of a neck with its head, by how far its skin lies from its bones.
+priv fn filled(m: model.Model, skin: Vec<Vec<math.Vec3>>, first: u64, last: u64, jaw: Option<u64>) -> f32 {
+    let sum = 0.0f32
+    for i in first..last {
+        let far = 0.0f32
+        for p in skin[i] { let q = m.bones[i].undo.transform_point3(p); far += std.f32.hypot(q.x, q.y) / skin[i].len().to_f32() }
+        sum += std.f32.PI * far * far * m.bones[i + 1].rest.at.length()
+    }
+    let (lo, hi) = (math.Vec3.splat(1.0e9), math.Vec3.splat(-1.0e9))
+    let ends: Vec<u64> = [last]
+    if jaw is .Some(j) { ends.push(j) }
+    for i in ends { for p in skin[i] { let q = m.bones[last].undo.transform_point3(p); lo = lo.min(q); hi = hi.max(q) } }
+    if hi.x > lo.x { let d = hi.sub(lo); sum += d.x * d.y * d.z * FULL }
+    sum
+}
+/// Cubic metres a closed skin holds.
+priv fn holds(p: model.Part) -> f32 {
+    let mid = p.low.add(p.high).scale(0.5)
+    let sum = 0.0f32
+    for i in 0..p.count / 3 {
+        let c = [at_of(p, std.bytes.load_u32_le(p.order, i * 12 + k * 4).to_u64(), 0).sub(mid) for k in 0u64..3]
+        sum += c[0].dot(c[1].cross(c[2])) / 6.0
+    }
+    sum.abs()
+}
+
+/// kilos: what the brief says it weighs; 0: as much as so much water. wide: how far the mouth stands open as it is drawn.
+pub fn striking(m: model.Model, kilos: f32, wide: f32) -> model.Attack {
+    let skin = on_bones(m)
+    let whole = 0.0f32
+    for p in m.parts { if p.name == "Trunk" { whole += holds(p) } }
+    let parts: Vec<model.Strike> = []
+    let room: Vec<f32> = []
+    for k in 1u64..100 {
+        let .Some(first) = m.bone("Neck${k}_0") else { break }
+        let .Some(end) = m.bone("Head$k") else { break }
+        let jaw = m.bone("Jaw$k")
+        room.push(filled(m, skin, first, end, jaw))
+        parts.push(model.Strike { from: "Neck${k}_0", to: "Head$k", jaw: if jaw is .Some(_) { "Jaw$k" } else { "" }, gape: (WIDEST - wide).max(0.35).min(0.9), does: ["bite"] })
+    }
+    for r in room { whole += r }
+    let tail = 0u64
+    while m.bone("Tail$tail") is .Some(_) { tail += 1 }
+    if tail > 1 { whole += filled(m, skin, m.bone("Tail0") ?? 0, m.bone("Tail${tail - 1}") ?? 0, .None) }
+    let all = if kilos > 0.0 { kilos } else { (whole * 1000.0).round() }
+    for i in 0..parts.len() { parts[i].kilos = (all * LIGHT * room[i] / whole.max(0.000001)).round().max(all * 0.001) }
+    model.Attack { kilos: all, parts: move parts }
+}
+
+/// What the brief says about it goes before what was worked out.
+pub fn told_by(mut a: model.Attack, brief: std.json.Value) {
+    let .Some(said) = brief.get_view("attack") else { return }
+    if number(said, "kilos") is .Some(k) { a.kilos = k }
+    let .Some(list) = said.get_view("parts") else { return }
+    let i = 0u64
+    while list.at_view(i) is .Some(p) {
+        i += 1
+        let (from, to) = (word(p, "from"), word(p, "to"))
+        if !from.is_empty() && a.parts.find_index({ q => q.from == from }) is .None { a.parts.push(model.Strike { from: from.clone(), to }) }
+        for q in mut a.parts {
+            if !from.is_empty() && q.from != from { continue }
+            if p.get_view("to") is .Some(_) { q.to = word(p, "to") }
+            if p.get_view("jaw") is .Some(_) { q.jaw = word(p, "jaw") }
+            if number(p, "gape") is .Some(x) { q.gape = x }
+            if number(p, "kilos") is .Some(x) { q.kilos = x }
+            if p.get_view("does") is .Some(d) {
+                q.does.clear()
+                let k = 0u64
+                while d.at_view(k) is .Some(x) { q.does.push(x.as_str() ?? ""); k += 1 }
+            }
+        }
+    }
+}
+pub fn number(j: std.json.Value, key: str) -> Option<f32> { if j.get_view(key) is .Some(x) { if x.as_f64() is .Some(y) { return .Some(y.to_f32()) } }; .None }
+priv fn word(j: std.json.Value, key: str) -> str { if j.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }

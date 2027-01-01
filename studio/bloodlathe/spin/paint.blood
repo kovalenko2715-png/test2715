@@ -1,0 +1,320 @@
+/// Lays the painted twin of a sheet on the body: each point takes its colour from the sides that see it best.
+namespace spin
+
+/// c: the colour of each point, as light and not as stored in a picture. sure: how well the drawings see it, 0 for not at all.
+/// seen: how many sides see it. broad: which way the skin looks there at large.
+pub struct Coat { pub c: Vec<math.Vec3>, pub sure: Vec<f32>, pub seen: Vec<u8>, pub broad: Vec<math.Vec3> = [] }
+
+priv fn light_of(b: u8) -> f32 {
+    let x = b.to_f32() / 255.0
+    if x <= 0.04045 { x / 12.92 } else { std.f32.pow((x + 0.055) / 1.055, 2.4) }
+}
+
+/// The picture's colour between dots.
+priv fn hue_at(p: image.Image, x: f32, y: f32) -> math.Vec3 {
+    let w = p.w.to_u64()
+    let u = std.f32.clamp(x, 0.0, w.to_f32() - 1.01)
+    let v = std.f32.clamp(y, 0.0, p.h.to_f32() - 1.01)
+    let i = u.to_u64()
+    let j = v.to_u64()
+    let s = u - i.to_f32()
+    let t = v - j.to_f32()
+    let sum = math.Vec3.ZERO
+    for q in 0..4u64 {
+        let k = ((j + q / 2) * w + i + q % 2) * 4
+        let much = (if q % 2 == 1 { s } else { 1.0 - s }) * (if q / 2 == 1 { t } else { 1.0 - t })
+        sum = sum.add(math.Vec3.new(light_of(p.pixels[k]), light_of(p.pixels[k + 1]), light_of(p.pixels[k + 2])).scale(much))
+    }
+    sum
+}
+
+/// m stands as its sheet sees it. reach: how much deeper than the nearest skin a point may lie and still count as seen.
+pub fn coat_of(m: shapes.Mesh, ups: Vec<math.Vec3>, cams: Vec<Cam>, views: Vec<View>, paint: image.Image, reach: f32, move at_large: Vec<math.Vec3> = []) -> Coat needs { std.tasks.Tasks } {
+    coat_except(m, ups, cams, views, paint, reach, 99, move at_large)
+}
+
+/// The cell of side k, softened until no feature is left: only this may be mixed between sides, so that they meet without an edge.
+priv fn wash(p: image.Image, k: u64, across: u64, v: View) -> [Vec<f32>; 3] {
+    let red: Vec<f32> = Vec.with_capacity(v.d.len())
+    let green: Vec<f32> = Vec.with_capacity(v.d.len())
+    let blue: Vec<f32> = Vec.with_capacity(v.d.len())
+    let inside: Vec<f32> = Vec.with_capacity(v.d.len())
+    let fx = p.w.to_f32() / (v.w * across).to_f32()
+    let fy = p.h.to_f32() / (v.h * 2).to_f32()
+    for i in 0..v.d.len() {
+        let c = hue_at(p, ((k % across * v.w + i % v.w).to_f32() + 0.5) * fx - 0.5, ((k / across * v.h + i / v.w).to_f32() + 0.5) * fy - 0.5)
+        red.push(c.x)
+        green.push(c.y)
+        blue.push(c.z)
+        inside.push(if v.d[i] < -1.5 && !(v.bare.len() > 0 && v.bare[i]) { 1.0 } else { 0.0 })
+    }
+    let wide = v.w.to_f32() / 45.0
+    [soft_of(red, inside, v.w, v.h, wide), soft_of(green, inside, v.w, v.h, wide), soft_of(blue, inside, v.w, v.h, wide)]
+}
+
+/// Where a point lies in the drawing of one side, in dots of its cell, and how well that side sees it, 0 for not at all.
+/// A blue backdrop shines into whatever is thin, a fern or a tuft of hair. Near the outline nothing stays bluer than its red or green. Blue figures are drawn on another backdrop.
+priv fn unspilled(paint: image.Image, views: Vec<View>, across: u64) -> image.Image {
+    let out = paint.clone()
+    let (pw, ph) = (paint.w.to_u64(), paint.h.to_u64())
+    if !(paint.pixels[2] > 140 && paint.pixels[0] < 90 && paint.pixels[1] < 110) { return move out }
+    let (w, h) = (views[0].w, views[0].h)
+    for y in 0..ph { for x in 0..pw {
+        let (a, b) = (x * w * across / pw, y * h * 2 / ph)
+        let (k, i) = (b / h * across + a / w, b % h * w + a % w)
+        if k >= views.len() || views[k].d[i] >= 0.0 || views[k].d[i] < -5.0 { continue }
+        let j = (y * pw + x) * 4
+        let most = std.num.max(out.pixels[j], out.pixels[j + 1])
+        if out.pixels[j + 2] > most { out.pixels[j + 2] = most }
+    } }
+    move out
+}
+
+@derive(Copy)
+priv struct Look { x: f32, y: f32, much: f32 }
+
+/// The way the skin looks at large, without its own small slopes.
+pub fn at_large_of(ups: Vec<math.Vec3>, ties: Ties, rounds: u64) -> Vec<math.Vec3> needs { std.tasks.Tasks } {
+    let broad = ups.clone()
+    for _go in 0..rounds { broad = eased(broad, ties, 1.0) }
+    broad
+}
+
+/// at_large: the same from a coarser skin, if it is known already. It takes long on a fine one.
+/// Preserve the original tile indices while excluding the check view from all colour samples.
+pub fn coat_except(m: shapes.Mesh, ups: Vec<math.Vec3>, cams: Vec<Cam>, views: Vec<View>, paint: image.Image, reach: f32, hold: u64, move at_large: Vec<math.Vec3> = []) -> Coat needs { std.tasks.Tasks } {
+    let w = views[0].w
+    let h = views[0].h
+    let many = cams.len()
+    let n = m.at.len()
+    let all = shots(m, ups, cams, w, h)
+    let across: u64 = if views.len() > 4 { 4 } else { 2 }
+    let paint = unspilled(paint, views, across)
+    // the painted sheet may be larger or smaller than the grey one
+    let fx = paint.w.to_f32() / (w * across).to_f32()
+    let fy = paint.h.to_f32() / (h * 2).to_f32()
+    // who owns a spot goes by the way the skin looks at large. By its own small slopes a nostril would go to the side view
+    let ties = ties_of(m)
+    let broad = move at_large
+    if broad.len() != n { broad = at_large_of(ups, ties, 700) }
+    let cut = false
+    for v in views { if v.bare.len() > 0 { cut = true } }
+    let looks: Vec<Look> = Vec.filled(n * many, Look { x: 0.0, y: 0.0, much: 0.0 })
+    std.tasks.par_for_chunks_mut(mut looks.view_of_mut(), 4096 * many, { (part: u64, mut some: [Look]) -> () =>
+        for e in 0..some.len() {
+            let i = part * 4096 + e / many
+            let k = e % many
+            if k == hold { continue }
+            let c = cams[k]
+            let (sn, cs) = std.f32.sin_cos(c.yaw)
+            let wide = broad[i].normalize_or_zero()
+            let facing = sn * wide.x + cs * wide.z
+            if facing < 0.1 || sn * ups[i].x + cs * ups[i].z < 0.02 { continue }
+            let p = c.see(m.at[i])
+            // whatever stands in front hides it, with a margin of three dots because drawing and body never quite agree
+            let hidden = false
+            for q in 0..9u64 {
+                let x = p.x + (q % 3).to_f32() * 3.0 - 3.0
+                let y = p.y + (q / 3).to_f32() * 3.0 - 3.0
+                if x < 0.0 || y < 0.0 || x >= w.to_f32() - 1.0 || y >= h.to_f32() - 1.0 { continue }
+                let near = all[k].near[(y + 0.5).to_u64() * w + (x + 0.5).to_u64()]
+                if near > p.z + reach * (if q == 4 { 1.0 } else { 3.0 }) { hidden = true }
+            }
+            if hidden { continue }
+            // the drawing's edge is mixed with the backdrop: from there, step inwards
+            let v: view View = views[k]
+            let x = p.x
+            let y = p.y
+            let d = at(v.d, w, h, x, y)
+            // a shoulder behind a head that was cut from its neck: the head's rim, drawn out over it, would lie there as a fan of streaks. The body's own sheet knows better
+            if cut && d > 6.0 { continue }
+            for _step in 0..3 {
+                if d < -2.5 { break }
+                let gx = at(v.d, w, h, x + 1.0, y) - at(v.d, w, h, x - 1.0, y)
+                let gy = at(v.d, w, h, x, y + 1.0) - at(v.d, w, h, x, y - 1.0)
+                let long = std.f32.max(std.f32.hypot(gx, gy), 0.2)
+                x -= gx / long * (d + 3.0)
+                y -= gy / long * (d + 3.0)
+                d = at(v.d, w, h, x, y)
+            }
+            if d > -0.6 { continue }
+            if v.bare.len() > 0 && v.bare[std.num.min((y + 0.5).to_u64(), h - 1) * w + std.num.min((x + 0.5).to_u64(), w - 1)] { continue }
+            // the front comes first only on what faces it: at the temples it shows the hair that hangs in front of them
+            let first = if rank(c) > 1.0 { shapes.mix(0.6, rank(c), shapes.ramp(0.5, 0.85, facing)) } else { rank(c) }
+            // healed skin is plain: good for a temple, not for the corner of an eye that the side only sees at a slant. Where healing dragged the brow across the temple, --temples puts it last. Where every side shows the eye and is healed, the profile comes before the slanted ones: its scales go on
+            if v.quiet.len() > 0 && v.quiet[std.num.min((y + 0.5).to_u64(), h - 1) * w + std.num.min((x + 0.5).to_u64(), w - 1)] { first *= if v.last { if v.folded { 0.03 } else { 0.01 } } else { 0.9 * shapes.ramp(0.55, 0.75, facing) } }
+            // Bilinear taps must remain inside this tile, including odd-sized sheets.
+            let u = ((k % across * w).to_f32() + x) * fx
+            let t = ((k / across * h).to_f32() + y) * fy
+            if u < (k % across * paint.w.to_u64() / across).to_f32() || t < (k / across * paint.h.to_u64() / 2).to_f32() || u + 1.0 >= ((k % across + 1) * paint.w.to_u64() / across).to_f32() || t + 1.0 >= ((k / across + 1) * paint.h.to_u64() / 2).to_f32() { continue }
+            some[e] = Look { x: x, y: y, much: facing * first * std.f32.min(-d / 2.5, 1.0) }
+        }
+    })
+    // single points that lose sight of a side would sprinkle its neighbour's drawing into it
+    let calm: Vec<f32> = [l.much for l in looks]
+    for _go in 0..10 {
+        let old = calm.clone()
+        std.tasks.par_for_chunks_mut(mut calm.view_of_mut(), 4096 * many, { (part: u64, mut some: [f32]) -> () =>
+            for e in 0..some.len() {
+                let i = part * 4096 + e / many
+                if old[i * many + e % many] <= 0.0 { continue }
+                let sum: f32 = 0.0
+                let from = ties.from[i].to_u64()
+                let to = ties.from[i + 1].to_u64()
+                if from == to { continue }
+                for q in from..to { sum += old[ties.to[q].to_u64() * many + e % many] }
+                some[e] = sum / (to - from).to_f32()
+            }
+        })
+    }
+    no_splinters(m, ties, many, (h * h).to_f32() / 900.0, mut calm)
+    let washes: Vec<[Vec<f32>; 3]> = []
+    for _k in 0..many { washes.push([[], [], []]) }
+    std.tasks.par_for_chunks_mut(mut washes.view_of_mut(), 1, { (k: u64, mut one: [[Vec<f32>; 3]]) -> () => if k != hold { one[0] = wash(paint, k, across, views[k]) } })
+    let out: Vec<(math.Vec3, f32, u8)> = Vec.filled(n, (math.Vec3.ZERO, 0.0, 0u8))
+    std.tasks.par_for_chunks_mut(mut out.view_of_mut(), 4096, { (part: u64, mut some: [(math.Vec3, f32, u8)]) -> () =>
+        for e in 0..some.len() {
+            let i = part * 4096 + e
+            let best: f32 = 0.0
+            for k in 0..many { best = std.f32.max(best, calm[i * many + k]) }
+            if best <= 0.0 { continue }
+            let fine = math.Vec3.ZERO
+            let own: f32 = 0.0
+            let soft = math.Vec3.ZERO
+            let shared: f32 = 0.0
+            let seen: u8 = 0
+            for k in 0..many {
+                let l = looks[i * many + k]
+                let part_of = calm[i * many + k] / best
+                if l.much <= 0.0 || part_of <= 0.0 { continue }
+                seen += 1
+                let low = math.Vec3.new(at(washes[k][0], w, h, l.x, l.y), at(washes[k][1], w, h, l.x, l.y), at(washes[k][2], w, h, l.x, l.y))
+                let even = part_of * part_of * part_of * part_of
+                soft = soft.add(low.scale(even))
+                shared += even
+                // a seam a few degrees wide, no more
+                let mine = std.f32.pow(part_of, 40.0)
+                if mine < 0.001 { continue }
+                fine = fine.add(hue_at(paint, ((k % across * w).to_f32() + l.x) * fx, ((k / across * h).to_f32() + l.y) * fy).sub(low).scale(mine))
+                own += mine
+            }
+            if own <= 0.0 { continue }
+            some[e] = (soft.scale(1.0 / shared).add(fine.scale(1.0 / own)).max(math.Vec3.ZERO), std.f32.min(best, 1.0), seen)
+        }
+    })
+    let hue: Vec<math.Vec3> = Vec.with_capacity(out.len())
+    let sure: Vec<f32> = Vec.with_capacity(out.len())
+    let seen: Vec<u8> = Vec.with_capacity(out.len())
+    for (a, b, k) in out {
+        hue.push(a)
+        sure.push(b)
+        seen.push(k)
+    }
+    Coat { c: move hue, sure: move sure, seen: move seen, broad: move broad }
+}
+
+/// Where a side just misses a fold, another one gets a splinter of skin in the middle of it, and a drawing that sees hair there paints hair on a temple.
+/// A patch smaller than `least` square dots goes to the side that owns most of the skin round it. What that one doesn't see stays unseen, to be filled from its rim.
+/// calm: how well each point is seen, `many` sides for each.
+pub fn no_splinters(m: shapes.Mesh, ties: Ties, many: u64, least: f32, mut calm: Vec<f32>) {
+    let n = m.at.len()
+    let size: Vec<f32> = Vec.filled(n, 0.0)
+    for t in 0..m.tri.len() / 3 {
+        let (a, b, c) = (m.tri[t * 3].to_u64(), m.tri[t * 3 + 1].to_u64(), m.tri[t * 3 + 2].to_u64())
+        let part = m.at[b].sub(m.at[a]).cross(m.at[c].sub(m.at[a])).length() / 6.0
+        for i in [a, b, c] { size[i] += part }
+    }
+    let owner: Vec<u64> = Vec.filled(n, many)
+    for i in 0..n {
+        let best: f32 = 0.0
+        for k in 0..many { if calm[i * many + k] > best { best = calm[i * many + k]; owner[i] = k } }
+    }
+    let small: Vec<bool> = Vec.filled(n, false)
+    let done: Vec<bool> = Vec.filled(n, false)
+    let patches: Vec<Vec<u64>> = []
+    for i in 0..n {
+        if done[i] || owner[i] == many { continue }
+        done[i] = true
+        let patch: Vec<u64> = [i]
+        let (all, next) = (0.0f32, 0u64)
+        while next < patch.len() {
+            let a = patch[next]
+            next += 1
+            all += size[a]
+            for q in ties.from[a].to_u64()..ties.from[a + 1].to_u64() {
+                let b = ties.to[q].to_u64()
+                if !done[b] && owner[b] == owner[i] { done[b] = true; patch.push(b) }
+            }
+        }
+        if all >= least { continue }
+        for a in patch { small[a] = true }
+        patches.push(move patch)
+    }
+    for patch in patches {
+        // two splinters side by side don't vouch for each other
+        let border: Vec<u64> = Vec.filled(many, 0)
+        let alone = true
+        for a in patch {
+            for q in ties.from[a].to_u64()..ties.from[a + 1].to_u64() {
+                let b = ties.to[q].to_u64()
+                if owner[b] == owner[a] { continue }
+                alone = false
+                if owner[b] < many && !small[b] { border[owner[b]] += 1 }
+            }
+        }
+        if alone { continue }
+        let best = many
+        for k in 0..many { if border[k] > 0 && (best == many || border[k] > border[best]) { best = k } }
+        for a in patch { for k in 0..many { if k != best { calm[a * many + k] = 0.0 } } }
+    }
+}
+
+/// The step from a broad shoulder to a narrower neck, close behind a head, faces the back of that head: no side sees it, and filled from its rim it is a fan of streaks.
+/// There the flank just behind it goes on, laid round the corner. m, cams, views, paint: the body's, eight sides. near: which points are meant. Says how many it painted.
+pub fn Coat.folded(mut coat: Coat, m: shapes.Mesh, cams: Vec<Cam>, views: Vec<View>, paint: image.Image, near: Vec<bool>) -> u64 {
+    if views.len() != 8 { return 0 }
+    let wide: [f32; 2] = [0.0, 0.0]
+    for i in 0..m.at.len() { if near[i] && coat.sure[i] < 0.004 { let side: u64 = if m.at[i].x > 0.0 { 0 } else { 1 }; wide[side] = wide[side].max(m.at[i].x.abs()) } }
+    let (fx, fy) = (paint.w.to_f32() / (views[0].w * 4).to_f32(), paint.h.to_f32() / (views[0].h * 2).to_f32())
+    let done = 0u64
+    for i in 0..m.at.len() {
+        if !near[i] || coat.sure[i] >= 0.004 { continue }
+        let p = m.at[i]
+        let k: u64 = if p.x > 0.0 { 2 } else { 6 }
+        let q = cams[k].see(math.Vec3.new(p.x, p.y, p.z - (wide[if k == 2 { 0u64 } else { 1 }] - p.x.abs())))
+        let v: view View = views[k]
+        if q.x < 1.0 || q.y < 1.0 || q.x > (v.w - 2).to_f32() || q.y > (v.h - 2).to_f32() || at(v.d, v.w, v.h, q.x, q.y) > -3.0 { continue }
+        coat.c[i] = hue_at(paint, ((k % 4 * v.w).to_f32() + q.x) * fx, ((k / 4 * v.h).to_f32() + q.y) * fy)
+        coat.sure[i] = 0.004
+        done += 1
+    }
+    done
+}
+
+/// What no side sees takes the colour of the skin round it.
+pub fn Coat.filled(mut coat: Coat, ties: Ties) {
+    let edge: Vec<u64> = []
+    for i in 0..coat.sure.len() { if coat.sure[i] < 0.004 { edge.push(i) } }
+    while edge.len() > 0 {
+        let left: Vec<u64> = []
+        let found: Vec<(u64, math.Vec3)> = []
+        for i in edge {
+            let sum = math.Vec3.ZERO
+            let many: f32 = 0.0
+            for k in ties.from[i].to_u64()..ties.from[i + 1].to_u64() {
+                let j = ties.to[k].to_u64()
+                if coat.sure[j] >= 0.004 {
+                    sum = sum.add(coat.c[j])
+                    many += 1.0
+                }
+            }
+            if many > 0.0 { found.push((i, sum.scale(1.0 / many))) } else { left.push(i) }
+        }
+        if found.len() == 0 { break }
+        for (i, c) in found {
+            coat.c[i] = c
+            coat.sure[i] = 0.004
+        }
+        edge = move left
+    }
+}

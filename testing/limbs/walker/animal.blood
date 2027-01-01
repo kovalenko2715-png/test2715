@@ -1,0 +1,167 @@
+/// An animal on four legs that goes where it is told, over any ground, and one with wings through the air as well (`climbs`): it stands, walks and gallops with its recorded moves, as fast as its feet say, and `moves.Fours` puts every foot down on what lies there.
+namespace walker
+
+pub struct Animal {
+    pub is: moves.Fours
+    pub at: math.Vec3 = math.Vec3.ZERO
+    pub face: f32 = 0.0
+    /// metres a second, now, and at an easy walk and a full gallop
+    pub pace: f32 = 0.0
+    pub walks: f32
+    pub runs: f32
+    /// its middle, as an egg
+    pub half: math.Vec3
+    idle: u64
+    walk: u64
+    run: u64
+    /// how far one round goes
+    each: [f32; 2]
+    /// 0 stands to 1 goes, 0 walks to 1 runs, how far round, and seconds of standing
+    going: f32 = 0.0
+    running: f32 = 0.0
+    round: f32 = 0.0
+    clock: f32 = 0.0
+    /// a move played once over the others: which, and how long it has been on
+    act: Option<u64> = .None
+    acted: f32 = 0.0
+    lasts: f32 = 0.0
+    /// pushed about, and how the ground lies under it, with y from the world's zero
+    slides: math.Vec3 = math.Vec3.ZERO
+    lies: moves.Hill = moves.Hill { up: 0.0, ahead: 0.0, aside: 0.0 }
+    /// for one with wings: its moves in the air, on the spot and ahead, how high over the ground it is and wants to be, how far round the beat is, and how it leans into a turn
+    hover: Option<u64> = .None
+    fly: Option<u64> = .None
+    pub up: f32 = 0.0
+    pub climbs: f32 = 0.0
+    beat: f32 = 0.0
+    pub bank: f32 = 0.0
+    ahead: f32 = 0.0
+}
+/// Can it fly?
+pub fn Animal.winged(a: Animal) -> bool { a.hover is .Some(_) && a.fly is .Some(_) }
+
+pub fn animal(m: model.Model) -> Animal fails { model.Bad } {
+    let is = moves.fours(m) ?? fail model.Bad { why: "these aren't the bones of an animal on four legs" }
+    let idle = m.move_named("Idle") ?? fail model.Bad { why: "it has no move Idle" }
+    let walk = m.move_named("Walk") ?? fail model.Bad { why: "it has no move Walk" }
+    let run = m.move_named("Gallop") ?? fail model.Bad { why: "it has no move Gallop" }
+    let each = [is.covers(m, walk), is.covers(m, run)]
+    if each[0] < is.high * 0.2 || each[1] < is.high * 0.2 { fail model.Bad { why: "its feet don't push it on" } }
+    Animal { half: v(is.high * 0.26, is.high * 0.30, is.long * 0.62), walks: each[0] / m.moves[walk].seconds, runs: each[1] / m.moves[run].seconds, idle, walk, run, each, is: move is, hover: m.move_named("Hover"), fly: m.move_named("Fly") }
+}
+pub fn Animal.put(mut a: Animal, at: math.Vec3, face: f32, ground: (f32, f32) -> f32) {
+    a.at = v(at.x, 0.0, at.z)
+    a.face = face
+    a.pace = 0.0
+    a.up = 0.0
+    a.climbs = 0.0
+    a.bank = 0.0
+    a.slides = math.Vec3.ZERO
+    a.lies = a.is.hill(a.at, face, 1.0, ground)
+    a.at.y = a.lies.up
+}
+/// Its middle, for whoever looks at it or aims.
+pub fn Animal.middle(a: Animal) -> math.Vec3 { a.at.add(math.Vec3.Y.scale(a.is.high * 0.95)) }
+/// The same as a body without legs for whoever only knows those of testing/limbs.
+pub fn Animal.egg(a: Animal) -> limbs.Beast {
+    let kilos = 900.0 * a.half.x * a.half.y * a.half.z * 4.2
+    let turn = math.Quat.from_rotation_y(a.face).mul(math.Quat.from_rotation_x(-std.f32.atan(a.lies.ahead) * 0.9))
+    limbs.Beast { segments: [limbs.Segment { at: a.middle(), turn, kilos, half: a.half }], legs: [], stand: a.is.high, reach: 0.0, lift: 0.0, swing: 0.0, strong: 0.0, fastest: a.runs }
+}
+/// Plays a move once: a blow, a flinch.
+pub fn Animal.acts(mut a: Animal, which: u64, seconds: f32) { a.act = .Some(which); a.acted = 0.0; a.lasts = seconds }
+/// A push, as metres a second.
+pub fn Animal.shoved(mut a: Animal, by: math.Vec3) { a.slides = a.slides.add(v(by.x, 0.0, by.z)) }
+
+/// go: where to and how fast, metres a second. It turns as it goes, and slows for a sharp turn.
+pub fn Animal.step(mut a: Animal, dt: f32, go: math.Vec3, ground: (f32, f32) -> f32) {
+    if dt <= 0.0 { return }
+    let wants = v(go.x, 0.0, go.z).length()
+    let along = 0.0f32
+    let flies = a.up > 0.0
+    let turned = 0.0f32
+    if wants > 0.05 {
+        let to = std.f32.atan2(go.x, go.z) - a.face
+        while to > std.f32.PI { to -= 2.0 * std.f32.PI }
+        while to < -std.f32.PI { to += 2.0 * std.f32.PI }
+        // no tighter than a circle about as wide as it is long
+        let quick = (0.8 + a.pace / a.is.long.max(0.1)).min(2.6)
+        turned = (to * (if flies { 2.0f32 } else { 5.0 })).max(-quick).min(quick)
+        a.face += turned * dt
+        along = wants.min(a.runs * (if flies { 1.6f32 } else { 1.15 })) * std.f32.cos(to).max(0.25)
+    }
+    if a.act is .Some(_) { a.acted += dt; along *= 0.15; if a.acted >= a.lasts { a.act = .None } }
+    // up to speed in about a second, and to a halt a little sooner
+    let gains = (if along > a.pace { a.runs * 0.9 } else { a.runs * 1.4 }) * dt
+    a.pace += (along - a.pace).max(-gains).min(gains)
+    let (sn, cs) = std.f32.sin_cos(a.face)
+    let went = v(sn, 0.0, cs).scale(a.pace).add(a.slides).scale(dt)
+    a.at = a.at.add(went)
+    a.slides = a.slides.scale(std.f32.exp(-5.0 * dt))
+    // it breaks into a gallop, and falls back into a walk somewhat slower than that
+    let gallops = a.pace > a.walks * (if a.running > 0.5 { 1.5f32 } else { 1.9 })
+    a.running = (a.running + (if gallops { 1.0f32 } else { -1.0 }) * dt * 4.0).max(0.0).min(1.0)
+    let steps = (a.pace / (a.walks * 0.35)).min(1.0)
+    a.going += (steps - a.going).max(-4.0 * dt).min(4.0 * dt)
+    a.round = std.f32.rem_euclid(a.round + a.pace * dt / (a.each[0] + (a.each[1] - a.each[0]) * a.running), 1.0)
+    a.clock += dt
+    // the body follows the ground softly, and what it knows is carried along with it
+    let new = a.is.hill(v(a.at.x, 0.0, a.at.z), a.face, 1.0, ground)
+    let k = 1.0 - std.f32.exp(-dt * (8.0 + a.pace * 0.8))
+    let on_ = a.lies.up + a.lies.ahead * (went.x * sn + went.z * cs) + a.lies.aside * (went.x * cs - went.z * sn)
+    a.lies = moves.Hill { up: on_ + (new.up - on_) * k, ahead: a.lies.ahead + (new.ahead - a.lies.ahead) * k, aside: a.lies.aside + (new.aside - a.lies.aside) * k }
+    // up with a few strong beats, down more softly; close to the ground it slows, so that it lands and doesn't drop
+    if a.winged() && (a.climbs > 0.0 || flies) {
+        let to = a.climbs - a.up
+        let most = if to > 0.0 { a.is.high * 1.6 } else { a.is.high * (0.35 + 0.9 * (a.up / (a.is.high * 2.0)).min(1.0)) }
+        a.up = (a.up + (to * 1.5).max(-most).min(most) * dt).max(0.0)
+        if a.climbs <= 0.0 && a.up < a.is.high * 0.02 { a.up = 0.0 }
+        a.beat += dt
+        let lean = (-turned * a.pace / 9.81).max(-0.6).min(0.6)
+        a.bank += (lean - a.bank) * (1.0 - std.f32.exp(-3.0 * dt))
+        a.ahead += ((a.pace / a.walks - 1.0).max(0.0).min(1.0) - a.ahead) * (1.0 - std.f32.exp(-2.5 * dt))
+    } else { a.bank = 0.0; a.ahead = 0.0; a.beat = 0.0 }
+    a.at.y = a.lies.up + a.up
+}
+/// How much of it is in the air already: its legs let go of the ground within a hand's breadth.
+fn Animal.aloft(a: Animal) -> f32 { let t = (a.up / (a.is.high * 0.35)).min(1.0); t * t * (3.0 - 2.0 * t) }
+/// How every bone stands. The model is drawn at `at`, turned by `face`.
+pub fn Animal.stands(a: Animal, m: model.Model, ground: (f32, f32) -> f32) -> Vec<model.Stand> {
+    let now = a.flat(m)
+    let air = a.aloft()
+    if air >= 1.0 { return now }
+    let own = now.clone()
+    let (sn, cs) = std.f32.sin_cos(a.face)
+    let hill = moves.Hill { up: 0.0, ahead: a.lies.ahead, aside: a.lies.aside }
+    a.is.fits_on(mut now, hill) { x, z => ground(a.at.x + cs * x + sn * z, a.at.z + cs * z - sn * x) - a.lies.up }
+    if air > 0.0 { model.blend(now, mut own, air); now = own.clone() }
+    now
+}
+/// The same on flat ground, before the hill.
+fn Animal.flat(a: Animal, m: model.Model) -> Vec<model.Stand> {
+    let (now, other): (Vec<model.Stand>, Vec<model.Stand>) = ([], [])
+    m.pose(a.idle, std.f32.rem_euclid(a.clock, m.moves[a.idle].seconds), mut now)
+    if a.going > 0.0 {
+        m.pose(a.walk, a.round * m.moves[a.walk].seconds, mut other)
+        if a.running > 0.0 { let runs: Vec<model.Stand> = []; m.pose(a.run, a.round * m.moves[a.run].seconds, mut runs); model.blend(other, mut runs, a.running); other = move runs }
+        model.blend(now, mut other, a.going)
+        now = other.clone()
+    }
+    // in the air: on the spot, or stretched out as it goes ahead
+    let air = a.aloft()
+    if air > 0.0 { if a.hover is .Some(h) { if a.fly is .Some(f) {
+        let ahead: Vec<model.Stand> = []
+        m.pose(h, std.f32.rem_euclid(a.beat, m.moves[h].seconds), mut other)
+        m.pose(f, std.f32.rem_euclid(a.beat, m.moves[f].seconds), mut ahead)
+        model.blend(other, mut ahead, a.ahead)
+        model.blend(now, mut ahead, air)
+        now = move ahead
+    } } }
+    if a.act is .Some(k) {
+        let long = a.lasts
+        m.pose(k, a.acted.min(long * 0.999), mut other)
+        model.blend(now, mut other, (a.acted / 0.12).min((long - a.acted) / 0.2).max(0.0).min(1.0))
+        now = move other
+    }
+    now
+}

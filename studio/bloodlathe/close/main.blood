@@ -1,0 +1,171 @@
+/// close photo BODY.glb FOLDER [whole | beast]
+/// close closer BODY.glb FOLDER [anyway]
+/// close lay BODY.glb FOLDER OUT.glb [whole | beast] [press=0..1] [fine=1..2]
+/// close even BODY.glb OUT.glb [mid=0] [arms=METRES] [legs=METRES] [feet=METRES]
+///
+/// photo: writes NAME-photo.png of the painted body that spin made: front, back, left, right, arm-left, arm-right. skill/scripts/close.mjs has them drawn again as NAME.png.
+/// lay: lays on whatever NAME.png is there and says how well each fits. One that doesn't fit is left out, and then it ends with 2. The skin gets twice as fine where it is laid, and folds and seams are pressed into it.
+/// closer: for a person, once those are there: lays them on and photographs the result from twice as near, as chest-photo.png and so on: chest, upper-back, belt, seat, knees, shoulders. `lay` lays those on last. If one of the first six doesn't fit it takes no photographs and ends with 2, unless told anyway: the close-ups would go by a blurred neighbour.
+/// whole: for a body whose head, hands and feet have no sheets of their own, such as a machine: front, back, left, right, above and arms, each with all of it. fine=2 splits the skin twice, for drawings with more than 4 dots to the centimetre.
+/// beast: for the trunk of a body on four legs: front, back, left and right. Its back gets the paint of its flanks later (kit dress).
+/// even: a machine's flat arms as deep as they are high, and both legs as deep as the profile says (even.blood).
+/// Eyes and other pieces go through as they are.
+namespace close
+
+/// The share of an outline that may disagree before a drawing is left out.
+priv const MOST: f32 = 0.08
+
+priv fn real(b: [u8], at: u64) -> f32 { std.f32.from_bits(std.bytes.load_u32_le(b, at)) }
+priv fn three(b: [u8], at: u64) -> math.Vec3 { math.Vec3.new(real(b, at), real(b, at + 4), real(b, at + 8)) }
+
+/// A piece as it came: its points, ways and colours.
+priv fn piece(m: model.Model, p: model.Part) -> shapes.Extra {
+    let e = shapes.Extra { name: p.name.clone(), at: [], face: [], uv: [], tint: [], tri: [std.bytes.load_u32_le(p.order, i * 4) for i in 0..p.count], rough: m.materials[p.material].rough, made_of: if p.name.starts_with("eye-") { "eye" } else { "" } }
+    for i in 0..p.points.len() / model.POINT {
+        let k = i * model.POINT
+        e.at.push(three(p.points, k))
+        e.face.push(three(p.points, k + 12))
+        e.uv.push(math.Vec2.ZERO)
+        e.tint.push(three(p.points, k + 40))
+    }
+    e
+}
+
+/// Says how well a drawing fits. True if part of it was left out.
+priv fn told(name: str, all: Vec<spin.Laid>) -> bool needs { std.sys.Stdio } {
+    let bad = false
+    for l in all {
+        if l.off > MOST { bad = true }
+        std.sys.Stdio.eprintln("$name: moved ${l.x}, ${l.y}, times ${l.s}; ${l.off * 100.0} % of the outline disagrees${if l.off > MOST { ". Left out   NOT GOOD: order it again" } else if l.off > 0.04 { ". Look at it, or order it again" } else { "" }}")
+    }
+    bad
+}
+
+pub fn main() -> u8 {
+    // whatever goes wrong is said in words: uncaught, only the name of the failure is printed
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        try { command()? } catch {
+            model.Bad { why } => { std.sys.Stdio.eprintln("close: $why"); 1u8 },
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("close: can't read or write $path"); 1u8 },
+            image.Error.PixelLimit { w, h } => { std.sys.Stdio.eprintln("close: a picture of $w x $h dots is too large"); 1u8 },
+            image.Error.Malformed => { std.sys.Stdio.eprintln("close: a picture is broken and can't be read"); 1u8 },
+            image.Error.Unsupported => { std.sys.Stdio.eprintln("close: a picture is of a kind that can't be read: save it as an ordinary PNG"); 1u8 },
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("close: a number or a word it was given can't be read: ${std.os.args()}"); 1u8 },
+            std.Overflow => { std.sys.Stdio.eprintln("close: a number it was given is too large: ${std.os.args()}"); 1u8 },
+        }
+    }
+}
+priv fn command() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, std.Overflow, model.Bad, image.Error } {
+    let a = std.os.args()
+    if a.len() >= 3 && a[0] == "even" {
+        let e = Even {}
+        for w in a[3..] {
+            let of = w.split("=")
+            let x = std.num.parse_f64(of[1])?.to_f32()
+            if of[0] == "mid" { e.mid = x } else if of[0] == "arms" { e.arms = x } else if of[0] == "legs" { e.legs = x } else if of[0] == "feet" { e.feet = x }
+        }
+        let m = model.read(std.sys.Fs.read(a[1])?)?
+        let all: Vec<shapes.Extra> = []
+        for p in m.parts {
+            let one = piece(m, p)
+            if p.name == "body" {
+                one.at = evened(one.at, e)
+                one.face = shapes.Mesh { at: one.at.clone(), tri: one.tri.clone() }.ups()
+            }
+            all.push(move one)
+        }
+        std.sys.Fs.write(a[2], shapes.glb_with([], all)?)?
+        return 0
+    }
+    let nearer = a.len() >= 3 && a[0] == "closer"
+    let photo = a.len() >= 3 && a[0] == "photo"
+    if !photo && !nearer && !(a.len() >= 4 && a[0] == "lay") {
+        std.sys.Stdio.eprintln("close photo BODY.glb FOLDER [whole | beast]   or   close closer BODY.glb FOLDER [anyway]   or   close lay BODY.glb FOLDER OUT.glb [whole | beast] [press=0..1] [fine=1..2]")
+        return 1
+    }
+    let press: f32 = 1.0
+    let whole = false
+    let beast = false
+    let anyway = false
+    let times: u64 = 1
+    let words: u64 = if photo || nearer { 3 } else { 4 }
+    for w in a[words..] {
+        if w.starts_with("press=") { press = std.num.parse_f64(w.split("=")[1])?.to_f32() }
+        if w == "whole" { whole = true }
+        if w == "beast" { beast = true }
+        if w == "anyway" { anyway = true }
+        if w == "fine=2" { times = 2 }
+    }
+    let m = model.read(std.sys.Fs.read(a[1])?)?
+    let extras: Vec<shapes.Extra> = []
+    let n = m.parts.len()
+    for p in m.parts {
+        if p.name == "body" { n = extras.len() }
+        extras.push(piece(m, p))
+    }
+    if n >= extras.len() { fail model.Bad { why: "no piece called body: this wants the body.glb that spin made" } }
+    let f = frame(extras[n].at)
+    std.sys.Stdio.eprintln("crown ${f.tall} m, neck ${f.neck}, arms from ${f.armpit} to ${f.wrist}")
+    let all = if beast { beast_pages(extras[n].at) } else if whole { whole_pages(f) } else { pages(f) }
+    let skin = shapes.Mesh { at: extras[n].at.clone(), tri: extras[n].tri.clone() }
+    if photo {
+        for page in all { std.sys.Fs.write("${a[2]}/${page.name}-photo.png", image.png_encode(spin.photograph(skin, extras[n].tint, page))?)? }
+        return 0
+    }
+    let there: Vec<bool> = []
+    let some = false
+    for page in all {
+        let yes = std.sys.Fs.exists("${a[2]}/${page.name}.png")?
+        there.push(yes)
+        some = some || yes
+    }
+    if !some { fail model.Bad { why: "no drawing in ${a[2]}" } }
+    // twice as fine where the drawings lie. The same split for places, colours and ways
+    let tint = extras[n].tint.clone()
+    let ways = extras[n].face.clone()
+    for _go in 0..times {
+        let mark = [whole || beast || (q.y > f.tall * 0.08 && q.y < f.neck + f.tall * 0.02 && q.x.abs() < (if f.wrist > 0.0 { f.wrist } else { 1.0e9 }) + f.tall * 0.02) for q in skin.at]
+        let old = skin.tri.clone()
+        tint = spin.finer(shapes.Mesh { at: move tint, tri: old.clone() }, mark.clone()).at.clone()
+        ways = spin.finer(shapes.Mesh { at: move ways, tri: old }, mark.clone()).at.clone()
+        skin = spin.finer(skin, mark)
+    }
+    ways = [q.normalize_or_zero() for q in ways]
+    let broad = spin.broadly(shapes.Mesh { at: skin.at.clone(), tri: skin.tri.clone() }, ways, 150 * times * times)
+    let bad = false
+    for k in 0..all.len() {
+        if !there[k] { continue }
+        let p = image.decode(std.sys.Fs.read("${a[2]}/${all[k].name}.png")?, image.Caps.default())?
+        bad = told(all[k].name, spin.laid_again(mut skin, broad, mut tint, all[k], p, press * f.tall / 372.0, MOST)) || bad
+    }
+    // a person from nearer still. The skin once more as fine, but only where these look
+    let near: Vec<spin.Page> = if beast || whole { [] } else { closer_pages(f) }
+    if nearer {
+        if bad && !anyway { return 2 }
+        for page in near { std.sys.Fs.write("${a[2]}/${page.name}-photo.png", image.png_encode(spin.photograph(skin, tint, page))?)? }
+        return 0
+    }
+    let drawn: Vec<spin.Page> = []
+    for page in near { if std.sys.Fs.exists("${a[2]}/${page.name}.png")? { drawn.push(page.clone()) } }
+    if drawn.len() > 0 {
+        let mark = in_sight(skin.at, broad, drawn)
+        let old = skin.tri.clone()
+        tint = spin.finer(shapes.Mesh { at: move tint, tri: old.clone() }, mark.clone()).at.clone()
+        broad = [q.normalize_or_zero() for q in spin.finer(shapes.Mesh { at: move broad, tri: old }, mark.clone()).at]
+        skin = spin.finer(skin, mark)
+        for page in drawn {
+            let p = image.decode(std.sys.Fs.read("${a[2]}/${page.name}.png")?, image.Caps.default())?
+            // the large folds are pressed in already, and what is fine lies less deep
+            bad = told(page.name, spin.laid_again(mut skin, broad, mut tint, page, p, press * 0.5 * f.tall / 372.0, MOST)) || bad
+        }
+    }
+    extras[n].face = skin.ups()
+    if extras[n].face.len() != skin.at.len() { fail model.Bad { why: "the body has points no triangle uses" } }
+    extras[n].uv = Vec.filled(skin.at.len(), math.Vec2.ZERO)
+    extras[n].at = skin.at.clone()
+    extras[n].tri = skin.tri.clone()
+    extras[n].tint = move tint
+    std.sys.Fs.write(a[3], shapes.glb_with([], extras)?)?
+    std.sys.Stdio.eprintln("body: ${skin.at.len()} points")
+    if bad { 2 } else { 0 }
+}

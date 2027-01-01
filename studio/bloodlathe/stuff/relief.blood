@@ -1,0 +1,119 @@
+/// Makes what is painted as grain, seams and cracks stand out in the normal map too, where the body itself is smooth there.
+/// A quick model is shaped from small drawings and says next to nothing below a finger's width: its surface leans 3 degrees on average, one that was drawn again in fine detail 9 to 16. Light then slides over cloth and hide as over plastic.
+namespace stuff
+
+/// How much of the painted relief counts where nobody said what it is.
+const UNTOLD: f32 = 0.7
+/// A spot ten steps darker than what lies round it lies so deep, in parts of how far round one looks: four millimetres on a man, one on his hand, where the paint is finer.
+const DEPTH: f32 = 0.2
+/// Where the map leans this much already, as a sine, nothing is added.
+const ENOUGH: f32 = 0.3
+/// A whole sheet that leans this much on average, in degrees, was drawn in fine detail and stays as it is.
+const FINE: f32 = 16.0
+
+/// kind: which of `like` each dot is, 255 none; empty if nobody said. shade comes back: how bright the grain is at each dot of the normal map, 128 as it was.
+/// raised: how much counts at each dot of a sheet w x h, or one number for all. How far the surface leaned before and after, in degrees; none if there is nothing to do.
+pub struct Lain { pub before: f32, pub after: f32, pub w: u64, pub h: u64, pub shade: Vec<u8> }
+
+fn relief(mut m: model.Model, s: u64, which: Vec<u64>, paint: image.Image, raised: Vec<f32>, w: u64, h: u64, tall: f32, kind: Vec<u8>, like: Vec<Stuff>) -> Option<Lain> needs { std.tasks.Tasks } fails { image.Error } {
+    let old: Option<image.Image> = if m.materials[s].normal is .Some(k) { .Some(image.decode(m.pictures[k], image.Caps.default())?) } else { .None }
+    let (nw, nh) = (std.num.min(paint.w.to_u64(), 2048), std.num.min(paint.h.to_u64(), 2048))
+    if old is .Some(o) { if o.w.to_u64() >= nw && o.h.to_u64() >= nh { nw = o.w.to_u64(); nh = o.h.to_u64() } else if o.w < 64 || o.h < 64 { old = .None } }
+    let sheet = Sheet.of(m, which, nw, nh)
+    let n = nw * nh
+    // how large a dot is on the body, for each triangle
+    let size: Vec<f32> = []
+    let (skin, dots) = (0.0f32, 0.0f32)
+    for (k, _from) in sheet.first {
+        let p: view model.Part = m.parts[k]
+        let scale = if p.bends { 1.0f32 } else { p.lies.transform_vector3(math.Vec3.X).length() }
+        for t in 0..p.count / 3 {
+            let c = [corner(p, t * 3 + e) for e in 0u64..3]
+            let (a, b) = (spot(p, c[1]).sub(spot(p, c[0])), spot(p, c[2]).sub(spot(p, c[0])))
+            let (u, v) = (uv(p, c[1]).sub(uv(p, c[0])), uv(p, c[2]).sub(uv(p, c[0])))
+            let (wide, flat) = (a.cross(b).length() * scale * scale, (u.x * v.y - u.y * v.x).abs() * n.to_f32())
+            size.push((wide / flat.max(1.0e-6)).sqrt().max(1.0e-6))
+            skin += wide
+            dots += flat
+        }
+    }
+    if dots <= 0.0 || skin <= 0.0 { return .None }
+    let usual = (skin / dots).sqrt()
+    // a thing it carries lies in the file in a measure of its own
+    let unit = { let p: view model.Part = m.parts[sheet.first[0].0]; if p.bends { 1.0f32 } else { p.lies.transform_vector3(math.Vec3.X).length() } }
+    let hue = hues(paint, nw, nh)
+    // broad light and shade is the painter's, not the surface's: only what is finer than a thumb
+    let far = (tall * 0.011 / usual).round().max(3.0).min(24.0).to_u64()
+    let (l, a, b) = ([c.x for c in hue], [c.y for c in hue], [c.z for c in hue])
+    let (l1, a1, b1) = (sheet.soft(l, 1), sheet.soft(a, 1), sheet.soft(b, 1))
+    let (l2, a2, b2) = (sheet.soft(l, far), sheet.soft(a, far), sheet.soft(b, far))
+    let high: Vec<f32> = Vec.filled(n, 0.0)
+    for i in 0..n {
+        if sheet.owner[i] == NONE { continue }
+        let d = l1[i] - l2[i]
+        // another hue is another paint, a stripe or a stain. Depth only changes how dark it is
+        let c = (a1[i] - a2[i]).hypot(b1[i] - b2[i])
+        let most = if d > 0.0 { 7.0f32 } else { 14.0 }
+        high[i] = d / (1.0 + d.abs() / most) / (1.0 + (c / (d.abs() + 5.0)) * (c / (d.abs() + 5.0))) * 0.1 * DEPTH * far.to_f32() * usual * (if raised.len() == 1 { raised[0] } else { raised[dot_at((i % nw).to_f32() / nw.to_f32(), (i / nw).to_f32() / nh.to_f32(), w, h)] })
+    }
+    let map: Vec<u8> = Vec.filled(n * 4, 255)
+    let lean: Vec<f32> = Vec.filled(n, 0.0)
+    for i in 0..n {
+        for (c, v) in [(0u64, 128u8), (1, 128), (2, 255)] { map[i * 4 + c] = if old is .Some(o) { if o.w.to_u64() == nw && o.h.to_u64() == nh { o.pixels[i * 4 + c] } else { between_dots(o.pixels, 4, c, i % nw, i / nw, nw, nh, o.w.to_u64(), o.h.to_u64()).round().to_u8() } } else { v } }
+        if sheet.owner[i] != NONE { lean[i] = (map[i * 4].to_f32() / 127.5 - 1.0).hypot(map[i * 4 + 1].to_f32() / 127.5 - 1.0) }
+    }
+    let (sum, count) = (0.0f32, 0.0f32)
+    for i in 0..n { if sheet.owner[i] != NONE { sum += lean[i]; count += 1.0 } }
+    let fine = degrees(sum / count.max(1.0)) > FINE
+    // a drawing in fine detail has its own grain: a little of ours goes under it
+    let much = if fine { 0.3f32 } else if paint.w > 2048 { 0.6 } else { 1.0 }
+    let grains = [grain_of(k.name) for k in like]
+    let untold = grain_of("")
+    let big = std.f32.pow((tall / 1.8).max(0.2), 0.7)
+    let rises: Vec<f32> = Vec.filled(n, 0.0)
+    let shade: Vec<u8> = Vec.filled(n * 4, 128)
+    std.tasks.par_for_chunks_mut(mut rises.view_of_mut(), nw, { (y: u64, mut row: [f32]) -> () =>
+        for x in 0..row.len() {
+            let i = y * nw + x
+            let t = sheet.owner[i].to_u64()
+            if sheet.owner[i] == NONE { continue }
+            let g: view Grain = if kind.is_empty() { untold } else { let c = kind[dot_at((x.to_f32() + 0.5) / nw.to_f32(), (y.to_f32() + 0.5) / nh.to_f32(), w, h)].to_u64(); if c < grains.len() { grains[c] } else { untold } }
+            if g.deep == 0.0 { continue }
+            let s = sheet.shares[i]
+            let (a, b, c) = (sheet.tri[t * 3].to_u64(), sheet.tri[t * 3 + 1].to_u64(), sheet.tri[t * 3 + 2].to_u64())
+            let at = sheet.at[a].scale(s.x).add(sheet.at[b].scale(s.y)).add(sheet.at[c].scale(s.z))
+            let up = sheet.up[a].scale(s.x).add(sheet.up[b].scale(s.y)).add(sheet.up[c].scale(s.z))
+            // what is smaller than a few dots can't be shown, and would only flicker. Made larger it would be another stuff, a sack and not a shirt: so it fades instead
+            let wide = (g.wide * big).max(usual * 3.0)
+            let left = (g.wide * big / wide) * (g.wide * big / wide)
+            row[x] = g.at(at.scale(unit / wide), up) * worn_at(at.scale(unit / (0.09 * big))) * left * big * g.deep * 0.5
+        }
+    })
+    let round = sheet.soft(lean, 6)
+    let (before, after, many) = (0.0f32, 0.0f32, 0.0f32)
+    for i in 0..n {
+        let t = sheet.owner[i]
+        if t == NONE { continue }
+        before += lean[i]
+        many += 1.0
+        let (x, y) = (i % nw, i / nw)
+        let (x0, x1) = (if x > 0 && sheet.owner[i - 1] != NONE { i - 1 } else { i }, if x + 1 < nw && sheet.owner[i + 1] != NONE { i + 1 } else { i })
+        let (y0, y1) = (if y > 0 && sheet.owner[i - nw] != NONE { i - nw } else { i }, if y + 1 < nh && sheet.owner[i + nw] != NONE { i + nw } else { i })
+        let k = if fine { 0.0f32 } else { (1.0 - round[i] / ENOUGH).max(0.0) }
+        let e = 1.0 / (size[t.to_u64()] * 2.0)
+        let (dx, dy) = ((((high[x0] - high[x1]) * k + (rises[x0] - rises[x1]) * much) * e).max(-0.8).min(0.8), (((high[y1] - high[y0]) * k + (rises[y1] - rises[y0]) * much) * e).max(-0.8).min(0.8))
+        let was = math.Vec3.new(map[i * 4].to_f32() / 127.5 - 1.0, map[i * 4 + 1].to_f32() / 127.5 - 1.0, (map[i * 4 + 2].to_f32() / 127.5 - 1.0).max(0.1))
+        let now = math.Vec3.new(was.x + dx, was.y + dy, was.z).normalize_or_zero()
+        let g: view Grain = if kind.is_empty() { untold } else { let c = kind[dot_at((x.to_f32() + 0.5) / nw.to_f32(), (y.to_f32() + 0.5) / nh.to_f32(), w, h)].to_u64(); if c < grains.len() { grains[c] } else { untold } }
+        if g.deep > 0.0 { let v = rises[i] / (g.deep * 0.5 * big); shade[i * 4] = (128.0 + v * g.shade * much * 127.0).max(0.0).min(255.0).to_u8() }
+        after += now.x.hypot(now.y)
+        for (c, v) in [(0u64, now.x), (1, now.y), (2, now.z)] { map[i * 4 + c] = shapes.byte(0.5 + v * 0.5) }
+    }
+    sheet.spread(mut map)
+    sheet.spread(mut shade)
+    let file = image.jpeg_encode(image.Image { w: nw.to_u32(), h: nh.to_u32(), pixels: move map }, if nw > 1024 { 87 } else { 92 })?
+    let at = if m.materials[s].normal is .Some(k) { hung(mut m, s, k, move file) } else { m.pictures.push(move file); m.pictures.len() - 1 }
+    m.materials[s].normal = .Some(at)
+    .Some(Lain { before: degrees(before / many), after: degrees(after / many), w: nw, h: nh, shade: move shade })
+}
+fn degrees(sine: f32) -> f32 { std.f32.asin(sine.min(1.0)) * 57.29578 }

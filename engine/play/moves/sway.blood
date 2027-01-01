@@ -1,0 +1,120 @@
+/// What hangs from a body and swings after it: a tail of hair, a strap, the end of a scarf. Any bone whose name begins with "swing." is one;
+/// a chain of them hangs one from the other. "swing.cloth." is loose cloth on the body: it gives less, and the wind takes it more.
+/// The last of a chain ends at its child, whatever that is called. They are pulled back to where the pose has them, fall by their weight, and keep out of the head.
+///     let s = moves.Sway.of(m)
+///     w.pose(mut now)
+///     s.step(w, mut now, wind, dt)
+namespace moves
+
+pub const SWINGS: u64 = 16
+
+@repr(C)
+@derive(Copy)
+pub struct Sway {
+    bones: [u64; 16]
+    count: u64
+    /// 1: cloth, 0: hair and straps
+    cloth: [u32; 16]
+    /// 1: hangs from the head and must keep out of it
+    on_head: [u32; 16]
+    /// where each one's end is, in the world, and how fast it goes
+    tip: [math.Vec3; 16]
+    speed: [math.Vec3; 16]
+    /// from its start to its end, at rest
+    long: [math.Vec3; 16]
+    /// where the pose had each end a moment ago
+    goal: [math.Vec3; 16]
+    begun: bool
+    /// runs on, so that the wind flutters
+    clock: f32
+    /// how hard it is pulled back, how soon it comes to rest, how much it falls
+    pub stiff: f32
+    pub damp: f32
+    pub weight: f32
+    /// how much the air holds it back, and how far it may bend at one joint, in radians
+    pub air: f32
+    pub most: f32
+}
+
+pub fn Sway.of(m: model.Model) -> Sway {
+    let s = Sway { bones: [0u64; 16], count: 0, cloth: [0u32; 16], on_head: [0u32; 16], tip: [math.Vec3.ZERO; 16], speed: [math.Vec3.ZERO; 16], long: [math.Vec3.ZERO; 16], goal: [math.Vec3.ZERO; 16], begun: false, clock: 0.0, stiff: 110.0, damp: 7.0, weight: 3.0, air: 0.7, most: 0.5 }
+    for i in 0..m.bones.len() {
+        if s.count >= SWINGS || !m.bones[i].name.starts_with("swing.") { continue }
+        // it ends where the next one begins; the last is as long as the one before
+        let long = m.bones[i].rest.at
+        for k in i + 1..m.bones.len() { if m.bones[k].up is .Some(u) { if u == i { long = m.bones[k].rest.at } } }
+        s.bones[s.count] = i
+        if m.bones[i].name.starts_with("swing.cloth.") { s.cloth[s.count] = 1 }
+        if m.bones[i].up is .Some(u) {
+            if m.bones[u].name == "head" || m.bones[u].name == "Head" { s.on_head[s.count] = 1 }
+            for k in 0..s.count { if s.bones[k] == u { s.on_head[s.count] = s.on_head[k] } }
+        }
+        s.long[s.count] = long
+        s.count += 1
+    }
+    s
+}
+
+pub fn Sway.step(mut s: Sway, w: Walker, mut now: Vec<model.Stand>, wind: math.Vec3, dt: f32) {
+    if s.count == 0 { return }
+    let f: view Frame = w.frame
+    let turn = [math.Quat.IDENTITY; 96]
+    let at = [math.Vec3.ZERO; 96]
+    let base = math.Quat.from_rotation_y(w.face)
+    let parts = (dt * 120.0).ceil().max(1.0).min(8.0)
+    let h = (dt / parts).max(0.00001)
+    let next = 0u64
+    s.clock = (s.clock + dt) % 1000.0
+    for i in 0..now.len() {
+        let u = f.up[i]
+        let (above, from) = if u == i { (base, w.at) } else { (turn[u], at[u]) }
+        turn[i] = above.mul(now[i].turn)
+        at[i] = from.add(above.mul_vec3(now[i].at))
+        if next >= s.count || s.bones[next] != i { continue }
+        let far = s.long[next].length().max(0.001)
+        let goal = at[i].add(turn[i].mul_vec3(s.long[next]))
+        // far from where it should be: they were put somewhere else
+        if !s.begun || s.tip[next].distance(goal) > 1.0 {
+            s.tip[next] = goal
+            s.goal[next] = goal
+            s.speed[next] = math.Vec3.ZERO
+        }
+        let skull = at[f.head].add(turn[f.head].mul_vec3(math.Vec3.new(0.0, 0.075 * f.leg / 0.83, 0.02)))
+        let round = 0.118 * f.leg / 0.83
+        // cloth is light: the air moves it more, and its body leaves it little room
+        let (air, most, weight) = if s.cloth[next] == 1 { (s.air * 4.0, s.most * 0.26, 0.0f32) } else { (s.air, s.most, s.weight) }
+        // wind comes in eddies: along itself and across, each piece at its own moment
+        let t = s.clock + next.to_f32() * 1.7
+        let eddy = 1.0 + 0.55 * (t * 7.3).sin() + 0.35 * (t * 12.1 + 1.0).sin()
+        let across = 0.40 * (t * 9.1 + 2.0).sin()
+        let blow = math.Vec3.new(wind.x * eddy - wind.z * across, wind.length() * 0.22 * (t * 8.2).sin(), wind.z * eddy + wind.x * across)
+        // the head carries it along: it is slowed against where it should be, and only a little against the air
+        let begin = s.goal[next]
+        let carried = goal.sub(begin).scale(1.0 / dt.max(0.0001))
+        for part in 0u64..parts.to_u64() {
+            let here = begin.add(goal.sub(begin).scale((part.to_f32() + 1.0) / parts))
+            let was = s.tip[next]
+            let pull = here.sub(was).scale(s.stiff).add(carried.sub(s.speed[next]).scale(s.damp)).add(blow.sub(s.speed[next]).scale(air)).add(math.Vec3.new(0.0, -weight, 0.0))
+            let to = was.add(s.speed[next].add(pull.scale(h)).scale(h))
+            s.speed[next] = to.sub(was).scale(1.0 / h)
+            s.tip[next] = to
+        }
+        s.goal[next] = goal
+        // as long as it is, out of the skull, and bent no further than it may
+        let end = s.tip[next]
+        let out = end.sub(skull)
+        if s.on_head[next] == 1 && out.length() < round { end = skull.add(out.normalize_or_zero().scale(round)) }
+        let want = goal.sub(at[i]).normalize_or_zero()
+        let way = end.sub(at[i]).normalize_or_zero()
+        let bend = want.dot(way).max(-1.0).min(1.0).acos()
+        if bend > most { way = want.scale((bend - most).sin()).add(way.scale(most.sin())).normalize_or_zero() }
+        // what held it back also slows it
+        let held = at[i].add(way.scale(far))
+        s.speed[next] = s.speed[next].add(held.sub(s.tip[next]).scale(1.0 / dt.max(0.001)))
+        s.tip[next] = held
+        turn[i] = math.Quat.from_rotation_arc(goal.sub(at[i]).normalize_or_zero(), s.tip[next].sub(at[i]).normalize_or_zero()).mul(turn[i])
+        now[i].turn = above.conjugate().mul(turn[i]).normalize_or_identity()
+        next += 1
+    }
+    s.begun = true
+}

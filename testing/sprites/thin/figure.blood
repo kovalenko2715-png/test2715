@@ -1,0 +1,35 @@
+/// A whole figure for the middle distance: fewer triangles, smaller pictures.
+namespace thin
+
+/// With at most so many triangles. How many it has now, and points.
+pub fn thinned(mut m: model.Model, most: u64) -> (u64, u64) {
+    let t = thinning()
+    for p in m.parts { t.adds(p.points, p.order) }
+    t.to(most)
+    let (left, points) = (0u64, 0u64)
+    for k in 0..m.parts.len() {
+        let b = t.body(k)
+        left += b.order.len() / 12
+        points += b.points.len() / 56
+        m.parts[k].count = b.order.len() / 4
+        m.parts[k].points = b.points.clone()
+        m.parts[k].order = b.order.clone()
+    }
+    (left, points)
+}
+/// A picture halved until neither way has more dots than `side`; the file as it was if it is small enough already and written anew saves less than a third.
+pub fn smaller(file: Vec<u8>, side: u64, quality: u32) -> Vec<u8> fails { image.Error } {
+    let p = image.decode(file, image.Caps.default())?
+    let (w, h) = (p.w.to_u64(), p.h.to_u64())
+    let dots = p.pixels.clone()
+    while std.num.max(w, h) > side {
+        dots = halved(dots, w, h)
+        w /= 2
+        h /= 2
+    }
+    let clear = false
+    for k in 0..dots.len() / 4 { if dots[k * 4 + 3] != 255 { clear = true } }
+    let less = image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move dots }
+    let out = if clear { image.png_encode(less)? } else { image.jpeg_encode(less, quality)? }
+    if less.w == p.w && out.len() * 3 > file.len() * 2 { file.clone() } else { out }
+}

@@ -1,0 +1,243 @@
+/// Hangs a body on the human rig and stands it in that rig's rest pose, arms out, so that every ready-made human move plays on it.
+/// The rig keeps its names and how each bone is turned; only the lengths are the body's own.
+namespace weight
+
+/// The bones that carry skin, each as a line to the next joint. Fingers come on top where they were found; else the hand carries them.
+priv const LINES: [(str, str); 21] = [
+    ("pelvis", "spine_01"), ("spine_01", "spine_02"), ("spine_02", "spine_03"), ("spine_03", "neck_01"), ("neck_01", "Head"), ("Head", "crown"),
+    ("clavicle_l", "upperarm_l"), ("upperarm_l", "lowerarm_l"), ("lowerarm_l", "hand_l"), ("hand_l", "fingers_l"),
+    ("clavicle_r", "upperarm_r"), ("upperarm_r", "lowerarm_r"), ("lowerarm_r", "hand_r"), ("hand_r", "fingers_r"),
+    ("thigh_l", "calf_l"), ("calf_l", "foot_l"), ("foot_l", "ball_l"), ("ball_l", "ball_leaf_l"),
+    ("thigh_r", "calf_r"), ("calf_r", "foot_r"), ("foot_r", "ball_r"),
+]
+/// These turn on the way from the drawn pose to the rest pose; the others only move along.
+priv const TURNS: [(str, str); 10] = [
+    ("upperarm_l", "lowerarm_l"), ("lowerarm_l", "hand_l"), ("hand_l", "middle_01_l"), ("thigh_l", "calf_l"), ("calf_l", "foot_l"),
+    ("upperarm_r", "lowerarm_r"), ("lowerarm_r", "hand_r"), ("hand_r", "middle_01_r"), ("thigh_r", "calf_r"), ("calf_r", "foot_r"),
+]
+
+/// The shortest turn that takes one direction to another.
+pub fn arc(from: sinew.V, to: sinew.V) -> sinew.M {
+    let (a, b) = (unit(from), unit(to))
+    let axis = a.cross(b)
+    let s = axis.long()
+    if s < 0.000000001 { return sinew.STILL }
+    about(axis.scale(std.f64.atan2(s, a.dot(b)) / s))
+}
+
+priv fn on_finger(name: str) -> bool { FINGERS.any({ f => name.starts_with(f) }) }
+
+/// What else there is to know about a dressed body. under: how many of its first parts are the bare body beneath, which is left out in the end.
+/// plates: a machine or a suit of plates. Its skin doesn't stretch over a joint: each spot goes with the one bone that moves it most, and only a narrow seam gives.
+/// stiff: parts that go with one bone and don't bend: a cap with the head, a load with the back.
+pub struct Dress { pub under: u64 = 0, pub stiff: Vec<(str, str)> = [], pub plates: bool = false }
+
+/// body: any model; a skeleton it already has is let go. rig: a model on the human rig, for its bones.
+pub fn stood(body: model.Model, f: Found, rig: model.Model, dress: Dress) -> model.Model fails { Unknown } {
+    let net = skin(body, dress.under)
+    let now: Vec<model.Stand> = [b.rest for b in rig.bones]
+    let at: Vec<math.Mat4> = []
+    let bent: Vec<math.Mat4> = []
+    rig.stand(now, mut at, mut bent)
+    let count = rig.bones.len()
+    let was: Vec<sinew.V> = [wide(m.transform_point3(math.Vec3.ZERO)) for m in at]
+    let faces: Vec<sinew.M> = []
+    for i in 0..count {
+        let own = turn_of(rig.bones[i].rest.turn)
+        faces.push(match rig.bones[i].up { .Some(u) => faces[u].mul(own), .None => own })
+    }
+    let number_of: Map<str, u64> = Map.new()
+    for i in 0..count { number_of.insert(rig.bones[i].name.clone(), i) }
+    let known: Map<str, sinew.V> = Map.new()
+    for j in f.joints { known.insert(j.0.clone(), j.1) }
+
+    // the middle of a body needn't be the middle of its file
+    let aside = sinew.v((f.place("thigh_l")?.x + f.place("thigh_r")?.x) * 0.5, 0.0, 0.0)
+    // the hands lie flat as the rig's do, turned by the row of their knuckles
+    let flat: Map<str, sinew.M> = Map.new()
+    for side in ["_l", "_r"] {
+        let last = if known.lookup("pinky_01$side") is .Some(_) { "pinky" } else { "ring" }
+        let (Option.Some(a), Option.Some(b), Option.Some(c)) = (known.lookup("index_01$side"), known.lookup("middle_01$side"), known.lookup("${last}_01$side")) else { continue }
+        let (h, i, m, l) = (number_of.lookup("hand$side") ?? 0, number_of.lookup("index_01$side") ?? 0, number_of.lookup("middle_01$side") ?? 0, number_of.lookup("${last}_01$side") ?? 0)
+        flat.insert(side.clone(), onto(b.sub(f.place("hand$side")?), c.sub(a), was[m].sub(was[h]), was[l].sub(was[i])))
+    }
+    // where every joint is in the rest pose
+    let rest: Vec<sinew.V> = Vec.filled(count, sinew.V {})
+    for i in 0..count {
+        let name = rig.bones[i].name.clone()
+        let up = rig.bones[i].up
+        let limb = name.starts_with("lowerarm") || name.starts_with("hand") || name.starts_with("calf") || name.starts_with("foot")
+        if up is .Some(u) {
+            let way = was[i].sub(was[u])
+            if limb {
+                let long = f.place(name)?.sub(f.place(rig.bones[u].name)?).long()
+                rest[i] = rest[u].add(unit(way).scale(long))
+            } else if name.starts_with("ball") {
+                rest[i] = rest[u].add(f.place(name)?.sub(f.place(rig.bones[u].name)?))
+            } else if on_finger(name) && known.lookup(name) is .Some(p) {
+                let above = f.place(rig.bones[u].name)?
+                let lies = flat.lookup(if name.ends_with("_l") { "_l" } else { "_r" })
+                rest[i] = rest[u].add(if lies is .Some(m) && rig.bones[u].name.starts_with("hand") { m.of(p.sub(above)) } else { unit(way).scale(p.sub(above).long()) })
+            } else if known.lookup(name) is .Some(p) {
+                rest[i] = p.sub(aside)
+            } else {
+                // fingers, as long as this hand is against the rig's
+                let side = if name.ends_with("_l") { "_l" } else { "_r" }
+                let hand = f.place("fingers$side")?.sub(f.place("hand$side")?).long()
+                rest[i] = rest[u].add(way.scale(hand / 0.19))
+            }
+        }
+    }
+    // each bone's way there, for the skin it carries
+    let turn: Vec<sinew.M> = Vec.filled(count, sinew.STILL)
+    let drawn = rest.clone()
+    for i in 0..count { if known.lookup(rig.bones[i].name) is .Some(p) { drawn[i] = p } }
+    for (name, next) in TURNS {
+        let (Option.Some(i), Option.Some(j)) = (number_of.lookup(name), number_of.lookup(next)) else { fail Unknown { name: name.clone() } }
+        let side = if name.ends_with("_l") { "_l" } else { "_r" }
+        let to = if name.starts_with("hand") { f.place("fingers$side")? } else { f.place(next)? }
+        turn[i] = arc(to.sub(drawn[i]), rest[j].sub(rest[i]))
+        if name.starts_with("hand") && flat.lookup(side) is .Some(m) { turn[i] = m }
+    }
+    let rods: Vec<Rod> = []
+    for (name, next) in LINES {
+        let .Some(i) = number_of.lookup(name) else { fail Unknown { name: name.clone() } }
+        let side = if name.ends_with("_l") { "_l" } else { "_r" }
+        if name.starts_with("hand") && known.lookup("middle_01$side") is .Some(_) { continue }
+        rods.push(Rod { bone: i, from: f.place(name)?, to: f.place(next)? })
+    }
+    // the palm up to every knuckle, and three bones in each finger
+    for side in ["_l", "_r"] {
+        let hand = number_of.lookup("hand$side") ?? 0
+        for name in FINGERS {
+            let .Some(knuckle) = known.lookup("${name}_01$side") else { continue }
+            rods.push(Rod { bone: hand, from: drawn[hand], to: knuckle })
+            for j in 1u64..4 {
+                let next = "${name}_0${j + 1}${if j == 3 { "_leaf" } else { "" }}$side"
+                let (Option.Some(i), Option.Some(k)) = (number_of.lookup("${name}_0$j$side"), number_of.lookup(next)) else { fail Unknown { name: next.clone() } }
+                turn[i] = arc(turn[hand].of(drawn[k].sub(drawn[i])), rest[k].sub(rest[i])).mul(turn[hand])
+                rods.push(Rod { bone: i, from: drawn[i], to: drawn[k] })
+            }
+        }
+    }
+    let shares = net.shares(rods)
+    // a skull doesn't bend: what already goes mostly with head and neck, and lies above the neck's end, goes with the head alone. Eyes then can't slide in their sockets
+    let (skull, crown) = (f.place("Head")?, f.place("crown")?)
+    let (head, neck) = (number_of.lookup("Head") ?? fail Unknown { name: "Head" }, number_of.lookup("neck_01") ?? fail Unknown { name: "neck_01" })
+    let up = crown.sub(skull)
+    for k in 0..net.at.len() {
+        let mine: f64 = 0.0
+        for j in 0u64..4 { if shares.bone[k * 4 + j] == head || shares.bone[k * 4 + j] == neck { mine += shares.much[k * 4 + j] } }
+        let hard = fade(net.at[k].sub(skull).dot(up) / up.dot(up).max(0.000001), 0.0, 0.2) * fade(mine, 0.3, 0.5)
+        if hard <= 0.0 { continue }
+        // the head may not be among the four yet: it takes the place of the least
+        let slot = 0u64
+        for j in 1u64..4 { if shares.much[k * 4 + j] < shares.much[k * 4 + slot] { slot = j } }
+        for j in 0u64..4 { if shares.bone[k * 4 + j] == head && shares.much[k * 4 + j] > 0.0 { slot = j } }
+        shares.bone[k * 4 + slot] = head
+        for j in 0u64..4 { shares.much[k * 4 + j] = shares.much[k * 4 + j] * (1.0 - hard) + if j == slot { hard } else { 0.0 } }
+    }
+
+    if dress.plates { shares.plated(SEAM) }
+
+    let least = FAR
+    let parts: Vec<model.Part> = []
+    let base = 0u64
+    for n in 0..body.parts.len() {
+        let p = body.parts[n].clone()
+        if n < dress.under { base += p.points.len() / model.POINT; continue }
+        let held: Option<u64> = .None
+        for (name, bone) in dress.stiff { if name == p.name { held = .Some(number_of.lookup(bone) ?? fail Unknown { name: bone.clone() }) } }
+        let points = p.points.clone()
+        let low = math.Vec3.splat(1.0e30)
+        let high = math.Vec3.splat(-1.0e30)
+        for i in 0..p.points.len() / model.POINT {
+            let k = net.of[base + i].to_u64()
+            let from = net.at[k]
+            let o = i * model.POINT
+            let face = wide(p.lies.transform_vector3(math.Vec3.new(number(p.points, o + 12), number(p.points, o + 16), number(p.points, o + 20))))
+            let (to, looks) = (sinew.V {}, sinew.V {})
+            let left = 255u64
+            for j in 0u64..4 {
+                let b = shares.bone[k * 4 + j]
+                let w = shares.much[k * 4 + j]
+                if held is .Some(h) { b = h; w = if j == 0 { 1.0 } else { 0.0 } }
+                to = to.add(turn[b].of(from.sub(drawn[b])).add(rest[b]).scale(w))
+                looks = looks.add(turn[b].of(face).scale(w))
+                let byte = (w * 255.0).round().min(left.to_f64()).to_u64()
+                left -= byte
+                points[o + 32 + j] = b.to_u8()
+                points[o + 36 + j] = byte.to_u8()
+            }
+            points[o + 36] = (points[o + 36].to_u64() + left).to_u8()
+            looks = unit(looks)
+            for (at_byte, v) in [(0u64, to.x), (4, to.y), (8, to.z), (12, looks.x), (16, looks.y), (20, looks.z)] { points.put_u32_le(o + at_byte, v.to_f32().to_bits()) }
+            let v = math.Vec3.new(to.x.to_f32(), to.y.to_f32(), to.z.to_f32())
+            low = low.min(v)
+            high = high.max(v)
+            least = least.min(to.y)
+        }
+        base += p.points.len() / model.POINT
+        parts.push(model.Part { name: p.name.clone(), points, order: p.order.clone(), count: p.count, material: p.material, bends: true, on: .None, lies: math.Mat4.IDENTITY, low, high })
+    }
+    // legs that were apart are longer straight down: up again until the soles are on the ground
+    let lift = math.Vec3.new(0.0, (0.0 - least).to_f32(), 0.0)
+    for p in mut parts {
+        for i in 0..p.points.len() / model.POINT { p.points.put_u32_le(i * model.POINT + 4, (number(p.points, i * model.POINT + 4) + lift.y).to_bits()) }
+        p.low = p.low.add(lift)
+        p.high = p.high.add(lift)
+    }
+    let bones: Vec<model.Bone> = []
+    for i in 0..count {
+        let place = rest[i]
+        if i > 0 || rig.bones[i].up is .Some(_) { place.y -= least }
+        rest[i] = place
+        let own = match rig.bones[i].up { .Some(u) => undone(faces[u]).of(place.sub(rest[u])), .None => place }
+        let stand = model.Stand { turn: rig.bones[i].rest.turn, at: math.Vec3.new(own.x.to_f32(), own.y.to_f32(), own.z.to_f32()) }
+        let all = math.Mat4.from_rotation_translation(quat(faces[i]), math.Vec3.new(place.x.to_f32(), place.y.to_f32(), place.z.to_f32()))
+        bones.push(model.Bone { name: rig.bones[i].name.clone(), up: rig.bones[i].up, rest: stand, undo: all.try_inverse() ?? math.Mat4.IDENTITY })
+    }
+    model.Model { bones, parts, materials: body.materials.clone(), pictures: body.pictures.clone(), moves: [] }
+}
+
+/// Shares to the power of this: where flesh goes 60 to 40, metal goes 96 to 4.
+priv const SEAM: f64 = 8.0
+
+/// Skin becomes plates: the strongest bone takes nearly all, unless two pull alike.
+pub fn Shares.plated(mut s: Shares, power: f64) {
+    for i in 0..s.much.len() / 4 {
+        let most: f64 = 0.0
+        for j in 0u64..4 { most = most.max(s.much[i * 4 + j]) }
+        if most <= 0.0 { continue }
+        let all: f64 = 0.0
+        for j in 0u64..4 { s.much[i * 4 + j] = (s.much[i * 4 + j] / most).pow(power); all += s.much[i * 4 + j] }
+        for j in 0u64..4 { s.much[i * 4 + j] /= all }
+    }
+}
+
+/// The stiff pieces, such as eyes, whose surrounding skin doesn't go wholly with the same bone: the name, and the smallest share. Skin within two radii of the middle counts.
+pub fn loose_round(m: model.Model, dress: Dress) -> Vec<(str, f64)> {
+    let out: Vec<(str, f64)> = []
+    for (name, bone) in dress.stiff {
+        if !name.starts_with("eye") { continue }
+        let .Some(b) = m.bone(bone) else { continue }
+        for ball in m.parts {
+            if ball.name != name { continue }
+            let mid = ball.low.add(ball.high).scale(0.5)
+            let far = ball.high.y - ball.low.y
+            let least: f64 = 1.0
+            for p in m.parts {
+                if p.name.starts_with("eye") { continue }
+                for i in 0..p.points.len() / model.POINT {
+                    let o = i * model.POINT
+                    if math.Vec3.new(number(p.points, o), number(p.points, o + 4), number(p.points, o + 8)).distance(mid) > far { continue }
+                    let much = 0u64
+                    for j in 0u64..4 { if p.points[o + 32 + j].to_u64() == b { much += p.points[o + 36 + j].to_u64() } }
+                    least = least.min(much.to_f64() / 255.0)
+                }
+            }
+            if least < 0.98 { out.push((name.clone(), least)) }
+        }
+    }
+    out
+}

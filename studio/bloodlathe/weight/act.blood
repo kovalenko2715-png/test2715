@@ -1,0 +1,110 @@
+/// A move of a creature's own, told in one JSON file on top of a ready-made one: when the ready-made one runs, what is turned besides, how the hips go, where the feet step.
+/// The feet stay where they are put, whatever the hips do: the knees give.
+namespace weight
+
+/// keys: rows of a moment in seconds and x, y, z. In `turn` degrees about the world's axes, x nods forward, y turns to its left, z tips to its right; else metres.
+/// open: rows of a moment and how far the fingers of a hand are stretched out, 0 as the ready-made move has them, 1 straight.
+@derive(std.Json)
+pub struct Part { pub bone: str, pub turn: Vec<Vec<f64>> = [], pub shift: Vec<Vec<f64>> = [], pub open: Vec<Vec<f64>> = [] }
+/// from: the ready-made move, already in the file. run: rows of a moment here and the moment there; without it the whole of that move is spread over this one.
+/// parts: any bone may turn. A hand may open. The pelvis and the feet may shift.
+@derive(std.Json)
+pub struct Act { pub name: str, pub from: str, pub seconds: f64, pub loops: bool, pub run: Vec<Vec<f64>> = [], pub parts: Vec<Part> }
+
+priv struct Moved { bone: u64, turn: Option<Keys>, shift: Option<Keys>, open: Option<Keys> }
+priv fn curve(rows: Vec<Vec<f64>>, round: f64) -> Option<Keys> fails { std.Malformed } {
+    if rows.is_empty() { return .None }
+    .Some(Keys.new([r[0] for r in rows], [r[1..].to_vec() for r in rows], round)?)
+}
+priv fn at(k: Option<Keys>, t: f64) -> sinew.V {
+    let .Some(keys) = k else { return sinew.V {} }
+    let v = keys.at(t)
+    sinew.v(v[0], v[1], v[2])
+}
+
+pub fn Act.made(a: Act, m: model.Model) -> model.Move fails { Unknown, std.Malformed } {
+    let which = m.move_named(a.from) ?? fail Unknown { name: a.from.clone() }
+    let long = m.moves[which].seconds.to_f64()
+    let round = if a.loops { a.seconds } else { 0.0 }
+    let run = curve(a.run, 0.0)?
+    let parts: Vec<Moved> = []
+    for p in a.parts { parts.push(Moved { bone: m.bone(p.bone) ?? fail Unknown { name: p.bone.clone() }, turn: curve(p.turn, round)?, shift: curve(p.shift, round)?, open: curve([[r[0], r[1], 0.0, 0.0] for r in p.open], round)? }) }
+    let bones = m.bones.len()
+    let legs: Vec<(u64, u64, u64)> = []
+    for side in ["_l", "_r"] {
+        legs.push((m.bone("thigh$side") ?? fail Unknown { name: "thigh$side" }, m.bone("calf$side") ?? fail Unknown { name: "calf$side" }, m.bone("foot$side") ?? fail Unknown { name: "foot$side" }))
+    }
+    let pelvis = m.bone("pelvis") ?? fail Unknown { name: "pelvis" }
+
+    let count = (a.seconds * 30.0).round().max(1.0).to_u64()
+    let times: Vec<f32> = [(a.seconds * k.to_f64() / count.to_f64()).to_f32() for k in 0..count + 1]
+    let turns: Vec<Vec<math.Quat>> = [[] for _i in 0..bones]
+    let places: Vec<math.Vec3> = []
+    let now: Vec<model.Stand> = []
+    for k in 0..count + 1 {
+        let t = if a.loops && k == count { 0.0 } else { a.seconds * k.to_f64() / count.to_f64() }
+        let there = match run { .Some(r) => r.at(t)[0], .None => t / a.seconds * long }
+        m.pose(which, there.min(long * 0.99999).to_f32(), mut now)
+        let extra: Vec<sinew.V> = Vec.filled(bones, sinew.V {})
+        let shift: Vec<sinew.V> = Vec.filled(bones, sinew.V {})
+        for p in parts { extra[p.bone] = at(p.turn, t); shift[p.bone] = at(p.shift, t) }
+        for p in parts {
+            let much = at(p.open, t).x.to_f32()
+            if much == 0.0 { continue }
+            let side = if m.bones[p.bone].name.ends_with("_l") { "_l" } else { "_r" }
+            for i in 0..bones { if on_finger(m.bones[i].name) && m.bones[i].name.ends_with(side) { now[i].turn = now[i].turn.slerp(m.bones[i].rest.turn, much) } }
+        }
+        // the ready-made pose, and beside it ours
+        let was: Vec<sinew.M> = []
+        let was_at: Vec<sinew.V> = []
+        let ours: Vec<sinew.M> = []
+        let ours_at: Vec<sinew.V> = []
+        for i in 0..bones {
+            let own = turn_of(now[i].turn)
+            let place = wide(now[i].at)
+            let more = turned(extra[i].x, extra[i].y, extra[i].z)
+            if m.bones[i].up is .Some(u) {
+                was.push(was[u].mul(own))
+                was_at.push(was_at[u].add(was[u].of(place)))
+                ours.push(more.mul(ours[u].mul(own)))
+                ours_at.push(ours_at[u].add(ours[u].of(place)))
+            } else {
+                was.push(own)
+                was_at.push(place)
+                ours.push(more.mul(own))
+                ours_at.push(place)
+            }
+            if i == pelvis { ours_at[i] = ours_at[i].add(shift[i]) }
+            for l in legs {
+                if i != l.2 { continue }
+                // hip and foot are given: the knee goes where it did, as far as the lengths let it
+                let hip = ours_at[l.0]
+                let goal = was_at[i].add(shift[i])
+                let (thigh, calf) = (ours_at[l.1].sub(hip).long(), ours_at[i].sub(ours_at[l.1]).long())
+                let way = goal.sub(hip)
+                let far = way.long().min((thigh + calf) * 0.998).max((thigh - calf).abs() + 0.01)
+                let along = unit(way)
+                let bend = was_at[l.1].sub(was_at[l.0]).add(sinew.v(0.0, 0.0, 0.04))
+                let out = unit(bend.sub(along.scale(bend.dot(along))))
+                let x = (far * far + thigh * thigh - calf * calf) / (2.0 * far)
+                let knee = hip.add(along.scale(x)).add(out.scale((thigh * thigh - x * x).max(0.0).sqrt()))
+                let foot = hip.add(along.scale(far))
+                ours[l.0] = arc(ours_at[l.1].sub(hip), knee.sub(hip)).mul(ours[l.0])
+                ours[l.1] = arc(ours_at[i].sub(ours_at[l.1]), foot.sub(knee)).mul(ours[l.1])
+                ours_at[l.1] = knee
+                ours_at[i] = foot
+                ours[i] = more.mul(was[i])
+            }
+        }
+        for i in 0..bones {
+            let q = quat(match m.bones[i].up { .Some(u) => undone(ours[u]).mul(ours[i]), .None => ours[i] })
+            if k > 0 && q.dot(turns[i][k - 1]) < 0.0 { q = q.neg() }
+            turns[i].push(q)
+        }
+        let hips = match m.bones[pelvis].up { .Some(u) => undone(ours[u]).of(ours_at[pelvis].sub(ours_at[u])), .None => ours_at[pelvis] }
+        places.push(math.Vec3.new(hips.x.to_f32(), hips.y.to_f32(), hips.z.to_f32()))
+    }
+    let tracks: Vec<model.Track> = [model.Track { bone: i, turns: turns[i].clone(), places: [], times: times.clone() } for i in 0..bones]
+    tracks.push(model.Track { bone: pelvis, turns: [], places, times })
+    model.Move { name: a.name.clone(), seconds: a.seconds.to_f32(), loops: a.loops, hit: -1.0, tracks }
+}

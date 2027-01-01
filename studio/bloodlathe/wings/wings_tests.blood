@@ -1,0 +1,55 @@
+namespace wings
+
+priv fn moved_back(p: math.Vec3) -> math.Mat4 { math.Mat4.from_rotation_translation(math.Quat.IDENTITY, p.neg()) }
+/// A resting block on a beast's few bones, half a metre round its middle.
+priv fn block() -> model.Model {
+    let bones: Vec<model.Bone> = [
+        model.Bone { name: "Body", up: .None, rest: model.Stand {}, undo: math.Mat4.IDENTITY },
+        model.Bone { name: "Hips", up: .Some(0), rest: model.Stand { turn: math.Quat.IDENTITY, at: v(0.0, 1.05, -0.8) }, undo: moved_back(v(0.0, 1.05, -0.8)) },
+        model.Bone { name: "Chest", up: .Some(1), rest: model.Stand { turn: math.Quat.IDENTITY, at: v(0.0, 0.0, 1.6) }, undo: moved_back(v(0.0, 1.05, 0.8)) },
+    ]
+    let s = Skin { dots: [], tri: [] }
+    for i in 0u64..=12 { for k in 0u64..=20 {
+        let (sn, cs) = std.f32.sin_cos(k.to_f32() * 0.1 * std.f32.PI)
+        s.dots.push(Dot { at: v(0.6 * cs, 1.05 + 0.5 * sn, -1.2 + i.to_f32() * 0.2), face: v(cs, sn, 0.0), uv: math.Vec2.ZERO, on: one(if i < 6 { 1 } else { 2 }) })
+        if i < 12 && k < 20 { let q = (i * 21 + k).to_u32(); for x in [q, q + 1, q + 21, q + 1, q + 22, q + 21] { s.tri.push(x) } }
+    } }
+    let whole = Seat { person: false, chest: 2, mid: math.Vec3.ZERO, size: 1.0, hinge: math.Vec3.ZERO, flank: math.Vec3.ZERO }
+    let skin = model.Material { name: "body", colour: [1.0, 1.0, 1.0, 1.0], rough: 1.0, metal: 0.0, picture: .None, painted: [], normal: .None, bumps: 1.0, surface: .None, shuts: false, glow: [0.0, 0.0, 0.0], glow_picture: .None, skin: 0.0, thin: 0.0, thin_colour: [1.0, 1.0, 1.0], cut: 0.0 }
+    model.Model { bones: move bones, parts: [part("Trunk", s, whole, 1.0, 0, 0)], materials: [move skin], pictures: [], moves: [] }
+}
+test "a beast gets wings of both kinds that fold beside it, beat in closed loops and stay off the ground, and only once" {
+    for feathers in [false, true] {
+        let m = block()
+        let _ = winged(mut m, feathers, 1.0, .None)?
+        // and as somebody reads it who gets the file
+        let again = model.read(m.write()?)?
+        let (bad, said) = tried(again)
+        if !bad.is_empty() { fail model.Bad { why: bad[0].clone() } }
+        assert(said.len() == 3)
+        assert(again.bones.len() == 3 + 2 * names(feathers).len())
+        let twice = false
+        let _ = winged(mut again, feathers, 1.0, .None) catch { _ => { twice = true; "" } }
+        assert(twice)
+    }
+}
+test "the shares of every point add up, and the spread wing is where the fingers are" {
+    for s in [bat_skin(), feather_skin()] {
+        for d in s.dots { let (_, b) = d.on.bytes(); assert(b[0].to_u64() + b[1].to_u64() + b[2].to_u64() + b[3].to_u64() == 255) }
+        let far = 0.0f32
+        for d in s.dots { far = far.max(d.at.x) }
+        assert(far > 0.9 && far < 1.15)
+    }
+}
+/// How high the back is over the front half of the block, when this bone holds it.
+priv fn back_on(name: str) -> f32 {
+    let m = block()
+    m.bones[2].name = name.clone()
+    hull(m).out(false, 0.3, 0.8, 0.15, true) ?? 0.0
+}
+test "an animal's wings grow out of its back, whichever bone holds the hump" {
+    assert((back_on("Torso2") - 1.5).abs() < 0.1)
+    assert((back_on("Neck1") - 1.5).abs() < 0.1)
+    // but not out of its head
+    assert(back_on("Head") < 0.1)
+}

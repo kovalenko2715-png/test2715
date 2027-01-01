@@ -1,0 +1,80 @@
+/// Two dolls of points: one with its arms out and its feet wide apart, one without arms. The cameras have to find their way by themselves.
+namespace close
+
+priv fn cloud(mut at: Vec<math.Vec3>, a: math.Vec3, b: math.Vec3) {
+    for i in 0..41u64 { for j in 0..41u64 { for k in 0..5u64 {
+        at.push(math.Vec3.new(a.x + (b.x - a.x) * i.to_f32() / 40.0, a.y + (b.y - a.y) * j.to_f32() / 40.0, a.z + (b.z - a.z) * k.to_f32() / 4.0))
+    } } }
+}
+priv fn v(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+
+test "arms, neck and trunk are found, and every arm gets its four sides" {
+    let at: Vec<math.Vec3> = []
+    cloud(mut at, v(-0.2, 0.8, -0.12), v(0.2, 1.5, 0.12))
+    cloud(mut at, v(-0.07, 1.5, -0.07), v(0.07, 1.6, 0.07))
+    cloud(mut at, v(-0.1, 1.6, -0.1), v(0.1, 1.8, 0.1))
+    for s in [-1.0f32, 1.0] {
+        cloud(mut at, v(s * 0.2, 1.38, -0.05), v(s * 0.9, 1.48, 0.05))
+        // wider apart than the shoulders
+        cloud(mut at, v(s * 0.15, 0.0, -0.08), v(s * 0.45, 0.8, 0.08))
+    }
+    let f = frame(at)
+    assert (f.tall - 1.8).abs() < 0.001
+    assert (f.armpit - 0.2).abs() < 0.02
+    assert (f.wrist - 0.702).abs() < 0.02
+    assert f.neck > 1.49 && f.neck < 1.61
+    assert (f.wide - 0.45).abs() < 0.001
+    assert (f.arm.y - 1.43).abs() < 0.01
+    let all = pages(f)
+    assert all.len() == 6
+    for p in all { assert p.windows.len() == (if p.name.starts_with("arm") { 4 } else { 2 }) }
+    // together the two halves hold everything between the feet and the neck
+    let (up, low) = (all[0].windows[0].mid.y, all[0].windows[1].mid.y)
+    let half = all[0].windows[0].tall * 0.5
+    assert up + half >= f.neck && low - half <= f.tall * 0.1 && low + half >= up - half
+    assert half * 0.75 >= f.wide
+    // the left arm lies in the pictures of the left arm
+    assert all[4].windows[0].mid.x > 0.3 && all[5].windows[0].mid.x < -0.3
+    // nearer: chest, belt and knees leave no gap between neck and shins, and are twice as near
+    let near = closer_pages(f)
+    assert near.len() == 6
+    let (chest, belt, knees) = (near[0].windows[0], near[2].windows[0], near[4].windows[0])
+    assert chest.mid.y + chest.tall * 0.5 >= f.neck
+    assert chest.mid.y - chest.tall * 0.5 < belt.mid.y + belt.tall * 0.5 && belt.mid.y - belt.tall * 0.5 < knees.mid.y + knees.tall * 0.5
+    assert knees.mid.y - knees.tall * 0.5 < f.tall * 0.2 && knees.tall * 0.75 > f.wide
+    assert chest.tall < all[0].windows[0].tall * 0.62
+    // from above: both shoulders, but not what lies deeper
+    let above = near[5].windows[0]
+    assert above.tall * 0.75 >= f.armpit && above.low.y > 1.0 && above.high.y <= f.neck
+    // the front of the chest is seen, its side and the head are not
+    let seen = in_sight([v(0.0, 1.2, 0.12), v(0.2, 1.2, 0.0), v(0.0, 1.75, 0.1)], [v(0.0, 0.0, 1.0), v(1.0, 0.0, 0.0), v(0.0, 0.0, 1.0)], near)
+    assert seen[0] && !seen[1] && !seen[2]
+    // a machine: everything on each of six pictures
+    let whole = whole_pages(f)
+    assert whole.len() == 6
+    let front = whole[0].windows[0]
+    assert front.mid.y + front.tall * 0.5 > f.tall && front.mid.y - front.tall * 0.5 < 0.0 && front.tall / 3.0 > f.wide
+    assert whole[4].windows[0].tall * 0.75 > f.far
+    assert whole[5].windows.len() == 6 && whole[5].windows[0].mid.x > 0.3 && whole[5].windows[1].mid.x < -0.3
+}
+
+test "a body without arms gets no pictures of arms" {
+    let at: Vec<math.Vec3> = []
+    cloud(mut at, v(-0.3, 0.0, -0.3), v(0.3, 1.0, 0.3))
+    let f = frame(at)
+    assert f.armpit == 0.0 && f.wrist == 0.0
+    assert pages(f).len() == 4
+    assert closer_pages(f).len() == 5
+}
+
+test "a long trunk on four legs lies whole in all four pictures" {
+    let at: Vec<math.Vec3> = []
+    cloud(mut at, v(-0.6, 0.9, -1.5), v(0.6, 1.9, 1.4))
+    for (x, z) in [(-0.5f32, -1.0f32), (0.5, -1.0), (-0.5, 1.0), (0.5, 1.0)] { cloud(mut at, v(x - 0.2, 0.0, z - 0.2), v(x + 0.2, 0.9, z + 0.2)) }
+    let all = beast_pages(at)
+    assert all.len() == 4
+    for p in all { for q in at {
+        let s = p.see(0, q)
+        assert s.x >= 0.0 && s.y >= 0.0 && s.x <= p.w.to_f32() && s.y <= p.h.to_f32()
+    } }
+}

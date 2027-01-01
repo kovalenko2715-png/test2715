@@ -1,0 +1,183 @@
+/// Every recorded swing was made with a light blade. Somebody with a maul winds up longer, gets the head going with the whole body, is drawn along by it, and needs time to get it back.
+/// The blow itself stays about as quick as it was: slow blows look weak, not heavy. A light weapon changes nothing.
+namespace loose
+
+/// How heavy a thing is to swing, from 0 to 1: its litres times the square of how far they are from the fist, for a body as tall as the mannequin. A thick two-handed sword has 3.3, a pole of 1.9 m has 2, a maul with a head like a bucket 41.
+const SWINGS: (f32, f32) = (5.0, 25.0)
+/// How much longer it takes with the heaviest: to wind up, to strike, and to come back after the last blow.
+const TAKES: (f32, f32, f32) = (0.55, 0.12, 0.60)
+/// How far the back goes along with the weapon and against it, in radians, and how far hips and knees give, in metres.
+const DRAWN: f32 = 0.20
+const LEANS: f32 = 0.13
+const GIVES: f32 = 0.05
+const SWAYS: f32 = 0.05
+
+/// What share of the heaviest weight a thing in the hand has.
+pub fn heft(m: model.Model, on: u64) -> f32 fails { Wrong } {
+    let (now, at, skin): (Vec<model.Stand>, Vec<math.Mat4>, Vec<math.Mat4>) = (at_rest(m), [], [])
+    m.stand(now, mut at, mut skin)
+    let size = origin(at[there(m, "Head")?]).y / HEAD
+    let sum = 0.0f32
+    for p in m.parts {
+        if p.bends || p.on != .Some(on) { continue }
+        for t in 0..p.order.len() / 12 {
+            let c = [p.lies.transform_point3(spot(p, std.bytes.load_u32_le(p.order, t * 12 + k * 4).to_u64())) for k in 0u64..3]
+            let room = c[0].dot(c[1].cross(c[2])) / 6.0
+            let mid = c[0].add(c[1]).add(c[2]).scale(0.25)
+            sum += room * mid.dot(mid)
+        }
+    }
+    let much = (sum.abs() * 1000.0 / (size * size * size * size * size)).max(0.001)
+    let u = (much / SWINGS.0).ln() / (SWINGS.1 / SWINGS.0).ln()
+    let x = u.max(0.0).min(1.0)
+    x * x * (3.0 - 2.0 * x)
+}
+
+/// The middle of what it holds, in the space of the hand.
+priv fn middle(some: [math.Vec3]) -> math.Vec3 {
+    let sum = math.Vec3.ZERO
+    for p in some { sum = sum.add(p.scale(1.0 / some.len().to_f32())) }
+    sum
+}
+
+/// Swings these moves as somebody with this much in the hand would. hits: for each of them when its blows land. The answer: when they land now.
+pub fn laden(mut m: model.Model, much: f32, names: [str], hits: Vec<Vec<f32>>) -> Vec<Vec<f32>> fails { Wrong, moves.Bad } {
+    let out: Vec<Vec<f32>> = [h.clone() for h in hits]
+    for w in 0..names.len() { if m.move_named(names[w]) is .Some(v) { m.moves[v].hits = hits[w].clone() } }
+    if much < 0.02 { return out }
+    let on = there(m, "hand_r")?
+    let size = moves.Frame.of(m, moves.Names.rig())?.leg / moves.RIG_LEG
+    let shape = outermost([(p.lies, p) for p in m.parts if !p.bends && p.on == .Some(on)])
+    let some = sprinkled([(p.lies, p) for p in m.parts if !p.bends && p.on == .Some(on)])
+    if some.is_empty() { return out }
+    let far = middle(some)
+    let hips = there(m, "pelvis")?
+    let back = [there(m, BACK[0])?, there(m, BACK[1])?, there(m, BACK[2])?]
+    let legs = [[there(m, "thigh_l")?, there(m, "calf_l")?, there(m, "foot_l")?, there(m, "ball_l")?], [there(m, "thigh_r")?, there(m, "calf_r")?, there(m, "foot_r")?, there(m, "ball_r")?]]
+    let now = at_rest(m)
+    let (at, skin): (Vec<math.Mat4>, Vec<math.Mat4>) = ([], [])
+    for w in 0..names.len() {
+        let .Some(v) = m.move_named(names[w]) else { continue }
+        let long = m.moves[v].seconds
+        let many = (long * STEPS).round().to_u64() + 1
+        let step = long / (many - 1).to_f32()
+        // how fast it goes, against the fastest near by
+        let ways: Vec<math.Vec3> = []
+        for i in 0..many { m.pose(v, (step * i.to_f32()).min(long - 0.0001), mut now); m.stand(now, mut at, mut skin); ways.push(at[on].transform_point3(far)) }
+        let fast: Vec<math.Vec3> = [math.Vec3.new(if i == 0 { 0.0 } else { ways[i].distance(ways[i - 1]) / step }, 0.0, 0.0) for i in 0..many]
+        fast = mean(fast, 5, false)
+        let top = 0.01f32
+        for f in fast { top = top.max(f.x) }
+        let last = if hits[w].is_empty() { long } else { hits[w][hits[w].len() - 1] }
+        let slow: Vec<math.Vec3> = []
+        for i in 0..many {
+            let t = step * i.to_f32()
+            let rush = smooth((fast[i].x / top - 0.10) / 0.35)
+            let calm = if t < last { TAKES.0 } else { TAKES.2 }
+            slow.push(math.Vec3.new(1.0 + much * (calm + (TAKES.1 - calm) * rush), 0.0, 0.0))
+        }
+        slow = mean(slow, 8, false)
+        let when: Vec<f32> = [0.0]
+        for i in 1..many { when.push(when[i - 1] + step * 0.5 * (slow[i].x + slow[i - 1].x)) }
+        let whole = when[many - 1]
+        for h in mut out[w] { h = later_by(when, h / step) }
+        for p in mut m.moves[v].path { p.0 = later_by(when, p.0 / step) }
+        // the same poses at their new moments
+        let count = (whole * STEPS).round().to_u64() + 1
+        let (times, all): (Vec<f32>, Vec<Vec<model.Stand>>) = ([], [])
+        let k = 0u64
+        for i in 0..count {
+            let t = whole * i.to_f32() / (count - 1).to_f32()
+            while k + 2 < many && when[k + 1] <= t { k += 1 }
+            let u = ((t - when[k]) / (when[k + 1] - when[k])).max(0.0).min(1.0)
+            m.pose(v, (step * (k.to_f32() + u)).min(long - 0.0001), mut now)
+            times.push(t)
+            all.push(now.clone())
+        }
+        // what the weapon does to the body: it draws it along a moment late, and while it hangs out to one side the body leans the other way
+        let (pulls, holds, dips): (Vec<math.Vec3>, Vec<math.Vec3>, Vec<math.Vec3>) = ([], [], [])
+        let before = math.Vec3.ZERO
+        for i in 0..count {
+            m.stand(all[i], mut at, mut skin)
+            let spot = at[on].transform_point3(far)
+            let speed = if i == 0 { math.Vec3.ZERO } else { spot.sub(before).scale(STEPS / (9.0 * size)) }
+            before = spot
+            let arm = level(spot.sub(origin(at[back[0]]))).scale(1.0 / size)
+            pulls.push(clipped(level(speed)))
+            // what lies on the floor nobody has to hold
+            let free = smooth((lowest(shape, at[on]).y / size - 0.05) / 0.35)
+            holds.push(clipped(arm).scale(free))
+            dips.push(math.Vec3.new(speed.y.abs().min(1.0) * 0.6 + arm.length().min(1.0) * 0.4, 0.0, 0.0))
+        }
+        let (drawn, leans, dip) = (trailing(pulls, 0.10), mean(mean(holds, 12, false), 12, false), trailing(dips, 0.09))
+        for i in 0..count {
+            // it begins and ends as it was, so that other moves still fit on
+            let t = times[i]
+            let ease = smooth(t / 0.30).min(smooth((whole - t) / 0.45)) * much
+            now = all[i].clone()
+            m.stand(now, mut at, mut skin)
+            let feet = [(origin(at[legs[s][2]]), faces(m, now, legs[s][2]), faces(m, now, legs[s][3])) for s in 0u64..2]
+            let chest = [faces(m, now, b) for b in back]
+            let above = match m.bones[hips].up { .Some(u) => faces(m, now, u), .None => math.Quat.IDENTITY }
+            let shift = drawn[i].scale(SWAYS * size * ease).sub(leans[i].scale(SWAYS * 0.6 * size * ease)).sub(math.Vec3.Y.scale(GIVES * size * ease * dip[i].x))
+            now[hips].at = now[hips].at.add(above.conjugate().mul_vec3(shift))
+            let way = drawn[i].scale(DRAWN).sub(leans[i].scale(LEANS)).scale(ease)
+            for b in 0u64..3 { face(m, mut now, back[b], math.Quat.from_axis_angle(math.Vec3.Y.cross(way).normalize_or_zero(), way.length() * (b + 1).to_f32() / 3.0).mul(chest[b])) }
+            m.stand(now, mut at, mut skin)
+            for s in 0u64..2 { trod(m, legs[s], at, mut now, feet[s].0, feet[s].1); face(m, mut now, legs[s][3], feet[s].2) }
+            all[i] = now.clone()
+        }
+        for t in mut m.moves[v].tracks {
+            if t.times.len() < 2 { continue }
+            let b = t.bone
+            t.times = times.clone()
+            if t.turns.is_empty() { t.places = [p[b].at for p in all] } else { t.turns = [p[b].turn for p in all] }
+        }
+        // a bone the recording never moved
+        for b in [hips, back[0], back[1], back[2]] {
+            let places = b == hips
+            if m.moves[v].tracks.any({ t => t.bone == b && t.times.len() > 1 && t.places.is_empty() != places }) { continue }
+            m.moves[v].tracks.retain { t => t.bone != b || t.places.is_empty() == places }
+            m.moves[v].tracks.push(if places { model.Track { bone: b, turns: [], places: [p[b].at for p in all], times: times.clone() } } else { model.Track { bone: b, turns: [p[b].turn for p in all], places: [], times: times.clone() } })
+        }
+        m.moves[v].seconds = whole
+        m.moves[v].hits = out[w].clone()
+    }
+    off_the_floor(mut m, shape, some, on)?
+    out
+}
+priv fn clipped(v: math.Vec3) -> math.Vec3 { let l = v.length(); if l > 1.0 { v.scale(1.0 / l) } else { v } }
+priv fn later_by(when: Vec<f32>, at: f32) -> f32 {
+    let i = std.num.min(at.max(0.0).floor().to_u64(), when.len() - 2)
+    when[i] + (when[i + 1] - when[i]) * (at - i.to_f32()).min(1.0)
+}
+/// Follows something as a weight on a spring does, without swinging past it: this many seconds late.
+priv fn trailing(of: [math.Vec3], late: f32) -> Vec<math.Vec3> {
+    let out: Vec<math.Vec3> = []
+    let (here, goes) = (math.Vec3.ZERO, math.Vec3.ZERO)
+    let k = 2.0 / late
+    for p in of {
+        for _ in 0u64..2 {
+            let dt = 0.5 / STEPS
+            goes = goes.add(p.sub(here).scale(k * k).sub(goes.scale(2.0 * k)).scale(dt))
+            here = here.add(goes.scale(dt))
+        }
+        out.push(here)
+    }
+    out
+}
+/// When the blows of a move land, as library/parts/humanoid/moves.json has it.
+fn beats(told: std.json.Value, name: str) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..told.len() {
+        let .Some(v) = told.at_view(i) else { continue }
+        if v.get_view("name") is .Some(n) { if (n.as_str() ?? "") != name { continue } }
+        let .Some(all) = v.get_view("beats") else { continue }
+        for k in 0..all.len() {
+            let .Some(b) = all.at_view(k) else { continue }
+            let .Some(w) = b.get_view("word") else { continue }
+            if (w.as_str() ?? "") == "hits" { if b.get_view("at") is .Some(t) { out.push((t.as_f64() ?? 0.0).to_f32()) } }
+        }
+    }
+    out
+}

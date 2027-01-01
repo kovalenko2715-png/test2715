@@ -1,0 +1,55 @@
+/// Eight drawings of one creature are never quite the same creature: a hand sits three dots higher here, a hip is
+/// wider there. This bends each drawing a little, smoothly, until its outline lies on the body they all share.
+/// Light and dark are bent along, so a rib falls on the same place from every side.
+namespace spin
+
+/// The drawing, bent halfway (`by`) onto the outline of the body as seen from the same side.
+priv fn bent(v: View, s: Shot, wide: f32, by: f32) -> View {
+    let solid: Vec<f32> = []
+    for z in s.near { solid.push(if z > EMPTY { 1.0 } else { 0.0 }) }
+    let own = distances(solid, v.w, v.h)
+    let fx: Vec<f32> = Vec.filled(own.len(), 0.0)
+    let fy: Vec<f32> = Vec.filled(own.len(), 0.0)
+    let many: Vec<f32> = Vec.filled(own.len(), 0.0)
+    for y in 2..v.h - 2 {
+        for x in 2..v.w - 2 {
+            let i = y * v.w + x
+            if std.f32.abs(own[i]) > 1.0 || std.f32.abs(v.d[i]) > 9.0 { continue }
+            let a = math.Vec2.new(own[i + 2] - own[i - 2], own[i + 2 * v.w] - own[i - 2 * v.w])
+            let b = math.Vec2.new(v.d[i + 2] - v.d[i - 2], v.d[i + 2 * v.w] - v.d[i - 2 * v.w])
+            let la = a.length()
+            let lb = b.length()
+            if la < 1.0 || lb < 1.0 || a.dot(b) < 0.6 * la * lb { continue }
+            // where the drawn outline lies, seen from the body's
+            let far = (own[i] - v.d[i]) / lb
+            fx[i] = b.x * far
+            fy[i] = b.y * far
+            many[i] = 1.0
+        }
+    }
+    let bell: Vec<f32> = []
+    for t in 0..(wide * 2.5).to_u64() + 2 {
+        let x = t.to_f32() / wide
+        bell.push(std.f32.exp(-0.5 * x * x))
+    }
+    fx = along(along(fx, v.w, v.h, bell), v.h, v.w, bell)
+    fy = along(along(fy, v.w, v.h, bell), v.h, v.w, bell)
+    many = along(along(many, v.w, v.h, bell), v.h, v.w, bell)
+    let d: Vec<f32> = Vec.with_capacity(own.len())
+    let light: Vec<f32> = Vec.with_capacity(own.len())
+    for i in 0..own.len() {
+        let k = by / (many[i] + 0.5)
+        let x = (i % v.w).to_f32() + fx[i] * k
+        let y = (i / v.w).to_f32() + fy[i] * k
+        d.push(at(v.d, v.w, v.h, x, y))
+        light.push(at(v.light, v.w, v.h, x, y))
+    }
+    View { w: v.w, h: v.h, d: move d, light: move light }
+}
+
+pub fn agreed(views: Vec<View>, seen: Vec<Shot>, wide: f32, by: f32) -> Vec<View> needs { std.tasks.Tasks } {
+    let out: Vec<View> = []
+    for _v in views { out.push(View { w: 0, h: 0, d: [], light: [] }) }
+    std.tasks.par_for_chunks_mut(mut out.view_of_mut(), 1, { (k: u64, mut one: [View]) -> () => one[0] = bent(views[k], seen[k], wide, by) })
+    out
+}

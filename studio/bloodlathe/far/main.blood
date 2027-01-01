@@ -1,0 +1,82 @@
+/// far FIGURE.glb FOLDER [sides=16] [shots=16] [dots=96] [triangles=6000] [MOVE ...]
+///
+/// Gets a finished figure ready for far away and for crowds. Into FOLDER:
+///   lighter.glb                        its body with at most so many triangles and small pictures, with all its moves: for the middle distance
+///   MOVE-low.png, -high, -top          its snapshots in that move, a row for each side, a frame for each moment, seen from eye level, from a wall and from a tower
+///   MOVE-low-facing.png ...            the same dots, but the way each faces instead of its colour
+///   far.json                           how the sheets are laid out, in dots and in metres
+/// Without a MOVE it takes the walk: the first the figure has of WALKS. One without moves gets a single frame from each side.
+namespace far
+
+const WALKS: [str; 6] = ["Walk_Fwd_Loop", "Walk_Loop", "Walk", "Swim", "Fly", "Idle"]
+const HEIGHTS: [str; 3] = ["low", "high", "top"]
+
+pub fn main() -> u8 {
+    // whatever goes wrong is said in words: uncaught, only the name of the failure is printed
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        try { command()? } catch {
+            model.Bad { why } => { std.sys.Stdio.eprintln("far: $why"); 1u8 },
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("far: can't read or write $path"); 1u8 },
+            image.Error.PixelLimit { w, h } => { std.sys.Stdio.eprintln("far: a picture of $w x $h dots is too large"); 1u8 },
+            image.Error.Malformed => { std.sys.Stdio.eprintln("far: a picture is broken and can't be read"); 1u8 },
+            image.Error.Unsupported => { std.sys.Stdio.eprintln("far: a picture is of a kind that can't be read: save it as an ordinary PNG"); 1u8 },
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("far: a number or a word it was given can't be read: ${std.os.args()}"); 1u8 },
+            std.Overflow => { std.sys.Stdio.eprintln("far: a number it was given is too large: ${std.os.args()}"); 1u8 },
+        }
+    }
+}
+priv fn command() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, std.Overflow, model.Bad, image.Error } {
+    let a = std.os.args()
+    if a.len() < 2 { std.sys.Stdio.eprintln("far FIGURE.glb FOLDER [sides=16] [shots=16] [dots=96] [triangles=6000] [MOVE ...]"); return 1 }
+    let how = Shots {}
+    let most = 6000u64
+    let wanted: Vec<str> = []
+    for w in a[2..] {
+        if !w.contains("=") { wanted.push(w.clone()); continue }
+        let of = w.split("=")
+        let n = std.num.parse_u64(of[1])?
+        if n == 0 { fail model.Bad { why: "$w: at least 1" } }
+        if of[0] == "sides" { how.sides = n } else if of[0] == "shots" { how.shots = n } else if of[0] == "dots" { how.dots = n } else if of[0] == "triangles" { most = n } else { fail model.Bad { why: "What is ${of[0]}?" } }
+    }
+    let file = std.sys.Fs.read(a[0])?
+    let less = model.read(file)?
+    let (left, _points) = thin.thinned(mut less, most)
+    for k in 0..less.pictures.len() { less.pictures[k] = thin.smaller(less.pictures[k].clone(), 1024, 88)? }
+    let light = less.write()?
+    std.sys.Fs.write("${a[1]}/lighter.glb", light)?
+    std.sys.Stdio.eprintln("lighter.glb: $left triangles, ${light.len() / 1000} KB of ${file.len() / 1000}")
+    // photographed from the light body: at this size nobody can tell
+    let names = [v.name.clone() for v in less.moves]
+    if wanted.len() == 0 { for w in WALKS { if names.contains(w) { wanted.push(w.clone()); break } } }
+    for w in wanted { if !names.contains(w) { fail model.Bad { why: "it has no move $w. It has: ${listed(names, ", ")}" } } }
+    let told: Vec<str> = []
+    let s = sitter(move less)?
+    let list: Vec<(str, Option<u64>)> = [(w.clone(), names.find_index { n => n == w }) for w in wanted]
+    if list.len() == 0 { list.push(("still", .None)) }
+    for one in list {
+        let (f, sheets) = s.taken(one.1, how)
+        let (w, h) = f.dots(how.dots)
+        if sheets[0].wide > 8192 || sheets[0].high > 8192 { fail model.Bad { why: "the sheet would be ${sheets[0].wide} x ${sheets[0].high} dots, and many graphics chips stop at 8192: fewer dots, sides or shots" } }
+        let bytes = 0u64
+        let files: Vec<str> = []
+        for t in 0..sheets.len() {
+            let (wide, high) = (sheets[t].wide.to_u32(), sheets[t].high.to_u32())
+            let name = "${one.0}-${HEIGHTS[t]}"
+            let (hue, way) = (image.png_encode(image.Image { w: wide, h: high, pixels: sheets[t].colours.clone() })?, image.png_encode(image.Image { w: wide, h: high, pixels: sheets[t].facings.clone() })?)
+            bytes += hue.len() + way.len()
+            std.sys.Fs.write("${a[1]}/$name.png", hue)?
+            std.sys.Fs.write("${a[1]}/$name-facing.png", way)?
+            files.push("{ \"tilt\": ${how.tilts[t]}, \"colour\": \"$name.png\", \"facing\": \"$name-facing.png\" }")
+        }
+        let (seconds, loops) = match one.1 { .Some(k) => (s.m.moves[k].seconds, s.m.moves[k].loops), .None => (0.0f32, false) }
+        told.push("    { \"name\": \"${one.0}\", \"seconds\": $seconds, \"loops\": $loops, \"sides\": ${how.sides}, \"shots\": ${sheets[0].wide / w}, \"dots\": [$w, $h], \"metres\": [${f.wide}, ${f.high}], \"low\": ${f.low},\n      \"sheets\": [${listed(files, ", ")}] }")
+        std.sys.Stdio.eprintln("${one.0}: ${how.sides} sides, ${sheets[0].wide / w} moments, $w x $h dots each, from ${how.tilts.len()} heights, ${bytes / 1000} KB")
+    }
+    std.sys.write_text("${a[1]}/far.json", "{\n  \"lighter\": \"lighter.glb\",\n  \"moves\": [\n${listed(told, ",\n")}\n  ]\n}\n")?
+    0
+}
+priv fn listed(all: Vec<str>, between: str) -> str {
+    let out = ""
+    for k in 0..all.len() { out = if k == 0 { all[k].clone() } else { "$out$between${all[k]}" } }
+    out
+}

@@ -1,0 +1,95 @@
+/// Small helpers for points, triangles and joints.
+namespace arms
+
+@derive(Show)
+pub struct Wrong { pub why: str }
+
+pub fn number(b: [u8], at: u64) -> f32 { std.f32.from_bits(std.bytes.load_u32_le(b, at)) }
+pub fn put(mut b: Vec<u8>, at: u64, v: f32) { b.put_u32_le(at, v.to_bits()) }
+pub fn spot(p: model.Part, i: u64) -> math.Vec3 { let o = i * model.POINT; math.Vec3.new(number(p.points, o), number(p.points, o + 4), number(p.points, o + 8)) }
+pub fn corner(p: model.Part, k: u64) -> u64 { std.bytes.load_u32_le(p.order, k * 4).to_u64() }
+pub fn there(m: model.Model, name: str) -> u64 fails { Wrong } { m.bone(name) ?? fail Wrong { why: "no bone $name: only for figures on the human skeleton" } }
+
+/// Leaves only these triangles, and the points they use.
+pub fn only(mut p: model.Part, keep: Vec<u64>) {
+    let new: Map<u64, u32> = Map.new()
+    let points: Vec<u8> = []
+    let order: Vec<u8> = []
+    let coat: Vec<math.Vec3> = []
+    for t in keep { for k in 0u64..3 {
+        let i = corner(p, t * 3 + k)
+        let j = new.lookup(i) ?? NONE
+        if j == NONE {
+            j = new.len().to_u32()
+            new.insert(i, j)
+            for b in p.points[i * model.POINT..(i + 1) * model.POINT] { points.push(b) }
+            if p.coat.len() > i { coat.push(p.coat[i]) }
+        }
+        order.push_u32_le(j)
+    } }
+    p.points = move points
+    p.order = move order
+    p.coat = move coat
+    p.count = keep.len() * 3
+    measured(mut p)
+}
+const NONE: u32 = 0xffffffff
+
+pub fn measured(mut p: model.Part) {
+    p.low = math.Vec3.splat(1.0e30)
+    p.high = math.Vec3.splat(-1.0e30)
+    for i in 0..p.points.len() / model.POINT {
+        p.low = p.low.min(spot(p, i))
+        p.high = p.high.max(spot(p, i))
+    }
+}
+
+/// For each point the patch of the sheet it belongs to.
+pub fn patches(p: model.Part) -> Vec<u32> {
+    let up: Vec<u32> = [i.to_u32() for i in 0..p.points.len() / model.POINT]
+    for t in 0..p.count / 3 { for k in 1u64..3 {
+        let a = root(up, corner(p, t * 3))
+        let b = root(up, corner(p, t * 3 + k))
+        up[a] = b.to_u32()
+    } }
+    [root(up, i).to_u32() for i in 0..up.len()]
+}
+priv fn root(up: Vec<u32>, i: u64) -> u64 {
+    let a = i
+    while up[a].to_u64() != a { a = up[a].to_u64() }
+    a
+}
+
+/// Where each bone starts at rest, and how it is turned.
+pub struct Stood { pub at: Vec<math.Vec3>, pub turn: Vec<math.Quat> }
+pub fn Stood.of(m: model.Model) -> Stood {
+    let s = Stood { at: [], turn: [] }
+    for b in m.bones {
+        if b.up is .Some(u) {
+            s.at.push(s.at[u].add(s.turn[u].mul_vec3(b.rest.at)))
+            s.turn.push(s.turn[u].mul(b.rest.turn))
+        } else {
+            s.at.push(b.rest.at)
+            s.turn.push(b.rest.turn)
+        }
+    }
+    s
+}
+
+pub fn middle_of(move v: Vec<f32>) -> f32 {
+    if v.is_empty() { return 0.0 }
+    v.sort_by { a, b => if a < b { Ordering.Less } else if a > b { Ordering.Greater } else { Ordering.Equal } }
+    v[v.len() / 2]
+}
+/// Pictures hold colours as the eye sees them; they are compared and changed as light.
+pub fn light_of(b: u8) -> f32 { std.f32.pow(b.to_f32() / 255.0, 2.2) }
+pub fn byte_of(v: f32) -> u8 { (std.f32.pow(v.max(0.0).min(1.0), 1.0 / 2.2) * 255.0 + 0.5).to_u8() }
+
+/// The colour of a sheet at a point of the skin.
+pub fn seen(pic: image.Image, p: model.Part, i: u64) -> math.Vec3 {
+    let (w, h) = (pic.w.to_u64(), pic.h.to_u64())
+    let x = std.num.min((number(p.points, i * model.POINT + 24).max(0.0) * w.to_f32()).to_u64(), w - 1)
+    let y = std.num.min((number(p.points, i * model.POINT + 28).max(0.0) * h.to_f32()).to_u64(), h - 1)
+    let o = (y * w + x) * 4
+    math.Vec3.new(light_of(pic.pixels[o]), light_of(pic.pixels[o + 1]), light_of(pic.pixels[o + 2]))
+}

@@ -1,0 +1,335 @@
+/// What a beast with long necks does in a fight, whoever it fights: where it goes, which head bites whom and which one spits fire, what each head takes, how a stump grows a new one and how fire shuts it, and its end. It knows no game. It is told who stands near and what struck it, and it says what it did (`news`); who suffers from that, and how it looks and sounds, is the game's.
+/// Any number of heads, any size: everything it needs comes from the beast's own file (build.blood). One that is lost for good can be told by `parts`, `wounds` and `heads`.
+///
+///     let m = heads.brain(heads.body(model.read(file)?)?)
+///     m.put(at, face, 4.0, 5) { x, z => ground(x, z) }
+///     m.step(dt, goal, 3.0, prey, spit_at) { x, z => ground(x, z) }
+///     for n in std.mem.take(mut m.news) { ... }
+///     m.struck(at, 1.0, true, from)
+///     let how = m.stands(body)                    // for whoever draws it
+namespace heads
+
+@derive(Copy, Eq)
+enum Does { Rests, Rears, Bites, Glows, Back }
+@derive(Copy)
+struct Mouth {
+    does: Does = .Rests
+    since: f32 = 0.0
+    /// Whom it is after, and where they were when it struck out.
+    who: u32 = NOBODY
+    to: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    hit: bool = false
+    hurt: f32 = 0.0
+    /// Seconds since it was lost, whether the stump has been burnt shut, and how often it has grown again.
+    gone: f32 = 0.0
+    burnt: bool = false
+    grown: u32 = 0
+}
+/// What happened, and where. `way`: how fast the jaws went, or where the fire is to go; `who`: the number of whoever was bitten.
+@derive(Copy, Eq)
+pub enum Did { Rears, Bites, Misses, Glows, Spits, Treads, Loses, Shuts, Grows, Dies }
+@derive(Copy)
+pub struct Said { pub what: Did, pub at: math.Vec3, pub way: math.Vec3, pub who: u32 }
+/// Somebody it could bite. The number is the game's own.
+@derive(Copy)
+pub struct Prey { pub who: u32, pub at: math.Vec3 }
+/// A raw end of a neck.
+@derive(Copy)
+pub struct Wound { pub at: math.Vec3, pub burnt: bool, pub gone: f32 }
+
+const NOBODY: u32 = 4294967295
+/// The body and the tail, as something to hit.
+const TRUNK: u64 = 99999
+/// Seconds from the loss of a head until its stump grows a new one, and how often it can.
+const REGROWS: f32 = 15.0
+const AGAIN: u32 = 2
+/// One step, in seconds, and no more of them than this for one picture.
+const STEP: f32 = 1.0 / 60.0
+const STEPS: u64 = 4
+/// It lies still so long after its end, and from then on costs nothing.
+const LIES: f32 = 9.0
+
+pub struct Brain {
+    pub body: Body
+    pub beast: limbs.Beast
+    /// It lives in a small world of its own size: where that lies in ours, and how much larger ours is.
+    pub zero: math.Vec3 = math.Vec3.ZERO
+    pub great: f32 = 4.0
+    pub clock: f32 = 0.0
+    owed: f32 = 0.0
+    mouths: Vec<Mouth> = []
+    next: f32 = 2.0
+    dice: u32 = 77
+    pub news: Vec<Said> = []
+    /// What one can hit: middles and radii in our world. And which head each belongs to.
+    pub parts: Vec<(math.Vec3, f32)> = []
+    whose: Vec<u64> = []
+    /// What one head takes before it comes off. The body feels a third of it, and a head that has grown again takes half.
+    pub tough: f32 = 3.0
+    pub dead: bool = false
+    pub dead_for: f32 = 0.0
+}
+pub fn brain(move b: Body) -> Brain { Brain { beast: b.is.walker(), body: move b } }
+fn Brain.ours(m: Brain, p: math.Vec3) -> math.Vec3 { m.zero.add(p.scale(m.great)) }
+fn Brain.own(m: Brain, p: math.Vec3) -> math.Vec3 { p.sub(m.zero).scale(1.0 / m.great) }
+fn Brain.luck(mut m: Brain) -> f32 { m.dice = m.dice.wrapping_mul(1664525).wrapping_add(1013904223); (m.dice >> 8).to_f32() / 16777216.0 }
+fn Brain.says(mut m: Brain, what: Did, at: math.Vec3, way: math.Vec3 = math.Vec3.ZERO, who: u32 = NOBODY) { if m.news.len() < 60 { m.news.push(Said { what, at, way, who }) } }
+pub fn Brain.at(m: Brain) -> math.Vec3 { m.ours(m.beast.segments[0].at) }
+/// Where the jaws of head k end.
+pub fn Brain.jaws(m: Brain, k: u64) -> math.Vec3 { m.ours(m.body.necks[k].at[m.body.necks[k].links()].add(m.body.necks[k].look.scale(0.55 * m.body.is.size))) }
+/// A joint of its tail, 0 at the body. Without a tail, or past its end: the last there is.
+pub fn Brain.tail(m: Brain, i: u64) -> math.Vec3 { if m.body.necks.len() == m.body.heads() { return m.at() }; let n: view moves.Neck = m.body.necks[m.body.heads()]; m.ours(n.at[std.num.min(i, n.links())]) }
+pub fn Brain.heads(m: Brain) -> u32 { let n = 0u32; for t in m.body.there { if t > 0.0 { n += 1 } }; n }
+/// How much life is left in all of it, 1 to 0.
+pub fn Brain.life(m: Brain) -> f32 { let all = 0.0f32; for k in 0..m.body.heads() { if m.body.there[k] > 0.0 { all += (1.0 - m.mouths[k].hurt / m.takes_(k)).max(0.05) / m.body.heads().to_f32() } }; if m.dead { 0.0 } else { all } }
+fn Brain.takes_(m: Brain, k: u64) -> f32 { m.tough * (if m.mouths[k].grown > 0 { 0.5f32 } else { 1.0 }) }
+
+/// It stands there, `great` times as large as in its file, with so many of its heads.
+pub fn Brain.put(mut m: Brain, at: math.Vec3, face: f32, great: f32, heads: u32, ground: (f32, f32) -> f32) {
+    m.great = great
+    m.zero = v(at.x, 0.0, at.z)
+    let u = m.body.is.size
+    let b = m.body.is.walker()
+    b.reach = 0.40 * u
+    b.swing = 0.30 * u.sqrt()
+    b.strong = 1.8
+    let zero = m.zero
+    b.put(v(0.0, 0.0, 0.0), face) { x, z => ground(zero.x + x * great, zero.z + z * great) / great }
+    m.body.put(b.segments[0])
+    m.beast = move b
+    m.mouths = [Mouth {} for _n in m.body.is.necks]
+    // what an earlier fight took stays off, and has healed
+    for k in 0..m.body.heads() { if m.body.heads() - k > heads.to_u64() { m.body.there[k] = 0.0; m.mouths[k].burnt = true; m.mouths[k].gone = 60.0 } }
+    m.news.clear()
+    m.owed = 0.0
+    m.next = 1.5
+    m.dead = false
+    m.dead_for = 0.0
+    m.balls()
+}
+/// A picture further. A stump that nobody burns shut grows a new head, twice at most.
+/// `goal`: where it wants to go, `pace` metres a second. `prey`: everybody within its reach (`Brain.reach`). `far`: where it would spit fire, if there is anything worth it.
+pub fn Brain.step(mut m: Brain, dt: f32, goal: Option<math.Vec3>, pace: f32, prey: Vec<Prey>, far: Option<math.Vec3>, ground: (f32, f32) -> f32) {
+    if m.dead { m.dead_for += dt; if m.dead_for > LIES { return } }
+    m.owed += dt
+    let steps = 0u64
+    while m.owed >= STEP && steps < STEPS {
+        m.owed -= STEP
+        steps += 1
+        m.tick(goal, pace, prey, far, ground)
+    }
+    if m.owed >= STEP { m.owed = 0.0 }
+    if steps > 0 { m.balls() }
+}
+/// So far from its middle its heads get, in metres.
+pub fn Brain.reach(m: Brain) -> f32 { 0.962 * m.body.is.long() * m.great }
+/// A metre of the first hydra, for this one, in our world.
+fn Brain.unit(m: Brain) -> f32 { m.body.is.size * m.great }
+fn Brain.tick(mut m: Brain, goal: Option<math.Vec3>, pace: f32, prey: Vec<Prey>, far: Option<math.Vec3>, ground: (f32, f32) -> f32) {
+    // what is so many times larger moves slower by the root of that: it is what makes it look heavy
+    let root = m.great.sqrt()
+    let slow = STEP / root
+    m.clock += slow
+    let s = m.beast.segments[0]
+    let here = m.ours(s.at)
+    let near: Option<math.Vec3> = .None
+    let low = 1.0e9f32
+    for q in prey { let d = std.f32.hypot(q.at.x - here.x, q.at.z - here.z); if d < low { low = d; near = .Some(q.at) } }
+    if !m.dead {
+        m.beast.fastest = pace / root
+        let go = math.Vec3.ZERO
+        let look = near ?? (goal ?? here)
+        if goal is .Some(g) {
+            let to = v(g.x - here.x, 0.0, g.z - here.z)
+            let d = to.length()
+            if d > 1.2 * m.unit() { go = to.scale(m.beast.fastest / d) }
+            if near is .None { look = g }
+        }
+        let (dx, dz) = (look.x - here.x, look.z - here.z)
+        // whoever stands right under it doesn't make it spin
+        m.beast.wish = limbs.Wish { go, face: if std.f32.hypot(dx, dz) > 0.8 * m.unit() { std.f32.atan2(dx, dz) } else { s.face() } }
+        m.minds(prey, far, ground)
+    }
+    let wills: Vec<Option<moves.Aim>> = []
+    for k in 0..m.body.heads() { wills.push(m.aims(k)); m.body.gapes[k] = m.gape(k) }
+    let (zero, great) = (m.zero, m.great)
+    let watches = m.own(near ?? here.add(s.turn.mul_vec3(math.Vec3.Z).scale(6.0 * m.unit())))
+    m.body.step(mut m.beast, watches, m.clock, slow, ground(zero.x + s.at.x * great, zero.z + s.at.z * great) / great, wills)
+    m.beast.step(slow) { x, z => ground(zero.x + x * great, zero.z + z * great) / great }
+    m.body.falls(slow) { x, z => ground(zero.x + x * great, zero.z + z * great) / great }
+    let steps = std.mem.take(mut m.beast.news)
+    for n in steps { if n.what == .Tread || n.what == .Thud { m.says(.Treads, m.ours(n.at)) } }
+}
+/// Which head does what next.
+fn Brain.minds(mut m: Brain, prey: Vec<Prey>, far: Option<math.Vec3>, ground: (f32, f32) -> f32) {
+    let s = m.beast.segments[0]
+    let here = m.ours(s.at)
+    let ahead = s.turn.mul_vec3(math.Vec3.Z)
+    m.next -= STEP
+    if m.next <= 0.0 {
+        let k = (m.luck() * m.body.heads().to_f32() * 0.9998).to_u64()
+        for _ in 0..m.body.heads() { if m.body.there[k] >= 1.0 && m.mouths[k].does == .Rests { break }; k = (k + 1) % m.body.heads() }
+        if m.body.there[k] >= 1.0 && m.mouths[k].does == .Rests {
+            // each head takes whoever is nearest to itself, and no two the same
+            let best: Option<Prey> = .None
+            let least = 1.0e9f32
+            let jaws = m.jaws(k)
+            let (bites, spits) = { let n: view Stem = m.body.is.necks[k]; (n.bites, n.spits) }
+            if bites { for q in prey {
+                let (dx, dz) = (q.at.x - here.x, q.at.z - here.z)
+                let d = std.f32.hypot(dx, dz)
+                if d > m.reach() || dx * ahead.x + dz * ahead.z < -0.2 * d || d < 0.9 * m.unit() { continue }
+                let taken = false
+                for o in m.mouths { if o.who == q.who && o.does != .Rests { taken = true } }
+                let off = q.at.distance(jaws)
+                if !taken && off < least { least = off; best = .Some(q) }
+            } }
+            // the fewer are left, the angrier they are
+            let left = m.heads().to_f32()
+            if best is .Some(q) {
+                m.next = 0.16 + 0.10 * left
+                m.mouths[k] = Mouth { does: .Rears, since: 0.0, who: q.who, to: q.at, hit: false, ..m.mouths[k] }
+                m.says(.Rears, jaws)
+            } else if spits && far is .Some(p) {
+                let (dx, dz) = (p.x - here.x, p.z - here.z)
+                let d = std.f32.hypot(dx, dz)
+                m.next = 0.5
+                if d > 1.2 * m.reach() && d < 150.0 && dx * ahead.x + dz * ahead.z > 0.3 * d {
+                    m.next = 1.4 + 0.35 * left
+                    m.mouths[k] = Mouth { does: .Glows, since: 0.0, who: NOBODY, to: p.add(v(m.luck() * 8.0 - 4.0, 0.0, m.luck() * 8.0 - 4.0)), hit: false, ..m.mouths[k] }
+                    m.says(.Glows, jaws)
+                }
+            }
+        }
+    }
+    for k in 0..m.body.heads() {
+        let q = m.mouths[k]
+        q.since += STEP
+        if m.body.there[k] <= 0.0 {
+            q.does = .Rests
+            q.gone += STEP
+            if !q.burnt && q.grown < AGAIN && q.gone > REGROWS {
+                q.grown += 1
+                q.hurt = 0.0
+                m.body.there[k] = 0.3
+                m.says(.Grows, m.ours(m.body.stump(k)))
+            }
+        } else if m.body.there[k] < 1.0 { m.body.there[k] = (m.body.there[k] + STEP * 0.35).min(1.0) }
+        // it follows them until it strikes: whoever keeps running may get away
+        if q.does == .Rears || q.does == .Bites && q.since < 0.10 { for p in prey { if p.who == q.who { q.to = p.at } } }
+        if q.does == .Rears && q.since > 0.55 { q.does = .Bites; q.since = 0.0 }
+        if q.does == .Bites {
+            let jaws = m.jaws(k)
+            let goal = q.to
+            for p in prey { if p.who == q.who { goal = p.at } }
+            if !q.hit && q.since > 0.10 && jaws.distance(goal.add(v(0.0, 1.0, 0.0))) < 0.55 * m.unit() {
+                q.hit = true
+                let away = v(goal.x - here.x, 0.0, goal.z - here.z).normalize_or_zero()
+                let side = v(away.z, 0.0, -away.x).scale(m.luck() * 10.0 - 5.0)
+                m.says(.Bites, jaws, away.scale(3.0).add(side).add(v(0.0, 8.0 + 4.0 * m.luck(), 0.0)), q.who)
+            }
+            if q.since > 0.42 {
+                if !q.hit && jaws.y < ground(jaws.x, jaws.z) + 1.5 * m.unit() { m.says(.Misses, v(jaws.x, ground(jaws.x, jaws.z), jaws.z)) }
+                q.does = .Back
+                q.since = 0.0
+            }
+        }
+        if q.does == .Glows && q.since > 1.0 {
+            let to = v(q.to.x, ground(q.to.x, q.to.z), q.to.z)
+            m.says(.Spits, m.jaws(k), to)
+            q.does = .Back
+            q.since = 0.0
+        }
+        if q.does == .Back && q.since > 0.6 { q.does = .Rests; q.who = NOBODY }
+        m.mouths[k] = q
+    }
+}
+/// What a head is told to do, in its own world.
+fn Brain.aims(m: Brain, k: u64) -> Option<moves.Aim> {
+    let q = m.mouths[k]
+    if m.dead || q.does == .Rests || q.does == .Back || m.body.there[k] <= 0.0 { return .None }
+    let s = m.beast.segments[0]
+    let u = m.body.is.size
+    let long = m.body.is.necks[k].long * m.body.is.necks[k].links.to_f32() / 3.84
+    let root = m.body.necks[k].at[0]
+    let goal = m.own(q.to.add(v(0.0, 0.8, 0.0)))
+    let to = goal.sub(root)
+    let way = v(to.x, 0.0, to.z).normalize_or_zero()
+    let side = v(way.z, 0.0, -way.x).scale((k.to_f32() - (m.body.heads() - 1).to_f32() * 0.5) * 0.45 * u)
+    // its springs run by its own slow clock
+    let quick = m.great.sqrt()
+    if q.does == .Bites { return .Some(moves.Aim { place: goal.sub(to.normalize_or_zero().scale(0.35 * u)), look: to.normalize_or_zero(), quick: 11.0 * quick }) }
+    let rears = q.does == .Rears
+    let back = s.at.add(side).add(v(0.0, (if rears { 3.0f32 } else { 2.7 }) * long, 0.0)).add(way.scale((if rears { 0.6f32 } else { 1.1 }) * long))
+    .Some(moves.Aim { place: back, look: goal.sub(back).normalize_or_zero(), quick: 4.5 * quick })
+}
+fn Brain.gape(m: Brain, k: u64) -> f32 {
+    let q = m.mouths[k]
+    let wide = m.body.is.necks[k].gape
+    match q.does { .Rears => (q.since * 2.0).min(0.94 * wide), .Bites => if q.hit || q.since > 0.3 { -0.1 } else { wide }, .Glows => (q.since * 1.2).min(wide), .Back => (0.4 - q.since).max(0.0), .Rests => 0.0 }
+}
+/// What one can hit: along every neck, its head, the stumps, and the body.
+fn Brain.balls(mut m: Brain) {
+    m.parts.clear()
+    m.whose.clear()
+    let u = m.unit()
+    for k in 0..m.body.heads() {
+        let n: view moves.Neck = m.body.necks[k]
+        if m.body.there[k] <= 0.0 { if !m.mouths[k].burnt { m.parts.push((m.ours(m.body.stump(k)), 0.36 * u)); m.whose.push(k) }; continue }
+        m.parts.push((m.ours(n.at[n.links()].add(n.look.scale(0.25 * m.body.is.size))), 0.46 * u))
+        m.whose.push(k)
+        let i = n.links()
+        while i > 5 { i -= 2; m.parts.push((m.ours(n.at[i]), n.thick[i] * 1.35 * m.great)); m.whose.push(k) }
+    }
+    let s = m.beast.segments[0]
+    for (z, r) in [(0.75f32, 0.66f32), (-0.15f32, 0.72f32), (-0.95f32, 0.66f32)] { m.parts.push((m.ours(s.out(v(0.0, 0.0, z * m.body.is.deep))), r * u)); m.whose.push(TRUNK) }
+}
+/// Something hit it at a spot, or burst within `wide` of it. Heads feel all of it, the body a third, and that goes to the head that is nearest to its end. `hot`: fire shuts a stump for good. `from`: where it came from. Whether it felt anything.
+pub fn Brain.struck(mut m: Brain, at: math.Vec3, wide: f32, much: f32, hot: bool, from: math.Vec3) -> bool {
+    if m.dead { return false }
+    let best = TRUNK
+    let least = 1.0e9f32
+    for i in 0..m.parts.len() { let (p, r) = m.parts[i]; let d = p.distance(at) - r; if d < least { least = d; best = m.whose[i] } }
+    if least > wide { return false }
+    // a fire that bursts between the necks shuts every stump it reaches
+    if hot { for k in 0..m.body.heads() { if m.body.there[k] <= 0.0 && !m.mouths[k].burnt && m.mouths[k].gone > 0.4 && m.ours(m.body.stump(k)).distance(at) < wide + 0.4 * m.unit() { m.mouths[k].burnt = true; m.says(.Shuts, m.ours(m.body.stump(k))) } } }
+    let hard = much
+    if best == TRUNK || m.body.there[best] <= 0.0 {
+        hard *= 0.34
+        let most = -1.0f32
+        best = TRUNK
+        for k in 0..m.body.heads() { if m.body.there[k] > 0.0 && m.mouths[k].hurt > most { most = m.mouths[k].hurt; best = k } }
+        if best == TRUNK { return true }
+    }
+    m.mouths[best].hurt += hard
+    if m.mouths[best].hurt < m.takes_(best) { return true }
+    m.beheads(best, m.at().sub(from))
+    true
+}
+/// Head k comes off, away from whoever did it. With the last one it dies.
+pub fn Brain.beheads(mut m: Brain, k: u64, away: math.Vec3) {
+    if m.body.there[k] <= 0.0 { return }
+    let p = m.ours(m.body.necks[k].at[std.num.min(5, m.body.necks[k].links())])
+    m.body.loses(k, v(away.x, 0.0, away.z).normalize_or_zero().scale(1.5).add(v(0.0, 2.2, 0.0)).scale(m.body.is.size.sqrt()), STEP / m.great.sqrt())
+    m.mouths[k].gone = 0.0
+    m.mouths[k].burnt = false
+    m.mouths[k].does = .Rests
+    m.says(.Loses, p)
+    if m.heads() > 0 { return }
+    m.dead = true
+    m.beast.dazed = 100000.0
+    m.beast.steady = 0.0
+    m.beast.wish = limbs.Wish {}
+    m.says(.Dies, m.at())
+}
+/// The first head that is still there, for whoever takes one without aiming.
+pub fn Brain.any(mut m: Brain) -> Option<u64> { let k = (m.luck() * m.body.heads().to_f32() * 0.9998).to_u64(); for _ in 0..m.body.heads() { if m.body.there[k] > 0.0 { return .Some(k) }; k = (k + 1) % m.body.heads() }; .None }
+/// The raw ends of its necks and of whatever came off, to bleed or to smoke.
+pub fn Brain.wounds(m: Brain) -> Vec<Wound> {
+    let out: Vec<Wound> = []
+    for k in 0..m.body.heads() { if m.body.there[k] <= 0.0 { out.push(Wound { at: m.ours(m.body.stump(k)), burnt: m.mouths[k].burnt, gone: m.mouths[k].gone }) } }
+    for f in m.body.fallen { out.push(Wound { at: m.ours(f.neck.at[STUMP]), burnt: false, gone: f.age * m.great.sqrt() }) }
+    out
+}
+/// How its bones stand now, for whoever draws it: scaled by `great`, with its own middle at `zero`.
+pub fn Brain.stands(mut m: Brain, of: model.Model) -> Shown { m.body.stands(of, m.beast, m.clock) }

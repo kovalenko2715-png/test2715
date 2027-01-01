@@ -1,0 +1,281 @@
+/// A post with one bone, 10 cm thick and 1.5 m high, a sheet of cloth sewn on at its top and hanging in front of it, and one lock of hair.
+namespace cloth
+
+const WIDE: u64 = 11
+const LONG: u64 = 13
+const STEP: f32 = 0.05
+
+priv fn put(mut o: Vec<u8>, at: math.Vec3, faces: math.Vec3, v: f32) {
+    let from = o.len()
+    for x in [at.x, at.y, at.z, faces.x, faces.y, faces.z, 0.0, v] { o.push_u32_le(x.to_bits()) }
+    while o.len() < from + 36 { o.push(0) }
+    o.push(255)
+    while o.len() < from + model.POINT { o.push(0) }
+}
+
+priv fn part(name: str, points: Vec<u8>, order: Vec<u32>, hold: Vec<f32>) -> model.Part {
+    let o: Vec<u8> = []
+    for i in order { o.push_u32_le(i) }
+    model.Part { name: name.clone(), points: points.clone(), count: order.len(), order: move o, material: 0, bends: true, on: .None, lies: math.Mat4.IDENTITY, low: math.Vec3.splat(-1.0), high: math.Vec3.splat(2.0), hold: hold.clone() }
+}
+
+priv fn dressed() -> model.Model {
+    let m = model.Model { bones: [], parts: [], materials: [], pictures: [], moves: [] }
+    m.bones.push(model.Bone { name: "post", up: .None, rest: model.Stand {}, undo: math.Mat4.IDENTITY })
+    let (post, sheet, lock): (Vec<u8>, Vec<u8>, Vec<u8>) = ([], [], [])
+    for y in 0u64..16 { for s in 0u64..12 {
+        let a = s.to_f32() / 12.0 * std.f32.TAU
+        put(mut post, math.Vec3.new(a.cos() * 0.1, y.to_f32() * 0.1, a.sin() * 0.1), math.Vec3.new(a.cos(), 0.0, a.sin()), 0.0)
+    } }
+    m.parts.push(part("body", post, [], []))
+    let (order, hold): (Vec<u32>, Vec<f32>) = ([], [])
+    for y in 0..LONG { for x in 0..WIDE {
+        put(mut sheet, math.Vec3.new((x.to_f32() - 5.0) * STEP, 1.4 - y.to_f32() * STEP, 0.13), math.Vec3.Z, 0.0)
+        hold.push(if y == 0 { 1.0 } else { 0.0 })
+        if y + 1 < LONG && x + 1 < WIDE {
+            let i = (y * WIDE + x).to_u32()
+            for k in [i, i + 11, i + 1, i + 1, i + 11, i + 12] { order.push(k) }
+        }
+    } }
+    m.worn.push(part("cloth-sheet", sheet, order, hold))
+    let held: Vec<f32> = []
+    for k in 0u64..9 { for side in [-0.01f32, 0.01] {
+        put(mut lock, math.Vec3.new(side, 1.5 + k.to_f32() * 0.05, -0.12 - k.to_f32() * 0.01), math.Vec3.NEG_Z, k.to_f32() / 8.0)
+        held.push(if k == 0 { 1.0 } else { 0.0 })
+    } }
+    m.worn.push(part("hair-lock", lock, [0, 1, 2], held))
+    m
+}
+
+/// So many seconds with the post here or there and this wind.
+priv fn runs(mut w: Worn, seconds: f32, wind: math.Vec3, bang: bool, world: fn(f32) -> math.Mat4) {
+    let t = 0.0f32
+    let a = air.Air {}
+    if bang { a.blast(math.Vec3.new(0.0, 0.7, -0.5), 25.0, 1.5) }
+    while t < seconds {
+        a.tick(wind, 1.0 / 60.0)
+        w.step(world(t), [math.Mat4.IDENTITY], a, math.Vec3.ZERO, 1.0 / 60.0) { _, _ => 0.0 }
+        t += 1.0 / 60.0
+    }
+}
+priv fn here(_: f32) -> math.Mat4 { math.Mat4.IDENTITY }
+/// Two metres to and fro in a second.
+priv fn sways(t: f32) -> math.Mat4 { math.Mat4.from_translation(math.Vec3.new(0.0, 0.0, (t * 6.0).sin())) }
+/// The last row of the sheet, on average.
+priv fn hem(w: Worn) -> math.Vec3 {
+    let sum = math.Vec3.ZERO
+    for i in (LONG - 1) * WIDE..LONG * WIDE { sum = sum.add(w.at[i].scale(1.0 / WIDE.to_f32())) }
+    sum
+}
+
+test "cloth hangs from where it is sewn on, as long as it was cut, and hair falls down" {
+    let w = Worn.of(dressed())
+    assert w.at.len() == LONG * WIDE + 9
+    runs(mut w, 2.0, math.Vec3.ZERO, false, here)
+    let (_, mean) = w.strain()
+    assert mean < 0.03
+    assert w.at[0].distance(w.rest[0]) < 0.001
+    assert (hem(w).y - 0.8).abs() < 0.06
+    // the tip stood 40 cm above its root, leaning back a little
+    assert w.at[w.at.len() - 1].y < 1.4
+}
+
+test "the wind lifts the cloth, a blast throws it, and both let go of it again" {
+    let w = Worn.of(dressed())
+    runs(mut w, 1.5, math.Vec3.ZERO, false, here)
+    let hung = hem(w)
+    runs(mut w, 1.0, math.Vec3.new(0.0, 0.0, 9.0), false, here)
+    assert hem(w).z > hung.z + 0.1
+    runs(mut w, 3.0, math.Vec3.ZERO, false, here)
+    let calm = hem(w)
+    assert calm.distance(hung) < 0.06
+    runs(mut w, 0.2, math.Vec3.ZERO, true, here)
+    assert hem(w).distance(calm) > 0.1
+}
+
+test "a post that swings hard to and fro doesn't slip through its cloth" {
+    let w = Worn.of(dressed())
+    runs(mut w, 1.0, math.Vec3.ZERO, false, here)
+    let t = 0.0f32
+    while t < 3.0 {
+        w.step(sways(t), [math.Mat4.IDENTITY], air.Air {}, math.Vec3.ZERO, 1.0 / 60.0) { _, _ => 0.0 }
+        let (_, many) = w.sunk()
+        assert many * 20 <= w.at.len()
+        assert inside(w, sways(t), 0.02) == 0
+        t += 1.0 / 60.0
+    }
+    // stands still again: the middle of the sheet hangs before the post, not behind it
+    let stop = sways(t)
+    for _ in 0u64..120 { w.step(stop, [math.Mat4.IDENTITY], air.Air {}, math.Vec3.ZERO, 1.0 / 60.0) { _, _ => 0.0 } }
+    assert w.at[6 * WIDE + 5].z > stop.transform_point3(math.Vec3.ZERO).z + 0.1
+}
+
+test "cloth lies on the ground, and a body set down elsewhere takes its clothes along" {
+    let w = Worn.of(dressed())
+    for _ in 0u64..90 { w.step(math.Mat4.IDENTITY, [math.Mat4.IDENTITY], air.Air {}, math.Vec3.ZERO, 1.0 / 60.0) { _, _ => 1.0 } }
+    for p in w.at { assert p.y > 0.99 }
+    let far = math.Mat4.from_translation(math.Vec3.new(50.0, 0.0, 0.0))
+    w.step(far, [math.Mat4.IDENTITY], air.Air {}, math.Vec3.ZERO, 1.0 / 60.0) { _, _ => 0.0 }
+    let (worst, _) = w.strain()
+    assert worst < 0.6
+    for p in w.at { assert (p.x - 50.0).abs() < 2.0 }
+}
+
+@tag("compiled") test "a walk on the spot tells its pace by the foot that is down, and standing or travelling tells none" {
+    let m = model.Model { bones: [], parts: [], materials: [], pictures: [], moves: [] }
+    m.bones.push(model.Bone { name: "root", up: .None, rest: model.Stand {}, undo: math.Mat4.IDENTITY })
+    m.bones.push(model.Bone { name: "ball_l", up: .Some(0), rest: model.Stand {}, undo: math.Mat4.IDENTITY })
+    // half a second on the ground from 1 m before him to 1 m behind him, and half a second back through the air
+    let step = model.Track { bone: 1, turns: [], places: [math.Vec3.new(0.0, 0.0, 1.0), math.Vec3.new(0.0, 0.0, -1.0), math.Vec3.new(0.0, 0.5, 0.0), math.Vec3.new(0.0, 0.0, 1.0)], times: [0.0, 0.5, 0.75, 1.0] }
+    m.moves.push(model.Move { name: "walk", seconds: 1.0, loops: true, hit: -1.0, tracks: [step.clone()] })
+    m.moves.push(model.Move { name: "stand", seconds: 1.0, loops: true, hit: -1.0, tracks: [] })
+    // the same, with the body carried along: the foot stands still
+    let along = model.Track { bone: 0, turns: [], places: [math.Vec3.ZERO, math.Vec3.new(0.0, 0.0, 4.0)], times: [0.0, 1.0] }
+    m.moves.push(model.Move { name: "travels", seconds: 1.0, loops: true, hit: -1.0, tracks: [along, step] })
+    assert pace(m, 0).distance(math.Vec3.new(0.0, 0.0, 4.0)) < 0.05
+    assert pace(m, 1) == math.Vec3.ZERO
+    assert pace(m, 2).length() < 0.05
+}
+
+test "a sheet that hangs or flies up isn't bunched, and one drawn together to half its size is" {
+    let w = Worn.of(dressed())
+    let spans = w.spans()
+    assert w.bunched(spans) < 0.01
+    // thrown up over the bar it is sewn to
+    for i in 0..w.at.len() { if w.hold[i] < 1.0 { w.at[i] = math.Vec3.new(w.at[i].x, 2.8 - w.at[i].y, w.at[i].z) } }
+    assert w.bunched(spans) < 0.01
+    for i in 0..w.at.len() { w.at[i] = w.rest[i].lerp(math.Vec3.new(0.0, 1.4, 0.13), 0.55) }
+    assert w.bunched(spans) > 0.9
+}
+
+/// How many spots of the sheet are deeper than this inside the post that stands here.
+priv fn inside(w: Worn, stands: math.Mat4, deep: f32) -> u64 {
+    let mid = stands.transform_point3(math.Vec3.ZERO)
+    let many = 0u64
+    for i in 0..LONG * WIDE { let d = w.at[i].sub(mid); if d.x * d.x + d.z * d.z < (0.1 - deep) * (0.1 - deep) { many += 1 } }
+    many
+}
+
+test "the skin that is drawn is what cloth feels: patches all round the post, in clumps, each looking outwards" {
+    let m = dressed()
+    let (all, clumps) = patches(m, [math.Vec3.new(0.0, 1.0, 0.13)])
+    assert all.len() > 100
+    assert clumps[0] == 0 && clumps[clumps.len() - 1].to_u64() == all.len()
+    for p in all { assert p.up.dot(math.Vec3.new(p.at.x, 0.0, p.at.z).normalize_or_zero()) > 0.9; assert !p.thing }
+    // who wears no cloth pays nothing for it
+    assert patches(m, []).0.is_empty()
+}
+
+test "cloth put into the post is brought out again on the side it is nearest to" {
+    let w = Worn.of(dressed())
+    runs(mut w, 1.0, math.Vec3.ZERO, false, here)
+    for i in WIDE * 4..WIDE * 8 { w.at[i] = w.at[i].sub(math.Vec3.new(0.0, 0.0, 0.05)) }
+    assert inside(w, math.Mat4.IDENTITY, 0.005) > 4
+    runs(mut w, 0.5, math.Vec3.ZERO, false, here)
+    assert inside(w, math.Mat4.IDENTITY, 0.005) == 0
+    assert w.at[6 * WIDE + 5].z > 0.1
+}
+
+test "a body that jumps from one picture to the next takes its cloth along, and doesn't land in it" {
+    let w = Worn.of(dressed())
+    runs(mut w, 1.0, math.Vec3.ZERO, false, here)
+    let to = math.Mat4.from_translation(math.Vec3.new(0.0, 0.0, 0.5))
+    w.step(to, [math.Mat4.IDENTITY], air.Air {}, math.Vec3.ZERO, 1.0 / 60.0) { _, _ => 0.0 }
+    assert inside(w, to, 0.005) == 0
+    assert (hem(w).z - 0.63).abs() < 0.08
+    let (_, mean) = w.strain()
+    assert mean < 0.05
+}
+
+test "a sleeve that was thrown through the arm comes back round it" {
+    // the post is an upper arm now that stands on end, and the sheet, closed to a ring, its sleeve
+    let m = dressed()
+    m.bones[0].name = "upperarm_l"
+    m.bones.push(model.Bone { name: "lowerarm_l", up: .Some(0), rest: model.Stand {}, undo: math.Mat4.from_translation(math.Vec3.new(0.0, -1.5, 0.0)) })
+    let ring: Vec<u8> = []
+    let hold: Vec<f32> = []
+    let order: Vec<u32> = []
+    for y in 0..LONG { for s in 0u64..12 {
+        let a = s.to_f32() / 12.0 * std.f32.TAU
+        put(mut ring, math.Vec3.new(a.cos() * 0.115, 1.4 - y.to_f32() * STEP, a.sin() * 0.115), math.Vec3.new(a.cos(), 0.0, a.sin()), 0.0)
+        hold.push(if y == 0 { 1.0 } else { 0.0 })
+        if y + 1 < LONG { let (i, j) = ((y * 12 + s).to_u32(), (y * 12 + (s + 1) % 12).to_u32()); for k in [i, i + 12, j, j, i + 12, j + 12] { order.push(k) } }
+    } }
+    m.worn = [part("cloth-sleeve", ring, order, hold)]
+    let w = Worn.of(m)
+    for _ in 0u64..30 { w.step(math.Mat4.IDENTITY, [math.Mat4.IDENTITY, math.Mat4.IDENTITY], air.Air {}, math.Vec3.ZERO, 1.0 / 60.0) { _, _ => 0.0 } }
+    assert w.turned() < 0.01
+    for p in mut w.at { if p.y < 1.2 && p.x > 0.0 { p = math.Vec3.new(-0.15, p.y, p.z) } }
+    assert w.turned() > 0.2
+    for _ in 0u64..60 { w.step(math.Mat4.IDENTITY, [math.Mat4.IDENTITY, math.Mat4.IDENTITY], air.Air {}, math.Vec3.ZERO, 1.0 / 60.0) { _, _ => 0.0 } }
+    assert w.turned() < 0.01
+}
+
+test "dressed for a game it hangs as it should, also when a picture takes long" {
+    for long in [1.0f32 / 60.0, 0.05] {
+        let w = Worn.game(dressed())
+        let a = air.Air {}
+        for _ in 0u64..(3.0f32 / long).to_u64() {
+            a.tick(math.Vec3.ZERO, long)
+            w.step(math.Mat4.IDENTITY, [math.Mat4.IDENTITY], a, math.Vec3.ZERO, long) { _, _ => 0.0 }
+        }
+        let (_, mean) = w.strain()
+        assert mean < 0.08
+        assert (hem(w).y - 0.8).abs() < 0.12
+        assert w.at[w.at.len() - 1].y < 1.45
+    }
+}
+test "a lock of hair that goes along with another keeps its place beside it" {
+    let m = dressed()
+    // the same lock three more times, a finger to the side each
+    let p = m.worn[1].points.clone()
+    for side in [0.02f32, 0.04, 0.06] { for i in 0..p.len() / model.POINT {
+        let from = m.worn[1].points.len()
+        for k in 0..model.POINT { m.worn[1].points.push(p[i * model.POINT + k]) }
+        m.worn[1].points.put_u32_le(from, (f32_of(p, i * model.POINT) + side).to_bits())
+        m.worn[1].hold.push(if i < 2 { 1.0 } else { 0.0 })
+    } }
+    let (all, few) = (Worn.of(m), Worn.of(m, 4))
+    assert all.at.len() == few.at.len() + 27
+    few.step(math.Mat4.IDENTITY, [math.Mat4.IDENTITY], air.Air {}, math.Vec3.ZERO, 1.0 / 60.0) { _, _ => 0.0 }
+    let out: Vec<u8> = []
+    few.points(1, math.Vec3.ZERO, [math.Mat4.IDENTITY], math.Mat4.IDENTITY, mut out)
+    // at the root nothing has moved yet
+    for i in [0u64, 18, 36, 54] { assert (f32_of(out, i * model.POINT) - f32_of(m.worn[1].points, i * model.POINT)).abs() < 0.004 }
+}
+test "whoever runs keeps his clothes about him, also when a picture takes long" {
+    for long in [1.0f32 / 60.0, 1.0 / 30.0, 0.05] {
+        let w = Worn.game(dressed())
+        let a = air.Air {}
+        let gone = 0.0f32
+        for _ in 0u64..(3.0f32 / long).to_u64() {
+            a.tick(math.Vec3.ZERO, long)
+            gone += 7.0 * long
+            w.step(math.Mat4.from_translation(math.Vec3.new(0.0, 0.0, gone)), [math.Mat4.IDENTITY], a, math.Vec3.ZERO, long) { _, _ => 0.0 }
+        }
+        let (_, mean) = w.strain()
+        assert mean < 0.14
+        // it streams behind him as far at 20 pictures a second as at 60
+        assert (hem(w).z - gone + 0.45).abs() < 0.05
+    }
+}
+
+test "on a leash cloth swings, but nobody can walk out of it" {
+    let (free, held) = (Worn.game(dressed()), Worn.game(dressed()))
+    held.leash = 0.25
+    let a = air.Air {}
+    let far: [f32; 2] = [0.0; 2]
+    for k in 0u64..240 {
+        // a gale from one side
+        a.tick(math.Vec3.new(24.0, 0.0, 0.0), 0.0167)
+        for (i, w) in [(0u64, 0u64), (1, 1)] {
+            let _ = w
+            if i == 0 { free.step(math.Mat4.IDENTITY, [math.Mat4.IDENTITY], a, math.Vec3.ZERO, 0.0167) { _, _ => -9.0 } } else { held.step(math.Mat4.IDENTITY, [math.Mat4.IDENTITY], a, math.Vec3.ZERO, 0.0167) { _, _ => -9.0 } }
+        }
+        if k > 60 {
+            for i in 0..free.at.len() { if !free.hair[i] { far[0] = far[0].max(free.at[i].distance(free.rest[i])); far[1] = far[1].max(held.at[i].distance(held.rest[i])) } }
+        }
+    }
+    // the free one is blown well away from where the body has it, the other stays near and still moves
+    assert(far[0] > far[1] * 1.5 && far[1] > 0.03)
+}

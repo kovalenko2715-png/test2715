@@ -1,0 +1,239 @@
+/// A single deed, told in a few lines of JSON: how long, which feet leave the ground and when they land, a few poses that say what is meant,
+/// a few aims (this spot there, that fast, looking that way) and blows from outside. The solver finds the rest.
+namespace sinew
+
+pub struct Act { pub name: str, pub seconds: f64, pub hit: f64, pub way: f64, pub score: Score }
+
+/// Standing still: the pose in which its muscles have the least to do, and the ground's share under every sole.
+pub fn Solver.standing(k: Solver, crouch: f64) -> Take needs { std.tasks.Tasks, blas.Blas, std.sys.Stdio } fails { blas.Error } {
+    let b = k.b
+    let n = 6u64
+    let like: Vec<f64> = []
+    let treads: Vec<Tread> = []
+    let wants: Vec<Want> = []
+    let rest = b.rest()
+    for t in 0..n {
+        for j in 0..b.angles { like.push(rest[j] - (if j == 1 { crouch * b.hip } else { 0.0 })) }
+        for o in b.soles { treads.push(Tread { down: true, kept: true, load: 0.45, at: b.parts[o.part].rest.add(o.at), sure: 4.0 }) }
+        wants.push(Want { frame: t, what: 2, part: b.part("head"), spot: v(0.0, 0.0, 1.0), to: v(0.0, -0.05, 1.0), weight: v(1.5, 0.8, 0.0) })
+    }
+    let w = Score { frames: n, step: 1.0 / 30.0, round: true, way: 0.0, treads: move treads, wants: move wants, pushes: [], like: move like, fixed: Vec.filled(n, false), power: Vec.filled(n, 1.0), taste: Taste {} }
+    let x = b.begin(w)
+    let _ = k.solve(w, mut x, 12)?
+    Take { q: x.q[0..k.nq].to_vec(), f: x.f[0..k.nf].to_vec() }
+}
+
+fn text_of(j: std.json.Value, key: str) -> str {
+    match j.get_view(key) {
+        .Some(x) => (x.as_str() ?? "").clone(),
+        .None => "",
+    }
+}
+fn each(j: std.json.Value, key: str) -> u64 {
+    match j.get_view(key) {
+        .Some(l) => l.len(),
+        .None => 0,
+    }
+}
+fn smooth(x: f64) -> f64 {
+    let s = if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
+    s * s * (3.0 - 2.0 * s)
+}
+fn listed(j: std.json.Value) -> Vec<(str, f64)> {
+    let out: Vec<(str, f64)> = []
+    match j {
+        .Object { keys, values } => { for i in 0..keys.len() { out.push((keys[i].clone(), values[i].as_f64() ?? 0.0)) } },
+        _ => {},
+    }
+    out
+}
+fn ax(name: str) -> u64 { if name.ends_with(".x") { 0 } else if name.ends_with(".y") { 1 } else { 2 } }
+
+/// More of it that can carry weight in this deed: belly, chin, tail. Each says when it lies down.
+pub fn Beast.lying(b: Beast, text: str) -> Beast fails { Bad } {
+    let j = std.json.Value.parse(text) catch { _ => fail Bad { why: "the deed isn't readable JSON" } }
+    let out = b.clone()
+    for i in 0..each(j, "rests") {
+        let p: view std.json.Value = (j.get_view("rests") ?? fail Bad { why: "rests" }).at_view(i) ?? fail Bad { why: "a rest is missing" }
+        let name = text_of(p, "part")
+        let part = b.part(name)
+        if b.parts[part].name != name { fail Bad { why: "$name can't lie down: it isn't there" } }
+        out.soles.push(Sole { part, foot: b.feet + i, at: three(row(p, "spot")).sub(b.parts[part].rest) })
+        // now the spot itself is looked after
+        out.parts[part].fat = 0.0
+    }
+    move out
+}
+
+/// Reads a deed. `calm`: the stance it begins and ends in.
+pub fn Beast.act(b: Beast, text: str, calm: Take, rate: f64) -> Act fails { Bad } {
+    let j = std.json.Value.parse(text) catch { _ => fail Bad { why: "the deed isn't readable JSON" } }
+    let seconds = num(j, "seconds", 2.0)
+    let n = std.f64.round(seconds * rate).to_u64() + 1
+    let ns = b.soles.len()
+    let trust = num(j, "trust", 1.0)
+    let way = num(j, "way", 0.0)
+    let still: Vec<Stand> = Vec.filled(b.parts.len(), Stand {})
+    let axes: Vec<V> = Vec.filled(b.angles, V {})
+    b.stand(calm.q, mut still.view_of_mut(), mut axes.view_of_mut())
+
+    // poses: each number runs smoothly from one key to the next
+    let keys: Vec<(f64, Vec<f64>)> = [(0.0, calm.q.clone())]
+    for i in 0..each(j, "poses") {
+        let p: view std.json.Value = (j.get_view("poses") ?? fail Bad { why: "poses" }).at_view(i) ?? fail Bad { why: "a pose is missing" }
+        let q = calm.q.clone()
+        q[2] += num(p, "ahead", 0.0)
+        q[1] += num(p, "up", 0.0)
+        q[0] += num(p, "aside", 0.0)
+        q[3] += num(p, "turn", 0.0) * AWAY
+        q[4] += num(p, "pitch", 0.0) * AWAY
+        q[5] += num(p, "roll", 0.0) * AWAY
+        if p.get_view("angles") is .Some(a) {
+            for (name, x) in listed(a) {
+                let some = false
+                let start = "${name[0..name.len() - 2]}"
+                for h in 0..b.hinges.len() {
+                    let part: view Part = b.parts[b.hinges[h].part]
+                    if part.name.starts_with(start) && part.turns[6 + h - part.first] == ax(name) {
+                        q[6 + h] += x * AWAY
+                        some = true
+                    }
+                }
+                if !some { fail Bad { why: "nothing turns that is called $name" } }
+            }
+        }
+        keys.push((num(p, "at", 0.0), move q))
+    }
+    let open_end = text_of(j, "ends") == "free"
+    let last = if open_end { keys[keys.len() - 1].1.clone() } else { calm.q.clone() }
+    if !open_end { last[2] += way }
+    keys.push((seconds - 1.0 / rate + 0.001, move last))
+    let like: Vec<f64> = []
+    for t in 0..n {
+        let now = t.to_f64() / rate
+        let i = 1u64
+        while i + 1 < keys.len() && now > keys[i].0 { i += 1 }
+        let s = smooth((now - keys[i - 1].0) / (keys[i].0 - keys[i - 1].0 + 1.0e-9))
+        for a in 0..b.angles { like.push(keys[i - 1].1[a] + (keys[i].1[a] - keys[i - 1].1[a]) * s) }
+    }
+
+    // feet: standing where they stood, until a step takes them up and sets them down
+    let treads: Vec<Tread> = Vec.filled(n * ns, Tread {})
+    for i in 0..ns {
+        let o = b.soles[i]
+        let foot = b.parts[o.part].name.clone()
+        let place = still[o.part].p.add(still[o.part].r.of(o.at))
+        for t in 0..n { treads[t * ns + i] = Tread { down: true, kept: t > 0, load: 0.5, at: place, sure: 0.0 } }
+        if o.foot >= b.feet {
+            let p: view std.json.Value = (j.get_view("rests") ?? fail Bad { why: "rests" }).at_view(o.foot - b.feet) ?? fail Bad { why: "a rest is missing" }
+            let down = num(p, "down", 1.0)
+            for t in 0..n {
+                let since = t.to_f64() / rate - down
+                treads[t * ns + i] = if since < -1.0e-6 { Tread {} } else { Tread { down: true, kept: since > 0.5 / rate, load: num(p, "hard", 1.0) } }
+            }
+            continue
+        }
+        let heel = o.at.z < 0.0
+        for s in 0..each(j, "steps") {
+            let p: view std.json.Value = (j.get_view("steps") ?? fail Bad { why: "steps" }).at_view(s) ?? fail Bad { why: "a step is missing" }
+            if text_of(p, "foot") != foot { continue }
+            let up = num(p, "up", 0.0) - (if heel { 0.06 } else { 0.0 })
+            let down = num(p, "down", 0.0)
+            let lift = num(p, "lift", 0.2)
+            let hard = num(p, "hard", 0.5)
+            place = place.add(v(num(p, "aside", 0.0), 0.0, num(p, "ahead", 0.0)))
+            for t in 0..n {
+                let now = t.to_f64() / rate
+                if now < up - 0.16 { continue }
+                if now < up {
+                    treads[t * ns + i].load = 0.5 * low(1.0, (up - now) / 0.16 + 0.05)
+                } else if now < down - 1.0e-6 {
+                    let u = (now - up) / (down - up)
+                    // a heavy limb goes up slowly and comes down late
+                    treads[t * ns + i] = Tread { clear: lift * std.f64.sin(std.f64.PI * std.f64.pow(u, num(p, "late", 1.0))) * 0.9, even: num(p, "even", 1.0), at: place, sure: if u > 0.75 { 1.0 } else { 0.0 } }
+                } else {
+                    let since = now - down
+                    treads[t * ns + i] = Tread { down: true, kept: since > 0.5 / rate, load: if hard > 0.5 { 0.5 + (hard - 0.5) * low(1.0, 1.0 - (since - 0.1) / 0.2) } else { 0.5 * low(1.0, since / 0.12 + 0.1) }, at: place, sure: 3.0 }
+                    if treads[t * ns + i].load < 0.5 && hard > 0.5 { treads[t * ns + i].load = 0.5 }
+                }
+            }
+        }
+    }
+
+    // a sole stands still only if it stood already the frame before
+    for i in 0..ns { for t in 1..n { treads[t * ns + i].kept = treads[t * ns + i].down && treads[(t - 1) * ns + i].down } }
+
+    let wants: Vec<Want> = []
+    for i in 0..each(j, "aims") {
+        let p: view std.json.Value = (j.get_view("aims") ?? fail Bad { why: "aims" }).at_view(i) ?? fail Bad { why: "an aim is missing" }
+        let name = text_of(p, "part")
+        let part = b.part(name)
+        if b.parts[part].name != name { fail Bad { why: "an aim for $name, which isn't there" } }
+        let spot = row(p, "spot")
+        let (what, to) = if row(p, "at").len() == 3 { (0u64, three(row(p, "at"))) } else if row(p, "speed").len() == 3 { (1u64, three(row(p, "speed"))) } else { (2u64, three(row(p, "look"))) }
+        let way_of = if row(p, "axis").len() == 3 { three(row(p, "axis")) } else { v(0.0, 0.0, 1.0) }
+        let from = num(p, "from", 0.0)
+        let until = num(p, "to", from)
+        for t in 2..n - 2 {
+            let now = t.to_f64() / rate
+            if now < from - 0.5 / rate || now > until + 0.5 / rate { continue }
+            wants.push(Want { frame: t, what, part, spot: if what == 2 { way_of } else if spot.len() == 3 { three(spot).sub(b.parts[part].rest) } else { b.parts[part].centre }, to, weight: three(row(p, "how")) })
+        }
+    }
+    let pushes: Vec<Push> = []
+    let first = n
+    for i in 0..each(j, "blows") {
+        let p: view std.json.Value = (j.get_view("blows") ?? fail Bad { why: "blows" }).at_view(i) ?? fail Bad { why: "a blow is missing" }
+        let part = b.part(text_of(p, "part"))
+        let long = num(p, "seconds", 0.1)
+        let begins = std.f64.round(num(p, "at", 0.3) * rate).to_u64()
+        let frames = std.f64.round(long * rate).to_u64()
+        if frames == 0 { frames = 1 }
+        if begins < first { first = begins }
+        // a push in newton seconds, spread over the frames it lasts
+        for t in begins..begins + frames { pushes.push(Push { frame: t, part, spot: three(row(p, "spot")).sub(b.parts[part].rest), force: three(row(p, "push")).scale(rate / frames.to_f64()) }) }
+    }
+    let fixed: Vec<bool> = [t < 2 || (!open_end && t + 2 >= n) || (first < n && t <= first) for t in 0..n]
+    let taste = Taste { temper: num(j, "temper", 0.9) }
+    taste.trunk *= trust
+    taste.legs *= trust
+    taste.loose *= trust * num(j, "loose", 0.5)
+    // what strength is left, from one time to the next
+    let power: Vec<f64> = Vec.filled(n, 1.0)
+    let from = (0.0f64, 1.0f64)
+    for i in 0..each(j, "strength") {
+        let p: view std.json.Value = (j.get_view("strength") ?? fail Bad { why: "strength" }).at_view(i) ?? fail Bad { why: "strength" }
+        let to = (num(p, "at", 0.0), num(p, "left", 1.0))
+        for t in 0..n {
+            let now = t.to_f64() / rate
+            if now >= from.0 { power[t] = from.1 + (to.1 - from.1) * smooth((now - from.0) / (to.0 - from.0 + 1.0e-6)) }
+        }
+        from = to
+    }
+    Act { name: text_of(j, "name"), seconds, hit: num(j, "hit", -1.0), way, score: Score { frames: n, step: 1.0 / rate, round: false, way: 0.0, treads: move treads, wants: move wants, pushes: move pushes, like: move like, fixed: move fixed, power: move power, taste } }
+}
+
+/// The search for a deed begins in its poses, with the ground's share as in standing.
+pub fn Beast.begin_act(b: Beast, a: Act, calm: Take) -> Take {
+    let f: Vec<f64> = []
+    let ns = b.soles.len()
+    for t in 0..a.score.frames { for i in 0..ns { for c in 0u64..3 { f.push(if a.score.treads[t * ns + i].down && i * 3 < calm.f.len() { calm.f[i * 3 + c] } else { 0.0 }) } } }
+    let q = a.score.like.clone()
+    let n = a.score.frames
+    for t in 0..n {
+        if !a.score.fixed[t] { continue }
+        for j in 0..b.angles { q[t * b.angles + j] = calm.q[j] + (if j == 2 && t > n / 2 { a.way } else { 0.0 }) }
+    }
+    Take { q: move q, f: move f }
+}
+
+/// How many aims the busiest frame has: the solver keeps room for them.
+pub fn Score.busiest(w: Score) -> u64 {
+    let most = 0u64
+    for t in 0..w.frames {
+        let c = 0u64
+        for x in w.wants { if x.frame == t { c += 1 } }
+        if c > most { most = c }
+    }
+    most
+}

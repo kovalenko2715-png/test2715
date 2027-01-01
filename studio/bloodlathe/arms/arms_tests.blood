@@ -1,0 +1,277 @@
+/// Tried on a plain body made of the ready-made man's own two arms and a stick for his height.
+namespace arms
+
+priv fn man() -> model.Model needs { std.sys.Fs } fails { std.sys.IoError, model.Bad } { model.read(std.sys.Fs.read("studio/bloodlathe/parts/arms/man.glb")?)? }
+
+priv fn figure(arm: model.Model) -> model.Model {
+    let m = arm.clone()
+    let p = m.parts[0].clone()
+    p.name = "body"
+    let n = p.points.len() / model.POINT
+    let right = Map<u64, u8>.new()
+    for i in 0..m.bones.len() { if m.bones[i].name.ends_with("_l") { let name = m.bones[i].name; right.insert(i, (m.bone("${name[0..name.len() - 2]}_r") ?? 0).to_u8()) } }
+    for i in 0..n {
+        let at = p.points.len()
+        for b in arm.parts[0].points[i * model.POINT..(i + 1) * model.POINT] { p.points.push(b) }
+        put(mut p.points, at, 0.0 - spot(arm.parts[0], i).x)
+        for k in 32u64..36 { p.points[at + k] = right.lookup(p.points[at + k].to_u64()) ?? p.points[at + k] }
+    }
+    for t in 0..arm.parts[0].count / 3 { for k in [0u64, 2, 1] { p.order.push_u32_le((corner(arm.parts[0], t * 3 + k) + n).to_u32()) } }
+    // the stick
+    let first = p.points.len() / model.POINT
+    for y in [0.0f32, 0.9, 1.81] {
+        let at = p.points.len()
+        for _ in 0..model.POINT { p.points.push(0) }
+        put(mut p.points, at + 4, y)
+        p.points[at + 36] = 255
+    }
+    for k in 0u64..3 { p.order.push_u32_le((first + k).to_u32()) }
+    p.count = p.order.len() / 4
+    measured(mut p)
+    m.parts = [move p]
+    m
+}
+
+test "a figure keeps its reach, and its hand comes out as long as asked" {
+    provide { std.sys.Host } {
+        let arm = man()?
+        let m = figure(arm)
+        let reach = m.parts[0].high.x
+        let _ = given(mut m, arm, Wish { hand: 0.11 })?
+        let p = m.parts[m.parts.find_index { p => p.name == "arms" } ?? 0].clone()
+        assert std.f32.abs(p.high.x - reach) < 0.002
+        assert std.f32.abs(p.low.x + reach) < 0.002
+        let s = Stood.of(m)
+        for name in ["hand_l", "hand_r"] { assert std.f32.abs(reach - std.f32.abs(s.at[m.bone(name) ?? 0].x) - 0.11 * 1.81) < 0.002 }
+    }
+}
+
+/// A drawn hand as sheets.mjs orders it, in two plain colours: hide, and claws at the lower end. The palm below is paler.
+priv fn drawn_hand() -> image.Image {
+    let pic = image.Image { w: 400, h: 400, pixels: [] }
+    for y in 0u64..400 { for x in 0u64..400 {
+        let (row, on) = (y % 200, x > 40 && x < 110 && y % 200 > 10 && y % 200 < 190)
+        let c: [u8; 4] = if !on { [20, 50, 210, 255] } else if row > 165 { [220, 90, 20, 255] } else if y < 200 { [40, 120, 90, 255] } else { [190, 190, 150, 255] }
+        for v in c { pic.pixels.push(v) }
+    } }
+    pic
+}
+
+test "a creature's hide lies over the ready-made hand, and every finger has a claw that goes with it" {
+    provide { std.sys.Host } {
+        let arm = man()?
+        let m = figure(arm)
+        let reach = m.parts[0].high.x
+        let _ = given(mut m, arm, Wish { hand: 0.11, skin: .Some(drawn_hand()), claws: 0.03 })?
+        let arms = m.parts[m.parts.find_index { p => p.name == "arms" } ?? 0].clone()
+        let claws = m.parts[m.parts.find_index { p => p.name == "claws" } ?? 0].clone()
+        let look = image.decode(m.pictures[m.materials[arms.material].picture ?? 0], image.Caps.default())?
+        let (back, palm) = (Vec<math.Vec3>.new(), Vec<math.Vec3>.new())
+        for i in 0..arms.points.len() / model.POINT {
+            let up = number(arms.points, i * model.POINT + 16)
+            if up > 0.8 { back.push(seen(look, arms, i)) } else if up < -0.8 { palm.push(seen(look, arms, i)) }
+        }
+        let (b, p) = (middle_colour(back), middle_colour(palm))
+        assert b.y > b.x * 2.0 && p.x > b.x * 3.0
+        // red as drawn, a little beyond the fingertips, and each on one bone at the end of a finger
+        let horn = image.decode(m.pictures[m.materials[claws.material].picture ?? 0], image.Caps.default())?
+        let c = middle_colour([seen(horn, claws, i) for i in 0..claws.points.len() / model.POINT])
+        assert c.x > c.y * 3.0 && c.y > c.z
+        assert claws.high.x > reach + 0.02 && claws.high.x < reach + 0.04
+        let bones: Map<u8, bool> = Map.new()
+        for i in 0..claws.points.len() / model.POINT { let o = Owner.of(claws, i); assert o.much[0] == 1.0 && m.bones[o.bones[0]].name.contains("_03_"); bones.insert(o.bones[0].to_u8(), true) }
+        assert bones.len() == 10
+    }
+}
+
+test "every point of an arm hangs on bones of its own side" {
+    provide { std.sys.Host } {
+        let arm = man()?
+        let m = figure(arm)
+        let _ = given(mut m, arm, Wish { hand: 0.11 })?
+        let p = m.parts[m.parts.find_index { p => p.name == "arms" } ?? 0].clone()
+        for i in 0..p.points.len() / model.POINT {
+            let side = if spot(p, i).x > 0.0 { "_l" } else { "_r" }
+            for k in 0u64..4 { if p.points[i * model.POINT + 36 + k] > 0 { assert m.bones[p.points[i * model.POINT + 32 + k].to_u64()].name.ends_with(side) } }
+        }
+    }
+}
+
+test "the forearm takes half of the turn, and the hand stays where it was" {
+    provide { std.sys.Host } {
+        let m = man()?
+        let (low, hand) = (m.bone("lowerarm_l") ?? 0, m.bone("hand_l") ?? 0)
+        let along = m.bones[hand].rest.at.normalize_or_zero()
+        let turned = math.Quat.from_axis_angle(along, 1.8).mul(m.bones[hand].rest.turn)
+        m.moves.push(model.Move { name: "turn", seconds: 1.0, loops: false, hit: 0.0, tracks: [model.Track { bone: hand, turns: [m.bones[hand].rest.turn, turned], places: [], times: [0.0, 1.0] }] })
+        let was = ends(m, hand)
+        shared_twist(mut m, "_l")?
+        let now = ends(m, hand)
+        assert was.0.distance(now.0) < 0.0005
+        assert std.f32.abs(was.1.dot(now.1)) > 0.99999
+        let stands: Vec<model.Stand> = [b.rest for b in m.bones]
+        m.pose(0, 1.0, mut stands)
+        let d = stands[low].turn.mul(m.bones[low].rest.turn.conjugate())
+        assert std.f32.abs(2.0 * std.f32.acos(std.f32.abs(d.w).min(1.0)) - 0.9) < 0.01
+    }
+}
+priv fn ends(m: model.Model, bone: u64) -> (math.Vec3, math.Quat) {
+    let c = m.clone()
+    let now: Vec<model.Stand> = [b.rest for b in m.bones]
+    m.pose(0, 1.0, mut now)
+    for i in 0..now.len() { c.bones[i].rest = now[i] }
+    let s = Stood.of(c)
+    (s.at[bone], s.turn[bone])
+}
+
+test "a picture that is there twice is kept once" {
+    provide { std.sys.Host } {
+        let m = man()?
+        let extra = m.materials[0].clone()
+        for k in 0u64..3 { m.pictures.push(m.pictures[k].clone()) }
+        extra.picture = .Some(3)
+        extra.normal = .Some(4)
+        extra.surface = .Some(5)
+        m.materials.push(move extra)
+        let second = m.parts[0].clone()
+        second.name = "again"
+        second.material = 1
+        m.parts.push(move second)
+        let _ = lean(mut m)?
+        assert m.pictures.len() == 3
+        assert m.materials[1].picture == .Some(0)
+    }
+}
+
+/// The ready-made feet on a plain body made of the same two feet, a third longer and thinner than they are.
+test "a barefooted figure keeps its ankles, stands on the floor and hangs on its own bones" {
+    provide { std.sys.Host } {
+        let foot = model.read(std.sys.Fs.read("studio/bloodlathe/parts/feet/man.glb")?)?
+        let m = figure(foot)
+        let p = m.parts[0].clone()
+        for i in 0..p.points.len() / model.POINT { let z = spot(p, i).z; put(mut p.points, i * model.POINT + 8, z * 1.1) }
+        // the stick stands on the floor of the feet
+        measured(mut p)
+        let floor = p.low.y
+        let ankle = Stood.of(m).at[m.bone("foot_l") ?? 0].y
+        let long = length_below(p, ankle)
+        m.parts[0] = move p
+        let was = Stood.of(m)
+        let told = footed(mut m, foot, Tread {})?
+        assert told.text.contains("ready-made ones in their place")
+        let q = m.parts[m.parts.find_index { p => p.name == "feet" } ?? 0].clone()
+        assert std.f32.abs(q.low.y - floor) < 0.003
+        assert std.f32.abs(length_below(q, ankle) - long) < 0.01
+        let now = Stood.of(m)
+        for name in ["foot_l", "foot_r", "calf_l"] { let i = m.bone(name) ?? 0; assert was.at[i].distance(now.at[i]) < 0.0001 }
+        for i in 0..q.points.len() / model.POINT {
+            let side = if spot(q, i).x > 0.0 { "_l" } else { "_r" }
+            for k in 0u64..4 { if q.points[i * model.POINT + 36 + k] > 0 { assert m.bones[q.points[i * model.POINT + 32 + k].to_u64()].name.ends_with(side) } }
+        }
+    }
+}
+priv fn length_below(p: model.Part, y: f32) -> f32 {
+    let (heel, toe) = (1.0e9f32, -1.0e9f32)
+    for i in 0..p.points.len() / model.POINT { if spot(p, i).y < y { heel = heel.min(spot(p, i).z); toe = toe.max(spot(p, i).z) } }
+    toe - heel
+}
+
+test "both arms end their sleeves alike" {
+    let (both, words) = alike(.Some(0.81), .Some(-0.25))
+    assert both == .Some(0.81)
+    assert words.contains("nearer the wrist")
+    assert alike(.Some(0.80), .Some(0.86)) == (.None, "")
+    let (one, _) = alike(.None, .Some(0.7))
+    assert one == .Some(0.7)
+    assert alike(.None, .None) == (.None, "")
+}
+
+/// An arm of rings along x, a red sleeve over a thinner green arm.
+priv fn sleeved_to(end: f32) -> Skin {
+    let s = Skin { x: [], y: [], z: [], c: [] }
+    for i in 0u64..400 {
+        let x = i.to_f32() * 0.0025 - 0.5
+        let r = if x < end { 0.06f32 } else { 0.045 }
+        for k in 0u64..8 {
+            let turn = k.to_f32() * std.f32.PI / 4.0
+            s.x.push(x)
+            s.y.push(r * std.f32.cos(turn))
+            s.z.push(r * std.f32.sin(turn))
+            s.c.push(if x < end { math.Vec3.new(0.5, 0.1, 0.1) } else { math.Vec3.new(0.2, 0.4, 0.1) })
+        }
+    }
+    s
+}
+
+test "a sleeve that ends above the elbow, higher than the ready-made arm reaches, is none" {
+    // the elbow at 0, the wrist at 0.25: 0.1 above the elbow is 0.4 forearms
+    let (_, sure) = sleeved_to(0.0 - 0.1).cuff(0.0, 0.25, 1.8)
+    assert sure == 0.0
+    let (at, found) = sleeved_to(0.12).cuff(0.0, 0.25, 1.8)
+    assert found > 0.25 && std.f32.abs(at - 0.12) < 0.01
+}
+
+test "an arm moves only as far as it takes to lie inside its sleeve" {
+    assert into_place(-1.0, 1.0, -2.0, 2.0) == 0.0
+    assert into_place(-3.0, -1.0, -2.0, 2.0) == 1.0
+    assert into_place(1.0, 3.0, -2.0, 2.0) == -1.0
+    assert into_place(-3.0, 3.0, 0.0, 2.0) == 1.0
+}
+
+test "an arm finds the sleeve over it in every direction, and nothing where there is none" {
+    let s = sleeved_to(0.12)
+    let on = math.Vec2.new(0.0, 0.0)
+    for k in 0u64..8 {
+        let turn = k.to_f32() * std.f32.PI / 4.0
+        let to = math.Vec2.new(std.f32.cos(turn), std.f32.sin(turn)).scale(0.2)
+        assert std.f32.abs((s.round(0.1, on, to, 0.004) ?? 0.0) - 0.06) < 0.001
+        assert std.f32.abs((s.round(0.2, on, to, 0.004) ?? 0.0) - 0.045) < 0.001
+        assert s.round(0.9, on, to, 0.004) is .None
+    }
+    // off the middle the near side is nearer
+    assert std.f32.abs((s.round(0.1, math.Vec2.new(0.03, 0.0), math.Vec2.new(0.1, 0.0), 0.004) ?? 0.0) - 0.03) < 0.001
+}
+
+test "a figure's own arm ends in a straight edge, and its paint isn't pulled along" {
+    provide { std.sys.Host } {
+        let arm = man()?
+        let m = figure(arm)
+        let before = m.parts[0].clone()
+        let _ = given(mut m, arm, Wish { hand: 0.11, cut: .Some(0.5) })?
+        let p = m.parts[m.parts.find_index { p => p.name == "body" } ?? 0].clone()
+        // as far out as anything goes, the left arm is cut at one place
+        let far = p.high.x
+        assert far < before.high.x - 0.2
+        let widest = 0.0f32
+        for t in 0..p.count / 3 {
+            let at = [spot(p, corner(p, t * 3 + k)).x for k in 0u64..3]
+            if at[0].max(at[1]).max(at[2]) < far - 0.0005 || at[0].min(at[1]).min(at[2]) < 0.1 { continue }
+            for k in 0u64..3 {
+                let (i, j) = (corner(p, t * 3 + k), corner(p, t * 3 + (k + 1) % 3))
+                let long = spot(p, i).distance(spot(p, j))
+                let u = math.Vec2.new(number(p.points, i * model.POINT + 24) - number(p.points, j * model.POINT + 24), number(p.points, i * model.POINT + 28) - number(p.points, j * model.POINT + 28)).length()
+                widest = widest.max(u / long.max(0.002))
+            }
+        }
+        let usual = 0.0f32
+        for t in 0..before.count / 3 { for k in 0u64..3 {
+            let (i, j) = (corner(before, t * 3 + k), corner(before, t * 3 + (k + 1) % 3))
+            let u = math.Vec2.new(number(before.points, i * model.POINT + 24) - number(before.points, j * model.POINT + 24), number(before.points, i * model.POINT + 28) - number(before.points, j * model.POINT + 28)).length()
+            usual = usual.max(u / spot(before, i).distance(spot(before, j)).max(0.002))
+        } }
+        assert widest > 0.0 && widest <= usual * 1.01
+    }
+}
+
+test "of two straps one behind the other the one nearer the wrist stays on too" {
+    let s = sleeved_to(0.06)
+    // the second, a little paler than the first
+    for i in 0..s.x.len() {
+        if s.x[i] < 0.12 || s.x[i] > 0.17 { continue }
+        s.y[i] *= 1.25
+        s.z[i] *= 1.25
+        s.c[i] = math.Vec3.new(0.4, 0.13, 0.1)
+    }
+    let (at, sure) = s.cuff(0.0, 0.25, 1.8)
+    assert sure > 0.25 && std.f32.abs(at - 0.17) < 0.01
+}

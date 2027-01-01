@@ -1,0 +1,256 @@
+/// kit dress FOLDER NECKS   FOLDER/trunk/body.glb and FOLDER/head/body.glb, as `spin` made them, become trunk-heavy.glb and head-heavy.glb: folds of skin round
+///                          every neck, the head fitted to a neck's end. Prints care=... for `light`. Beside them: neck.png, tail.png, their -normal twins, head.png.
+/// kit join FOLDER NECKS OUT.glb [BRIEF.json]    trunk.glb and head.glb, as `light` made them, become the whole beast: necks, tail, teeth, fins (fin.png), bones, moves and what it can strike with (strikes.blood).
+/// kit chain FOLDER OUT.glb [many=12 leg=2.25 ...]    segment, skull, claw, leg, tail, tank and pod .glb, as `light` made them, become one long body of hard pieces: chain.blood.
+/// kit coil-dress FOLDER, kit coil FOLDER OUT.glb long=4 slim=26 [brief=BRIEF.json]    the same two steps for a snake: snake.blood. FOLDER has head/body.glb, middle.png and tail.png.
+/// kit jaws IN.glb OUT.glb         an animal on borrowed bones whose mouth was drawn open gets a jaw, teeth, and a bite in its attack: jaws.blood.
+/// kit check OUT.glb                opens it again and measures its real skin in every move: under the ground, and whether a loop closes; and whether what it says about its attacks is whole.
+namespace kit
+
+fn picture(file: str) -> image.Image needs { std.sys.Fs } fails { std.sys.IoError, model.Bad } {
+    image.decode(std.sys.Fs.read(file)?, image.Caps.default()) catch {
+        image.Error.PixelLimit { w, h } => fail model.Bad { why: "$file is too large, with $w x $h dots" },
+        _ => fail model.Bad { why: "$file is broken, or no ordinary PNG" },
+    }
+}
+fn if_there(file: str) -> Option<image.Image> needs { std.sys.Fs } fails { std.sys.IoError, model.Bad } { if std.sys.Fs.exists(file)? { .Some(picture(file)?) } else { .None } }
+fn strip(dir: str, name: str) -> Strip needs { std.sys.Fs } fails { std.sys.IoError, image.Error, model.Bad } { Strip.of(picture("$dir/$name.png")?, if_there("$dir/$name-normal.png")?)? }
+
+/// The first piece of a model coloured by its points.
+fn taken(m: model.Model, name: str) -> (shapes.Mesh, Vec<math.Vec3>) fails { model.Bad } {
+    let k = m.parts.find_index { p => p.name == name } ?? fail model.Bad { why: "no piece called $name" }
+    let p: view model.Part = m.parts[k]
+    let mesh = shapes.Mesh { at: [], tri: [] }
+    let tint: Vec<math.Vec3> = []
+    for i in 0..p.points.len() / model.POINT { mesh.at.push(at_of(p, i, 0)); tint.push(at_of(p, i, 40)) }
+    for i in 0..p.count { mesh.tri.push(std.bytes.load_u32_le(p.order, i * 4)) }
+    (move mesh, move tint)
+}
+
+priv fn heavy(name: str, move m: shapes.Mesh, move tint: Vec<math.Vec3>, of: str) -> shapes.Extra {
+    let face = m.ups()
+    shapes.Extra { name: name.clone(), uv: Vec.filled(m.at.len(), math.Vec2.ZERO), face: move face, at: move m.at, tint: move tint, tri: move m.tri, made_of: of.clone() }
+}
+
+/// Everything both steps work out from the same shapes.
+priv struct Known { neck: Strip, tail: Strip, plan: Plan }
+
+priv fn known(dir: str, trunk: shapes.Mesh, necks: u64) -> Known needs { std.sys.Fs } fails { std.sys.IoError, image.Error, model.Bad } {
+    let (neck, tail) = (strip(dir, "neck")?, strip(dir, "tail")?)
+    let plan = Plan.of(trunk.at, necks, neck, tail)
+    Known { neck: move neck, tail: move tail, plan: move plan }
+}
+priv fn tip_of(k: Known) -> math.Vec2 { k.neck.half(1.0).scale(2.0 * k.plan.stems[0].thick / k.neck.girth) }
+
+priv fn block(at: Vec<math.Vec3>) -> (math.Vec3, math.Vec3) {
+    let lo = at[0]
+    let hi = at[0]
+    for p in at { lo = lo.min(p); hi = hi.max(p) }
+    (lo, hi)
+}
+/// The mouth in the head's own place on a neck.
+fn mouth_on(dir: str, head: shapes.Mesh, size: f32, mid: math.Vec3) -> Mouth needs { std.sys.Fs } fails { std.sys.IoError, image.Error, model.Bad } {
+    let (lo, hi) = block(head.at)
+    mouth_of(picture("$dir/head.png")?, lo.sub(mid).scale(size), hi.sub(mid).scale(size))?
+}
+
+priv fn dress(dir: str, necks: u64) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, image.Error, model.Bad } {
+    let (trunk, tint) = taken(model.read(std.sys.Fs.read("$dir/trunk/body.glb")?)?, "body")?
+    let k = known(dir, trunk, necks)?
+    backed(mut trunk, mut tint, k.plan.tall)
+    k.plan.grown(mut trunk, mut tint, k.neck, k.tail)
+    let trunk = shapes.packed_with(trunk, mut tint)
+    std.sys.Fs.write("$dir/trunk-heavy.glb", shapes.glb_with([], [heavy("body", move trunk, move tint, "skin")])?)?
+    head_dressed(dir, k.neck, tip_of(k))?
+}
+/// The head made ready for `light`, on the end of a neck that is there `tip` wide and high.
+fn head_dressed(dir: str, neck: Strip, tip: math.Vec2) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, image.Error, model.Bad } {
+    let file = model.read(std.sys.Fs.read("$dir/head/body.glb")?)?
+    let (head, hue) = taken(file, "body")?
+    let (size, mid) = seated_head(mut head, mut hue, neck, tip)
+    let head = shapes.packed_with(head, mut hue)
+    let all: Vec<shapes.Extra> = [heavy("body", move head, move hue, "skin")]
+    let care = ""
+    for name in ["eye-left", "eye-right"] {
+        // a head with one eye or none is still a head: no reason to have no model at all
+        if !file.parts.any({ q => q.name == name }) { std.sys.Stdio.eprintln("no empty eye socket for $name in head.png, so the head is built without it   NOT GOOD"); continue }
+        let (ball, own) = taken(file, name)?
+        for i in 0..ball.at.len() { ball.at[i] = ball.at[i].sub(mid).scale(size) }
+        let (lo, hi) = block(ball.at)
+        let c = lo.add(hi).scale(0.5)
+        care.push(" care=${c.x},${c.y},${c.z},${(hi.y - lo.y) * 0.95},8")
+        all.push(heavy(name, move ball, move own, "eye"))
+    }
+    std.sys.Fs.write("$dir/head-heavy.glb", shapes.glb_with([], all)?)?
+    std.sys.Stdio.write_out("${care.trim()}\n")?
+}
+
+priv fn join(dir: str, necks: u64, out: str, brief: str) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, std.json.Bad, image.Error, model.Bad } {
+    let (trunk, _t) = taken(model.read(std.sys.Fs.read("$dir/trunk/body.glb")?)?, "body")?
+    let k = known(dir, trunk, necks)?
+    let (head, hue) = taken(model.read(std.sys.Fs.read("$dir/head/body.glb")?)?, "body")?
+    let shaped = head.clone()
+    let (size, mid) = seated_head(mut head, mut hue, k.neck, tip_of(k))
+    let mouth = mouth_on(dir, shaped, size, mid)?
+    let rig = Rig.of(k.plan, mouth.hinge)
+    let m = joined(k.plan, rig, model.read(std.sys.Fs.read("$dir/trunk.glb")?)?, model.read(std.sys.Fs.read("$dir/head.glb")?)?, mouth, k.neck, k.tail, if_there("$dir/fin.png")?)?
+    let all = acts()
+    let done: Vec<(model.Move, Vec<f32>)> = []
+    for a in all { done.push((model.Move { name: a.name.clone(), seconds: 0.0, loops: false, hit: -1.0, tracks: [] }, [9.0, 9.0])) }
+    std.tasks.par_for_chunks_mut(mut done.view_of_mut(), 1, { (i: u64, mut one: [(model.Move, Vec<f32>)]) -> () =>
+        let worst: Vec<f32> = [9.0, 9.0]
+        let move_ = played(k.plan, rig, mouth, all[i], mut worst)
+        one[0] = (move move_, move worst)
+    })
+    for d in done {
+        std.sys.Stdio.write_out("${d.0.name}: necks at least ${mm(d.1[0])} mm apart, ${mm(d.1[1])} mm above the ground\n")?
+        m.moves.push(d.0.clone())
+    }
+    let said = if brief.is_empty() { std.json.Value.parse_bytes([123, 125])? } else { std.json.Value.parse_bytes(std.sys.Fs.read(brief)?)? }
+    let strikes = striking(m, number(said, "kilos") ?? 0.0, mouth.wide)
+    told_by(mut strikes, said)
+    m.attack = .Some(move strikes)
+    let sum = 0u64
+    for p in m.parts { sum += p.count / 3 }
+    let file = m.write()?
+    std.sys.Stdio.write_out("$sum triangles, ${m.bones.len()} bones, ${m.moves.len()} moves, ${file.len() / 1024} kB. ${k.plan.stems.len() - 1} necks of ${cm(Plan.stem_long(k.plan.stems[0]))} cm, the body ${cm(k.plan.tall)} cm high; the mouth opens ${(mouth.wide * 57.3).round()} degrees\n")?
+    std.sys.Fs.write(out, file)?
+}
+fn mm(x: f32) -> i64 { (x * 1000.0).round().to_i64() }
+fn cm(x: f32) -> i64 { (x * 100.0).round().to_i64() }
+
+/// How fast the ground passes under a loop, in metres a second, and how far a foot that stands strays from it.
+priv fn walked(m: model.Model, k: u64) -> (f32, f32) {
+    if !m.moves[k].loops { return (0.0, 0.0) }
+    let feet: Vec<u64> = []
+    for i in 0..m.bones.len() { if m.bones[i].name.ends_with("Foot") || m.bones[i].name.ends_with("Blade") { feet.push(i) } }
+    let (now, at, skin): (Vec<model.Stand>, Vec<math.Mat4>, Vec<math.Mat4>) = ([], [], [])
+    let frames = (m.moves[k].seconds * 60.0).round().to_u64()
+    let step = m.moves[k].seconds / frames.to_f32()
+    let seen: Vec<Vec<math.Vec3>> = [[] for _f in feet]
+    let clip = m.moves[k].clone()
+    clip.loops = false
+    for f in 0..=frames {
+        now.clear()
+        for b in m.bones { now.push(b.rest) }
+        clip.pose(step * f.to_f32(), mut now)
+        m.stand(now, mut at, mut skin)
+        for i in 0..feet.len() { seen[i].push(at[feet[i]].transform_point3(math.Vec3.ZERO)) }
+    }
+    // each by its own height: the ankles of a long body stand higher in front than behind
+    let lows = [s.fold(std.f32.INFINITY) { low, p => low.min(p.y) } for s in seen]
+    let (sum, many) = (0.0f32, 0.0f32)
+    for i in 0..seen.len() { let s: view Vec<math.Vec3> = seen[i]; for f in 1..s.len() { if s[f].y.max(s[f - 1].y) < lows[i] + 0.012 { sum += (s[f - 1].z - s[f].z) / step; many += 1.0 } } }
+    let goes = sum / many.max(1.0)
+    let worst = 0.0f32
+    for i in 0..seen.len() {
+        let s: view Vec<math.Vec3> = seen[i]
+        // a long body has feet twenty metres behind its head: no number is far enough off to begin with
+        let (lo, hi) = (std.f32.INFINITY, -std.f32.INFINITY)
+        for f in 0..s.len() {
+            if s[f].y > lows[i] + 0.012 { lo = std.f32.INFINITY; hi = -std.f32.INFINITY; continue }
+            let z = s[f].z + goes * step * f.to_f32()
+            lo = lo.min(z)
+            hi = hi.max(z)
+            worst = worst.max(hi - lo)
+        }
+    }
+    (goes, worst)
+}
+
+priv fn list(all: Vec<str>) -> str { let out = ""; for a in all { out.push(if out.is_empty() { "$a" } else { ", $a" }) }; out }
+priv fn check(file: str) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, image.Error, model.Bad } {
+    let m = model.read(std.sys.Fs.read(file)?)?
+    spin.check_skin(m) catch {
+        model.Bad { why } => { std.sys.Stdio.write_out("$why   NOT GOOD\n")?; return false }
+        _ => ?
+    }
+    let good = true
+    if m.attack is .Some(a) { for p in a.parts { std.sys.Stdio.write_out("strikes with ${p.from} to ${p.to}: ${list(p.does)}, ${p.kilos} of ${a.kilos} kg\n")? } }
+    let faults = m.attack_faults()
+    // whoever has necks has heads that bite
+    if m.attack is .None && m.bone("Neck1_0") is .Some(_) { faults.push("attack: nothing in the file says what it strikes with") }
+    for f in faults { good = false; std.sys.Stdio.write_out("$f   NOT GOOD\n")? }
+    for k in 0..m.moves.len() {
+        let (now, at, skin): (Vec<model.Stand>, Vec<math.Mat4>, Vec<math.Mat4>) = ([], [], [])
+        let low = std.f32.INFINITY
+        let gap = 0.0f32
+        let first: Vec<math.Vec3> = []
+        let (goes, slides) = walked(m, k)
+        let frames = (m.moves[k].seconds * 20.0).round().to_u64()
+        for f in 0..=frames {
+            let clip = m.moves[k].clone()
+            clip.loops = false
+            now.clear()
+            for b in m.bones { now.push(b.rest) }
+            clip.pose(m.moves[k].seconds * f.to_f32() / frames.to_f32(), mut now)
+            m.stand(now, mut at, mut skin)
+            let n = 0u64
+            for p in m.parts {
+                for i in 0..p.points.len() / model.POINT {
+                    let v = at_of(p, i, 0)
+                    let sum = math.Vec3.ZERO
+                    for j in 0u64..4 {
+                        let w = p.points[i * model.POINT + 36 + j].to_f32() / 255.0
+                        if w > 0.0 { sum = sum.add(skin[p.points[i * model.POINT + 32 + j].to_u64()].transform_point3(v).scale(w)) }
+                    }
+                    low = low.min(sum.y)
+                    if f == 0 { first.push(sum) } else if f == frames { gap = gap.max(sum.distance(first[n])) }
+                    n += 1
+                }
+            }
+        }
+        let stays = slides < 0.02
+        let closed = !m.moves[k].loops || gap < 0.01
+        if low < -0.03 || !closed || !stays { good = false }
+        std.sys.Stdio.write_out("${m.moves[k].name}: lowest skin ${mm(low)} mm${if m.moves[k].loops { ", loop closes within ${mm(gap)} mm" } else { "" }}${if goes > 0.05 { ", covers ${mm(goes)} mm a second, feet slide ${mm(slides)} mm" } else if !stays { ", feet slide ${mm(slides)} mm" } else { "" }}${if low < -0.03 || !closed || !stays { "   NOT GOOD" } else { "" }}\n")?
+    }
+    good
+}
+
+priv fn chain(dir: str, out: str, words: [str]) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, image.Error, model.Bad } {
+    let c = Chain.told(words)?
+    let have: Vec<(str, model.Model)> = []
+    for name in ["segment", "skull", "claw", "leg", "tail", "tank", "pod"] { if std.sys.Fs.exists("$dir/$name.glb")? { have.push((name.clone(), model.read(std.sys.Fs.read("$dir/$name.glb")?)?)) } }
+    let m = c.built({ name => for h in have { if h.0 == name { return .Some(h.1.clone()) } }; .None })?
+    for a in crawling() { m.moves.push(c.goes(m, a)) }
+    let sum = 0u64
+    for p in m.parts { sum += p.count / 3; std.sys.Stdio.write_out("${p.name}: ${p.count / 3} triangles, from ${cm(p.low.x)} ${cm(p.low.y)} ${cm(p.low.z)} to ${cm(p.high.x)} ${cm(p.high.y)} ${cm(p.high.z)} cm\n")? }
+    let file = m.write()?
+    std.sys.Stdio.write_out("$sum triangles, ${m.bones.len()} bones, ${m.moves.len()} moves, ${file.len() / 1024} kB\n")?
+    std.sys.Fs.write(out, file)?
+}
+
+pub fn main() -> u8 {
+    // whatever goes wrong is said in words: uncaught, only the name of the failure is printed
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        try { command()? } catch {
+            model.Bad { why } => { std.sys.Stdio.eprintln("kit: $why"); 1u8 },
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("kit: can't read or write $path"); 1u8 },
+            std.json.Bad { at, field, expected, .. } => { std.sys.Stdio.eprintln("kit: the JSON isn't as it should be: at letter $at, in ${field ?? "the outermost list"}, it wants $expected"); 1u8 },
+            image.Error.PixelLimit { w, h } => { std.sys.Stdio.eprintln("kit: a picture of $w x $h dots is too large"); 1u8 },
+            image.Error.Malformed => { std.sys.Stdio.eprintln("kit: a picture is broken and can't be read"); 1u8 },
+            image.Error.Unsupported => { std.sys.Stdio.eprintln("kit: a picture is of a kind that can't be read: save it as an ordinary PNG"); 1u8 },
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("kit: a number or a word it was given can't be read: ${std.os.args()}"); 1u8 },
+            std.Overflow => { std.sys.Stdio.eprintln("kit: a number it was given is too large: ${std.os.args()}"); 1u8 },
+        }
+    }
+}
+priv fn command() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, std.Overflow, std.json.Bad, image.Error, model.Bad } {
+    let a = std.os.args()
+    if a.len() == 3 && a[0] == "dress" { dress(a[1], std.num.parse_u64(a[2])?)?; return 0 }
+    if (a.len() == 4 || a.len() == 5) && a[0] == "join" { join(a[1], std.num.parse_u64(a[2])?, a[3], if a.len() == 5 { a[4] } else { "" })?; return 0 }
+    if a.len() == 2 && a[0] == "coil-dress" { coil_dress(a[1])?; return 0 }
+    if a.len() >= 3 && a[0] == "coil" { coil(a[1], a[2], a[3..])?; return 0 }
+    if a.len() >= 3 && a[0] == "chain" { chain(a[1], a[2], a[3..])?; return 0 }
+    if a.len() == 3 && a[0] == "jaws" {
+        let m = model.read(std.sys.Fs.read(a[1])?)?
+        let wide = jawed(mut m) catch { model.Bad { why } => { std.sys.Stdio.eprintln("no jaw: $why"); return 2 }, _ => ? }
+        std.sys.Fs.write(a[2], m.write()?)?
+        std.sys.Stdio.write_out("a jaw and teeth: the mouth is drawn ${(wide * 57.3).round()} degrees open\n")?
+        return 0
+    }
+    if a.len() == 2 && a[0] == "check" { return if check(a[1])? { 0 } else { 2 } }
+    std.sys.Stdio.eprintln("kit dress FOLDER NECKS | join FOLDER NECKS OUT.glb [BRIEF.json] | chain FOLDER OUT.glb [many=12 ...] | coil-dress FOLDER | coil FOLDER OUT.glb long=4 slim=26 | jaws IN.glb OUT.glb | check OUT.glb")
+    1
+}

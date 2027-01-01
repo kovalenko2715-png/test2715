@@ -1,0 +1,89 @@
+/// The bag it hits: something heavy that gives way, so that a blow has somewhere to go.
+namespace perform
+
+/// The bag hangs on this much rope, in metres.
+priv const ROPE: f32 = 2.35
+/// How firmly it is stuffed, in newtons a metre, and how much it swallows, in newtons for a metre a second.
+priv const STUFFED: f32 = 12000.0
+priv const DULLS: f32 = 60.0
+/// How soon it hangs still again: this much of its speed is gone in a second.
+priv const DRAGS: f32 = 0.35
+
+/// A sandbag on a rope.
+@derive(Copy)
+pub struct Sack { hook: math.Vec3, rope: f32, at: math.Vec3, speed: math.Vec3, kg: f32, big: f32 }
+pub fn Bag.hung(b: Bag) -> Sack fails { moves.Bad } {
+    if b.at.len() != 2 { fail moves.Bad { why: "the bag needs two numbers for where it hangs" } }
+    let hook = math.Vec3.new(b.at[0], b.high + ROPE, b.at[1])
+    Sack { hook, rope: ROPE, at: hook.sub(math.Vec3.Y.scale(ROPE)), speed: math.Vec3.ZERO, kg: b.kilos, big: 0.2 * b.size }
+}
+/// Four balls down its length are the bag. Every part of the body that touches one is stopped where it is deepest.
+/// Answers with how hard it was hit, by which link most, and how high above its middle.
+pub fn Sack.tick(mut k: Sack, mut b: moves.Body, dt: f32) -> (f32, u64, f32) {
+    let force = math.Vec3.Y.scale(-9.81 * k.kg).sub(k.speed.scale(DRAGS * k.kg))
+    let hard = 0.0f32
+    let (best, who, high) = (0.0f32, 0u64, 0.0f32)
+    let along = k.hook.sub(k.at).normalize_or_zero()
+    let all: Vec<(f32, math.Vec3, u64, math.Vec3)> = []
+    for i in 0u64..4 {
+        let ball = k.at.add(along.scale(k.big * (-0.825 + 0.525 * i.to_f32())))
+        for (deep, n, link) in b.feels(ball, k.big) {
+            let had = false
+            for j in 0..all.len() {
+                if all[j].2 != link { continue }
+                had = true
+                if deep > all[j].0 { all[j] = (deep, n, link, ball) }
+            }
+            if !had { all.push((deep, n, link, ball)) }
+        }
+    }
+    for (deep, n, link, ball) in all {
+        let l = b.limbs[link]
+        let at = ball.sub(n.scale(k.big))
+        let speed = l.speed.add(l.spin.cross(at.sub(l.at)))
+        // what is light is stopped by less
+        let share = (l.kg / 0.6).min(1.0)
+        let hit = (share * (STUFFED * deep + DULLS * speed.sub(k.speed).dot(n))).max(0.0)
+        force = force.add(n.scale(hit))
+        b.push(link, n.scale(-hit), at)
+        hard += hit
+        if hit > best { best = hit; who = link; high = at.sub(k.at).dot(along) }
+    }
+    k.speed = k.speed.add(force.scale(dt / k.kg))
+    k.at = k.at.add(k.speed.scale(dt))
+    // the rope doesn't give
+    let d = k.at.sub(k.hook)
+    if d.length() > k.rope {
+        let n = d.normalize_or_zero()
+        k.at = k.hook.add(n.scale(k.rope))
+        let out = k.speed.dot(n)
+        if out > 0.0 { k.speed = k.speed.sub(n.scale(out)) }
+    }
+    (hard, who, high)
+}
+
+/// The bag and its rope as parts of the model, on a bone of their own. Answers with that bone.
+priv fn hang(mut m: model.Model, root: u64, k: f32) -> u64 {
+    m.bones.push(model.Bone { name: "bag", up: .Some(root), rest: model.Stand {}, undo: math.Mat4.IDENTITY })
+    let bone = m.bones.len() - 1
+    let up = math.Vec3.Y
+    for (name, colour, rough) in [("bag", [0.20f32, 0.095, 0.045, 1.0], 0.55f32), ("bands", [0.035f32, 0.028, 0.022, 1.0], 0.7), ("rope", [0.33f32, 0.25, 0.15, 1.0], 0.95)] {
+        let c = moves.clay()
+        if name == "bag" {
+            // stuffed: it sags towards the bottom
+            c.turn(bone, up.scale(-0.36 * k), up.scale(0.34 * k), swell([(0.0, 0.0, 0.0), (0.0, 0.10, 0.10), (0.02, 0.165, 0.165), (0.07, 0.196, 0.196), (0.2, 0.207, 0.207), (0.45, 0.20, 0.20), (0.8, 0.186, 0.186), (0.94, 0.172, 0.172), (0.99, 0.12, 0.12), (1.0, 0.0, 0.0)], k), math.Vec3.ONE)
+        } else if name == "bands" {
+            for (y, wide) in [(-0.24f32, 0.2075f32), (0.0, 0.2035), (0.23, 0.1885)] { c.turn(bone, up.scale((y - 0.022) * k), up.scale((y + 0.022) * k), swell([(0.0, wide - 0.012, wide - 0.012), (0.05, wide + 0.004, wide + 0.004), (0.95, wide + 0.004, wide + 0.004), (1.0, wide - 0.012, wide - 0.012)], k), math.Vec3.ONE) }
+        } else {
+            c.turn(bone, up.scale(0.33 * k), up.scale(ROPE), [(0.0, 0.0, 0.0), (0.0, 0.03, 0.03), (0.03, 0.026, 0.026), (0.05, 0.014, 0.014), (1.0, 0.014, 0.014)], math.Vec3.ONE)
+        }
+        let stuff = moves.stuff(name, rough, 0.0)
+        stuff.colour = colour
+        m.materials.push(move stuff)
+        let part = c.part(name, m.materials.len() - 1)
+        part.on = .Some(bone)
+        m.parts.push(move part)
+    }
+    bone
+}
+priv fn swell(rings: Vec<(f32, f32, f32)>, k: f32) -> Vec<(f32, f32, f32)> { [(r.0, r.1 * k, r.2 * k) for r in rings] }

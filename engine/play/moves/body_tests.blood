@@ -1,0 +1,298 @@
+namespace moves
+
+/// Joints of the trunk and the arms on the shared human skeleton.
+priv fn upper(m: model.Model, f: Frame) -> Vec<u64> {
+    let out: Vec<u64> = [f.hips]
+    for n in ["spine_01", "spine_02", "spine_03", "neck_01", "Head", "upperarm_l", "lowerarm_l", "hand_l", "upperarm_r", "lowerarm_r", "hand_r"] { if m.bone(n) is .Some(i) { out.push(i) } }
+    out.sort()
+    out
+}
+
+test "a body in the air keeps what it carries, its spin and its energy, and its joints hold" {
+    provide { std.sys.Host } {
+        let m = model.read(std.sys.Fs.read(MANNEQUINS[0])?)?
+        let f = Frame.of(m, Names {})?
+        let b = Body.of(f, weigh(m, 75.0)?, upper(m, f), [f.thigh[0], f.thigh[1]])?
+        b.put(math.Vec3.new(0.0, 100.0, 0.0), math.Quat.IDENTITY)
+        // no muscles, no ends: nothing may be lost or won
+        for l in mut b.limbs { l.muscle = Muscle { quick: 0.0, damp: 0.0, holds: 0.0 } }
+        for n in 0..b.limbs.len() { b.limbs[n].spin = math.Vec3.new((n % 3).to_f32() - 1.0, (n % 4).to_f32() - 1.5, (n % 5).to_f32() - 2.0).scale(1.5) }
+        b.settle()
+        let e0 = b.energy()
+        let (p0, s0) = b.carries()
+        let dt = 1.0f32 / 960.0
+        let c0 = b.centre
+        let v0 = b.speed
+        for _ in 0u64..960 { b.tick(dt, 0.0) }
+        let (p1, s1) = b.carries()
+        let fell = PULL * b.kg
+        // spin about the falling middle of the weight
+        let a0 = s0.sub(c0.cross(p0))
+        let a1 = s1.sub(b.centre.cross(p1))
+        std.sys.Stdio.write_out("energy $e0 to ${b.energy()}, carries ${p1.x - p0.x} ${p1.y - p0.y + fell} ${p1.z - p0.z}, spin ${a0.x} ${a0.y} ${a0.z} to ${a1.x} ${a1.y} ${a1.z}, middle off ${b.centre.y - c0.y - v0.y + 0.5 * PULL}\n")?
+        assert (b.energy() - e0).abs() < 4.0
+        assert p1.sub(p0).add(math.Vec3.Y.scale(fell)).length() < 0.6
+        assert a1.sub(a0).length() < 0.05 * a0.length().max(1.0)
+        for l in b.limbs { if l.up != 0 || l.bone != f.hips { assert b.limbs[l.up].at.distance(l.at) - l.off.length() < 0.0001 } }
+    }
+}
+
+priv fn person(m: model.Model, f: Frame, tramp: Tramp) -> Stride fails { Bad } {
+    let b = Body.of(f, weigh(m, 75.0)?, upper(m, f), [f.thigh[0], f.thigh[1]])?
+    for n in 1..b.limbs.len() { b.limbs[n].muscle = Muscle { quick: 12.0, damp: 0.7, holds: 0.9 } }
+    b.limbs[0].muscle = Muscle { quick: 12.0, damp: 1.0, holds: 0.0 }
+    for i in 0u64..2 {
+        let s = side(i)
+        b.limbs[b.link(f.arm[i])].want = math.Quat.from_rotation_z(-1.35 * s)
+        b.limbs[b.link(f.fore[i])].want = turned(-0.3 * s)
+    }
+    Stride.new(f, move b, tramp)
+}
+
+test "somebody walks, stops and is shoved, and only their feet push them" {
+    provide { std.sys.Host } {
+        let m = model.read(std.sys.Fs.read(MANNEQUINS[0])?)?
+        let f = Frame.of(m, Names {})?
+        let s = person(m, f, Tramp {})?
+        let now: Vec<model.Stand> = []
+        let was = [math.Vec3.Y; 2]
+        let slips = 0.0f32
+        let load = 0.0f32
+        let begun = 0.0f32
+        for i in 0u64..1320 {
+            let t = i.to_f32() / 60.0
+            s.wish = Wish { go: math.Vec3.Z.scale(if t > 1.0 && t < 11.0 { 1.0 } else { 0.0 }) }
+            // 75 kg at 0.95 m/s, from the side
+            if i == 900 {
+                assert s.steps > 12 && s.body.speed.length() < 0.05
+                begun = s.steps.to_f32()
+                s.body.limbs[0].speed = s.body.limbs[0].speed.add(math.Vec3.new(0.9, 0.0, 0.3))
+                s.body.settle()
+            }
+            s.step(1.0 / 60.0) { _x, _z => 0.0 }
+            if t > 4.0 && t < 10.0 { load += s.load.y / s.body.kg / PULL / 360.0 }
+            for k in 0u64..2 {
+                if s.stands(k) is .Some(at) {
+                    if !s.trod(k) && was[k].y == 0.0 { slips = slips.max(at.distance(was[k])) }
+                    was[k] = at
+                } else { was[k].y = 1.0 }
+            }
+            s.pose(mut now)
+            assert now.len() == m.bones.len() && !s.fallen
+            if t > 10.0 && t < 10.01 { assert (s.body.speed.z - 1.0).abs() < 0.25 }
+        }
+        std.sys.Stdio.write_out("${s.steps} steps, $begun before the shove; a standing foot slips $slips m; the ground carries $load of the weight; ends at ${s.body.speed.length()} m/s\n")?
+        // over whole steps the ground carries exactly what the body weighs, and nobody holds it from above
+        assert slips < 0.0001 && (load - 1.0).abs() < 0.02
+        assert s.steps.to_f32() > begun && s.body.speed.length() < 0.05
+    }
+}
+
+test "hips held at full strength against a weak footing don't shake themselves apart" {
+    provide { std.sys.Host } {
+        let m = model.read(std.sys.Fs.read(MANNEQUINS[0])?)?
+        let f = Frame.of(m, Names {})?
+        let s = person(m, f, Tramp {})?
+        // the legs may barely tip him, and turn him as hard as they like
+        s.body.limbs[0].want = turned(1.2).mul(math.Quat.from_rotation_x(0.8))
+        for _ in 0u64..240 { s.body.tick(STRIDE_TICK, 2.0) }
+        assert s.body.limbs[0].spin.length() < 6.0
+    }
+}
+
+test "arms that want to go through the belly are stopped by it, and nobody falls over" {
+    provide { std.sys.Host } {
+        let m = model.read(std.sys.Fs.read(MANNEQUINS[0])?)?
+        let f = Frame.of(m, Names {})?
+        let hands = [math.Vec3.ZERO; 2]
+        for k in 0u64..2 {
+            let s = person(m, f, Tramp {})?
+            if k == 1 { s.body.solid(m, f, [f.arm[0], f.arm[1]], []) }
+            for i in 0u64..2 {
+                // down, and the forearms folded inwards, right through each other and the belly
+                s.body.limbs[s.body.link(f.arm[i])].want = math.Quat.from_rotation_z(-1.45 * side(i))
+                s.body.limbs[s.body.link(f.fore[i])].want = math.Quat.from_rotation_z(-1.5 * side(i))
+            }
+            s.put(math.Vec3.ZERO, 0.0)
+            let worst = 0.0f32
+            for i in 0u64..480 {
+                s.tick() { _x, _z => 0.0 }
+                if i > 120 { worst = worst.max(s.body.inside()) }
+            }
+            hands[k] = s.body.limbs[s.body.link(f.hand[0])].at
+            std.sys.Stdio.write_out("solid $k: worst $worst, hand ${hands[k].x} ${hands[k].y} ${hands[k].z}\n")?
+            assert !s.fallen
+            assert worst < 0.015
+        }
+        assert hands[0].distance(hands[1]) > 0.05
+    }
+}
+
+test "a tie holds two hands together while somebody stands" {
+    provide { std.sys.Host } {
+        let m = model.read(std.sys.Fs.read(MANNEQUINS[0])?)?
+        let f = Frame.of(m, Names {})?
+        let s = person(m, f, Tramp {})?
+        let (a, b) = (s.body.link(f.hand[0]), s.body.link(f.hand[1]))
+        for i in 0u64..2 { s.body.limbs[s.body.link(f.arm[i])].want = turned(-1.4 * side(i)) }
+        s.body.tie(a, math.Vec3.ZERO, b, math.Vec3.Y.scale(0.05), 4000.0)
+        s.put(math.Vec3.ZERO, 0.0)
+        for _ in 0u64..720 { s.tick() { _x, _z => 0.0 } }
+        let (goal, _) = s.body.spot(b, math.Vec3.Y.scale(0.05))
+        let off = s.body.limbs[a].at.distance(goal)
+        std.sys.Stdio.write_out("off by $off\n")?
+        assert !s.fallen
+        assert off < 0.02
+    }
+}
+
+test "a drawn move with its arms in the belly comes back with them outside, and a clear one as it was" {
+    provide { std.sys.Host } {
+        let m = model.read(std.sys.Fs.read(MANNEQUINS[0])?)?
+        let f = Frame.of(m, Names {})?
+        let k = Bulk.of(m)?
+        // the arms hang, and in the middle of the loop the forearms go right through the belly
+        let tracks: Vec<model.Track> = []
+        for i in 0u64..2 {
+            let up = f.turn[f.up[f.arm[i]]]
+            let hangs = up.conjugate().mul(math.Quat.from_rotation_z(-1.3 * side(i))).mul(f.turn[f.arm[i]])
+            tracks.push(model.Track { bone: f.arm[i], turns: [hangs], places: [], times: [0.0] })
+            let arm = f.turn[f.arm[i]]
+            let rest = arm.conjugate().mul(f.turn[f.fore[i]])
+            let folded = arm.conjugate().mul(math.Quat.from_rotation_z(-1.2 * side(i))).mul(f.turn[f.fore[i]])
+            tracks.push(model.Track { bone: f.fore[i], turns: [rest, folded, rest], places: [], times: [0.0, 0.5, 1.0] })
+        }
+        let v = model.Move { name: "through", seconds: 1.0, loops: true, hit: -1.0, tracks }
+        let (out, did) = k.keep_out(m, v)
+        std.sys.Stdio.write_out("was ${did.was}, is ${did.deep}, turned ${did.turned}\n")?
+        assert did.was > 0.05
+        assert did.deep < 0.006
+        // a loop ends where it began
+        for t in out.tracks { if t.turns.len() > 3 { assert t.turns[0].dot(t.turns[t.turns.len() - 1]).abs() > 0.99999 } }
+        let (again, same) = k.keep_out(m, out)
+        assert same.turned < 0.05
+        assert again.tracks.len() == out.tracks.len()
+    }
+}
+
+test "a big ball against somebody is felt by every part it touches, and by nothing from afar" {
+    provide { std.sys.Host } {
+        let m = model.read(std.sys.Fs.read(MANNEQUINS[0])?)?
+        let f = Frame.of(m, Names {})?
+        let s = person(m, f, Tramp {})?
+        s.body.solid(m, f, [f.arm[0], f.arm[1]], [])
+        s.put(math.Vec3.ZERO, 0.0)
+        for _ in 0u64..240 { s.tick() { _x, _z => 0.0 } }
+        let chest = s.body.limbs[s.body.link(f.chest)].at
+        let felt = s.body.feels(chest.add(math.Vec3.Z.scale(0.35)), 0.4)
+        assert felt.len() >= 3
+        for i in 0..felt.len() {
+            let (deep, n, _) = felt[i]
+            assert deep > 0.0
+            assert (n.length() - 1.0).abs() < 0.001
+            for k in 0..i { assert felt[k].2 != felt[i].2 }
+        }
+        assert s.body.feels(chest.add(math.Vec3.Z.scale(3.0)), 0.4).len() == 0
+    }
+}
+
+test "a foot that knows its own skin doesn't sink into the ground, however it is tipped" {
+    provide { std.sys.Host } {
+        let m = model.read(std.sys.Fs.read(MANNEQUINS[0])?)?
+        let f = Frame.of(m, Names {})?
+        let deep = [0.0f32; 2]
+        for k in 0u64..2 {
+            // up on the toes behind, down on the heel in front
+            let steep = Tread { takes: 0.4, both: 0.25, lift: 0.05, tip: -0.7, lands: 0.5 }
+            let s = person(m, f, Tramp { left: steep, right: steep })?
+            if k == 1 { s.shod(m) }
+            s.put(math.Vec3.ZERO, 0.0)
+            s.wish = Wish { go: math.Vec3.Z.scale(1.1) }
+            let now: Vec<model.Stand> = []
+            for i in 0u64..240 {
+                s.step(1.0 / 60.0) { _x, _z => 0.0 }
+                if i % 3 != 0 { continue }
+                s.pose(mut now)
+                for e in 0u64..2 {
+                    let low = 1.0f32
+                    let stands: Vec<model.Stand> = [f.joint(now, bone) for bone in 0..f.bones]
+                    for p in m.parts {
+                        if !p.bends { continue }
+                        for n in 0..p.points.len() / model.POINT {
+                            let c = n * model.POINT
+                            let at = math.Vec3.new(real(p.points, c), real(p.points, c + 4), real(p.points, c + 8))
+                            // the soles are below the ankle at rest
+                            if at.y > 0.05 || (at.x > 0.0) != (e == 0) { continue }
+                            let y = 0.0f32
+                            for w in 0u64..4 {
+                                let bone = p.points[c + 32 + w].to_u64()
+                                y += (stands[bone].at.y + stands[bone].turn.mul(f.turn[bone].conjugate()).mul_vec3(at.sub(f.at[bone])).y) * p.points[c + 36 + w].to_f32() / 255.0
+                            }
+                            low = low.min(y)
+                        }
+                    }
+                    deep[k] = deep[k].max(-low)
+                }
+            }
+            assert !s.fallen
+        }
+        std.sys.Stdio.write_out("without its sole ${deep[0]} in the ground, with it ${deep[1]}\n")?
+        assert deep[1] < 0.002 && deep[1] < deep[0]
+    }
+}
+
+test "a link that is held from wringing swings as before and hardly turns about its long way" {
+    provide { std.sys.Host } {
+        let m = model.read(std.sys.Fs.read(MANNEQUINS[0])?)?
+        let f = Frame.of(m, Names {})?
+        let (wrung, swung_) = ([0.0f32; 2], [0.0f32; 2])
+        for k in 0u64..2 {
+            let s = person(m, f, Tramp {})?
+            let n = s.body.link(f.hand[0])
+            let long = math.Vec3.X
+            s.body.limbs[n].long = long
+            s.body.limbs[n].muscle = Muscle { quick: 3.0, damp: 1.0, holds: 1.0 }
+            if k == 1 { s.body.limbs[n].wrings = 15.0 }
+            s.put(math.Vec3.ZERO, 0.0)
+            let strong = 8.0 * s.body.limbs[n].heft
+            for _ in 0u64..480 {
+                let turn = s.body.limbs[n].turn
+                s.body.twist(n, turn.mul_vec3(long.scale(strong).add(math.Vec3.Y.scale(0.5 * strong))))
+                s.tick() { _x, _z => 0.0 }
+            }
+            let q = s.body.limbs[s.body.limbs[n].up].turn.mul(s.body.limbs[n].want).conjugate().mul(s.body.limbs[n].turn)
+            wrung[k] = (2.0 * std.f32.atan2(q.x, q.w)).abs()
+            swung_[k] = q.mul_vec3(long).distance(long)
+        }
+        std.sys.Stdio.write_out("wrung ${wrung[0]} and ${wrung[1]}, swung ${swung_[0]} and ${swung_[1]}\n")?
+        assert wrung[0] > 0.5 && wrung[1] < 0.06
+        assert swung_[1] > 0.3
+    }
+}
+
+test "a wrist with a hard end stays in line with the forearm when the hand hits something" {
+    provide { std.sys.Host } {
+        let m = model.read(std.sys.Fs.read(MANNEQUINS[0])?)?
+        let f = Frame.of(m, Names {})?
+        let bent = [0.0f32; 2]
+        for k in 0u64..2 {
+            let s = person(m, f, Tramp {})?
+            let n = s.body.link(f.hand[0])
+            s.body.limbs[n].long = math.Vec3.X
+            s.body.range(n, math.Vec3.X, 0.12)
+            if k == 1 { s.body.limbs[n].ends = 400.0 }
+            s.put(math.Vec3.ZERO, 0.0)
+            // 600 N on the fingers for a twentieth of a second
+            for _ in 0u64..12 {
+                let (at, _) = s.body.spot(n, math.Vec3.X.scale(0.09))
+                s.body.push(n, math.Vec3.Z.scale(-600.0), at)
+                s.tick() { _x, _z => 0.0 }
+                let up = s.body.limbs[s.body.limbs[n].up].turn
+                bent[k] = bent[k].max(spun(math.Quat.from_rotation_arc(up.mul_vec3(math.Vec3.X), s.body.limbs[n].turn.mul_vec3(math.Vec3.X))).length())
+            }
+            assert !s.fallen
+        }
+        std.sys.Stdio.write_out("bent ${bent[0]} and ${bent[1]}\n")?
+        assert bent[0] > 0.5 && bent[1] < 0.25
+    }
+}

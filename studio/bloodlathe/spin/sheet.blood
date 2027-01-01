@@ -1,0 +1,205 @@
+/// Reads the sheet: four sides across and two down, or two across and two down. Each side becomes an exact outline and a map of its light.
+namespace spin
+
+/// One drawn side. d: how far each dot lies from the outline, in dots, minus inside. light: 0 to 1.
+/// quiet: dots round an eye that belongs to another side, see `eyes_owned`; empty if there are none.
+/// bare: dots that are no skin at all, see `cut_off`; empty if there are none.
+/// last: those dots paint only what no other side sees, see --temples. folded: they are healed with what lies round about, turned over their rim, so that scales go on where an eye was drawn.
+pub struct View { pub w: u64, pub h: u64, pub d: Vec<f32>, pub light: Vec<f32>, pub quiet: Vec<bool> = [], pub bare: Vec<bool> = [], pub last: bool = false, pub folded: bool = false }
+
+pub struct Unreadable { pub why: str }
+
+/// The highest row on which something is drawn.
+pub fn View.top(v: View) -> u64 {
+    for i in 0..v.d.len() { if v.d[i] < 0.0 { return i / v.w } }
+    v.h
+}
+
+/// Without bites and holes up to twice `wide` across, and each row filled from rim to rim: for a smooth piece of glass, whose light parts look like backdrop.
+pub fn View.closed(mut v: View, wide: f32) {
+    let fat = distances([if x < wide { 1.0f32 } else { 0.0 } for x in v.d], v.w, v.h)
+    let on = [if x < -wide { 1.0f32 } else { 0.0 } for x in fat]
+    for y in 0..v.h {
+        let (first, last) = (v.w, 0u64)
+        for x in 0..v.w { if on[y * v.w + x] > 0.5 || v.d[y * v.w + x] < 0.0 { if first == v.w { first = x }; last = x } }
+        for x in 0..v.w { on[y * v.w + x] = if first <= x && x <= last { 1.0 } else { 0.0 } }
+    }
+    v.d = distances(on, v.w, v.h)
+}
+
+/// The drawing is grey and the backdrop is not. So what a dot has left of the backdrop's colour says how
+/// much of it is backdrop, however dark or bright the figure is there. No threshold on brightness anywhere.
+pub fn views_of(p: image.Image) -> Vec<View> fails { Unreadable } {
+    let wide = p.w.to_u64()
+    let high = p.h.to_u64()
+    let across: u64 = if wide > high * 3 / 2 { 4 } else { 2 }
+    if wide < 512 || wide * 50 < high * across * 24 || wide * 50 > high * across * 26 { fail Unreadable { why: "a sheet is twice as wide as high with eight sides, or square with four" } }
+    let w = wide / across
+    let h = high / 2
+    let out: Vec<View> = []
+    for k in 0..across * 2 {
+        let x0 = k % across * wide / across
+        let y0 = k / across * high / 2
+        // the backdrop: the mean of the cell's outermost columns
+        let back = math.Vec3.ZERO
+        for y in 0..h {
+            back = back.add(dot(p, x0 + 2, y0 + y)).add(dot(p, x0 + w - 3, y0 + y))
+        }
+        back = back.scale(0.5 / h.to_f32())
+        let hue = back.sub(grey(back))
+        let full = hue.dot(hue)
+        // a grey backdrop has no colour to tell it by: there, whatever is clearly brighter is the figure
+        let plain = full < 0.0008
+        if plain && back.x > 0.25 { fail Unreadable { why: "side ${k + 1}: the backdrop is grey and as bright as the figure. Order a coloured one, such as #384352" } }
+        let solid: Vec<f32> = Vec.with_capacity(w * h)
+        let light: Vec<f32> = Vec.with_capacity(w * h)
+        for y in 0..h {
+            for x in 0..w {
+                let c = dot(p, x0 + x, y0 + y)
+                let g = grey(c)
+                solid.push(if plain { std.f32.abs(g.x - back.x) / 0.05 } else { 1.0 - std.f32.min(c.sub(g).dot(hue) / full, at_most(c, back)) })
+                light.push(g.x)
+            }
+        }
+        if plain { without_pits(mut solid, light, back.x, w) }
+        without_specks(mut solid, w, 30)
+        let d = distances(solid, w, h)
+        out.push(View { w: w, h: h, d: move d, light: move light })
+    }
+    out
+}
+
+/// How much backdrop a dot can hold at all: what is left over has to be a colour, so no part of it may shine brighter than white. A lamp or a visor of bright cyan is no blue backdrop.
+priv fn at_most(c: math.Vec3, back: math.Vec3) -> f32 {
+    std.f32.min(std.f32.min((1.0 - c.x) / std.f32.max(1.0 - back.x, 0.05), (1.0 - c.y) / std.f32.max(1.0 - back.y, 0.05)), (1.0 - c.z) / std.f32.max(1.0 - back.z, 0.05))
+}
+
+priv fn dot(p: image.Image, x: u64, y: u64) -> math.Vec3 {
+    let i = (y * p.w.to_u64() + x) * 4
+    math.Vec3.new(p.pixels[i].to_f32() / 255.0, p.pixels[i + 1].to_f32() / 255.0, p.pixels[i + 2].to_f32() / 255.0)
+}
+
+priv fn grey(c: math.Vec3) -> math.Vec3 {
+    let g = (c.x + c.y + c.z) / 3.0
+    math.Vec3.new(g, g, g)
+}
+
+/// Clears every island smaller than `least` dots.
+priv fn without_specks(mut solid: Vec<f32>, w: u64, least: u64) {
+    let seen: Vec<bool> = Vec.filled(solid.len(), false)
+    for i in 0..solid.len() {
+        if seen[i] || solid[i] < 0.5 { continue }
+        let isle: Vec<u64> = [i]
+        seen[i] = true
+        let at: u64 = 0
+        while at < isle.len() {
+            let j = isle[at]
+            at += 1
+            let near: Vec<u64> = []
+            if j % w > 0 { near.push(j - 1) }
+            if j % w + 1 < w { near.push(j + 1) }
+            if j >= w { near.push(j - w) }
+            if j + w < solid.len() { near.push(j + w) }
+            for q in near {
+                if !seen[q] && solid[q] >= 0.5 {
+                    seen[q] = true
+                    isle.push(q)
+                }
+            }
+        }
+        if isle.len() < least { for j in isle { solid[j] = 0.0 } }
+    }
+}
+
+/// Dark spots inside the figure, such as an open mouth, are figure too. A real gap, as between arm and side,
+/// shows the backdrop itself: even, and exactly as bright.
+priv fn without_pits(mut solid: Vec<f32>, light: Vec<f32>, back: f32, w: u64) {
+    let seen: Vec<bool> = Vec.filled(solid.len(), false)
+    for i in 0..solid.len() {
+        if seen[i] || solid[i] >= 0.5 { continue }
+        let pit: Vec<u64> = [i]
+        seen[i] = true
+        let at: u64 = 0
+        let alike: u64 = 0
+        while at < pit.len() {
+            let j = pit[at]
+            at += 1
+            if std.f32.abs(light[j] - back) < 0.012 { alike += 1 }
+            let near: Vec<u64> = []
+            if j % w > 0 { near.push(j - 1) }
+            if j % w + 1 < w { near.push(j + 1) }
+            if j >= w { near.push(j - w) }
+            if j + w < solid.len() { near.push(j + w) }
+            for q in near {
+                if !seen[q] && solid[q] < 0.5 {
+                    seen[q] = true
+                    pit.push(q)
+                }
+            }
+        }
+        if pit.len() < 60 || alike * 10 < pit.len() * 7 { for j in pit { solid[j] = 1.0 } }
+    }
+}
+
+/// How far each dot lies from the outline, minus inside. Right at the edge the share of figure in the dot
+/// gives the place finer than one dot.
+pub fn distances(solid: Vec<f32>, w: u64, h: u64) -> Vec<f32> {
+    let to_out: Vec<f32> = []
+    let to_in: Vec<f32> = []
+    for s in solid {
+        to_out.push(if s < 0.5 { 0.0 } else { 1.0e9 })
+        to_in.push(if s < 0.5 { 1.0e9 } else { 0.0 })
+    }
+    let a = squares(squares(to_out, w, h), h, w)
+    let b = squares(squares(to_in, w, h), h, w)
+    let d: Vec<f32> = Vec.with_capacity(w * h)
+    for i in 0..solid.len() {
+        let far = if solid[i] < 0.5 { std.f32.sqrt(b[i]) - 0.5 } else { 0.5 - std.f32.sqrt(a[i]) }
+        d.push(if std.f32.abs(far) < 0.9 { 0.5 - std.f32.min(std.f32.max(solid[i], 0.0), 1.0) } else { far })
+    }
+    d
+}
+
+/// The least f[q] + (x - q)^2 along each row, laid down as a column for the second pass
+/// (Felzenszwalb and Huttenlocher's lower envelope of parabolas).
+priv fn squares(f: Vec<f32>, w: u64, h: u64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(f.len(), 0.0)
+    let site: Vec<u64> = Vec.filled(w, 0)
+    let start: Vec<f32> = Vec.filled(w, 0.0)
+    for y in 0..h {
+        let row = y * w
+        let last: u64 = 0
+        site[0] = 0
+        for q in 1..w {
+            let cut: f32 = 0.0
+            while true {
+                let p = site[last]
+                cut = 0.5 * ((q + p).to_f32() + (f[row + q] - f[row + p]) / (q - p).to_f32())
+                if last == 0 || cut > start[last] { break }
+                last -= 1
+            }
+            last += 1
+            site[last] = q
+            start[last] = cut
+        }
+        let k: u64 = 0
+        for x in 0..w {
+            while k < last && start[k + 1] <= x.to_f32() { k += 1 }
+            let away = x.to_f32() - site[k].to_f32()
+            out[x * h + y] = f[row + site[k]] + away * away
+        }
+    }
+    out
+}
+
+/// The map's value between dots. Beyond the edge: the edge's value.
+pub fn at(m: Vec<f32>, w: u64, h: u64, x: f32, y: f32) -> f32 {
+    let u = std.f32.min(std.f32.max(x, 0.0), w.to_f32() - 1.01)
+    let v = std.f32.min(std.f32.max(y, 0.0), h.to_f32() - 1.01)
+    let i = u.to_u64()
+    let j = v.to_u64()
+    let s = u - i.to_f32()
+    let t = v - j.to_f32()
+    let k = j * w + i
+    (m[k] * (1.0 - s) + m[k + 1] * s) * (1.0 - t) + (m[k + w] * (1.0 - s) + m[k + w + 1] * s) * t
+}

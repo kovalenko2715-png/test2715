@@ -1,0 +1,550 @@
+/// spin FILE.glb --check-skin verifies the maps and mapping in an export.
+/// spin FOLDER --prop reads measured panels and profiles from prop.json with surface.png and writes both GLBs.
+/// spin FOLDER [--tall METRES] [--hold SIDE] [--ordered] [--straight] [--unturned | --square] [--hand 11]
+///   In the folder: body.png, a sheet of eight sides, or four. Beside it, where there are any: head.png, hand.png and foot.png, the same creature's
+///   left hand and foot, larger. hand-right.png and foot-right.png, where the right one is another: drawn as if it were a left one, it is mirrored into place. Each may have two twins: NAME-normal.png, each dot coloured by the way the skin looks there, gives the true
+///   depth; NAME-paint.png, evenly lit, gives the colour. Out come body.glb, report.txt, and for each sheet NAME-beside.png,
+///   and eyes-close.png, the eyes from close by: look at that one first.
+///   Eyes are drawn as empty sockets of flat magenta #FF00FF, on the head sheet, or on the body's where there is no head sheet. Each gets a ball
+///   of its own, eye-left and eye-right, as eyes.json says. A sheet without sockets is refused, for its eyes would be painted on the skin.
+///   --look       only looks at the drawings, in seconds: which share of each sheet's sides fit no common shape, and which side spoils it. Ends with 2 if a head, a hand or a foot has more than 7 % left over. Say the other words as for shaping.
+///   --quick      a first look in a fifth of the time: larger cubes, and the finest of them left out. A head without sockets keeps its painted eyes.
+///   --no-eyes    this creature has none.
+///   --hold 2     side 2 (1 to 8) of the body takes no part. The finished body is then measured against it.
+///   --ordered    trust the ordered angles instead of working them out. Only to compare.
+///   --straight   the body is shaped by its four straight sides alone, for a sheet whose slanted sides are not turned as one body would. They are still painted from and measured, each from where it fits best.
+///   --unturned   a drawing is shifted and scaled to fit the others, never turned from its ordered angle.
+///   --square     front, sides and back are never turned, only the slanted ones. For a wide, even body: a small turn of its sides fits the outlines a little better, but puts an eye from the side beside the one from the front.
+///   --plates     a machine: size and place of its head are read from the pictures, not from the skins (placed.blood).
+///   --level      a body longer than it is wide, whose front was drawn larger than its side: brings all sides to one height, and whoever shows the eyes wider for its size owns them.
+///   --arms       on two legs with a tail held out: the small arm before the chest in the profile is set in left and right.
+///   --plain      a smooth piece without a twin, such as a tank of glass: its light and dark is paint, and presses no form into it.
+///   --temples    try it when a dark streak of brow or hair lies across a temple: what was healed round an eye then paints only what no other side sees. It helped the bald wizard; another man only got his streak on the other temple.
+///   --hand 11    a hand is this long from wrist to fingertip, in hundredths of the body's height. 11 is right for people, men and women. Without it the hand is as large as it fits best, often too small.
+namespace spin
+
+priv fn ms(from: u64) -> u64 { (std.perf.now_ns() - from) / 1000000 }
+
+priv fn degrees(x: f32) -> str { "${(x / DEGREE * 10.0 + 0.5).to_i64().to_f64() / 10.0}" }
+
+priv fn picture(file: str) -> image.Image needs { std.sys.Fs } fails { std.sys.IoError, model.Bad } {
+    image.decode(std.sys.Fs.read(file)?, image.Caps.default()) catch {
+        image.Error.PixelLimit { w, h } => fail model.Bad { why: "$file is too large, with $w x $h dots" },
+        _ => fail model.Bad { why: "$file is broken, or no ordinary PNG" },
+    }
+}
+
+priv fn if_there(file: str) -> Option<image.Image> needs { std.sys.Fs } fails { std.sys.IoError, model.Bad } { if std.sys.Fs.exists(file)? { .Some(picture(file)?) } else { .None } }
+
+/// A sheet or its twin, laid out anew if a figure of the sheet NAME runs over its cell.
+priv fn roomy(out: str, name: str, twin: str) -> Option<image.Image> needs { std.sys.Fs } fails { std.sys.IoError, model.Bad, image.Error } {
+    let .Some(sheet) = if_there("$out/$name.png")? else { return .None }
+    let cuts = cuts_of(sheet)
+    let of = sheet.w
+    let .Some(p) = if_there("$out/$name$twin.png")? else { return .None }
+    if cuts is .Some(c) { .Some(relaid(p, c, of)) } else { .Some(move p) }
+}
+
+/// The finished body as one of its sheets sees it.
+pub fn seen_from(m: shapes.Mesh, ups: Vec<math.Vec3>, s: Seat) -> (shapes.Mesh, Vec<math.Vec3>) {
+    let near = m.clone()
+    let ways = ups.clone()
+    for q in 0..near.at.len() {
+        near.at[q] = s.own(near.at[q])
+        ways[q] = s.own_way(ways[q])
+    }
+    (move near, move ways)
+}
+
+/// How far the front drawing reaches from its axis: to the body's left, the viewer's right, and to its right.
+pub fn tips_of(v: View, c: Cam) -> (f32, f32) {
+    let left: f32 = 0.0
+    let right: f32 = 0.0
+    for i in 0..v.d.len() {
+        if v.d[i] >= 0.0 { continue }
+        let x = ((i % v.w).to_f32() - c.cx) / c.s
+        left = std.f32.max(left, x)
+        right = std.f32.max(right, 0.0 - x)
+    }
+    (left, right)
+}
+
+/// How far the feet's middle lies beside the middle of the drawing's cell, x only. Under 3 % of the height it counts as none: gear is placed by the body as it was drawn.
+pub fn off_middle(at: Vec<math.Vec3>, high: f32) -> f32 {
+    let least: f32 = 1.0e9
+    let most: f32 = -1.0e9
+    for p in at {
+        if p.y > high * 0.08 { continue }
+        least = std.f32.min(least, p.x)
+        most = std.f32.max(most, p.x)
+    }
+    let mid = (least + most) * 0.5
+    if most > least && std.f32.abs(mid) > high * 0.03 { mid } else { 0.0 }
+}
+
+pub fn main() -> u8 {
+    // whatever goes wrong is said in words: uncaught, only the name of the failure is printed
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        try { command()? } catch {
+            model.Bad { why } => { std.sys.Stdio.eprintln("spin: $why"); 1u8 },
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("spin: can't read or write $path"); 1u8 },
+            std.json.Bad { at, field, expected, .. } => { std.sys.Stdio.eprintln("spin: the JSON isn't as it should be: at letter $at, in ${field ?? "the outermost list"}, it wants $expected"); 1u8 },
+            image.Error.PixelLimit { w, h } => { std.sys.Stdio.eprintln("spin: a picture of $w x $h dots is too large"); 1u8 },
+            image.Error.Malformed => { std.sys.Stdio.eprintln("spin: a picture is broken and can't be read"); 1u8 },
+            image.Error.Unsupported => { std.sys.Stdio.eprintln("spin: a picture is of a kind that can't be read: save it as an ordinary PNG"); 1u8 },
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("spin: a number or a word it was given can't be read: ${std.os.args()}"); 1u8 },
+        }
+    }
+}
+priv fn command() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, image.Error, std.json.Bad, model.Bad } {
+    let a = std.os.args()
+    if a.len() < 1 {
+        std.sys.Stdio.eprintln("spin FOLDER [--prop | --tall METRES] [--hold SIDE] [--ordered] [--straight] [--unturned | --square] [--hand 11] or spin FILE.glb --check-skin or spin prop.png --views")
+        return 1
+    }
+    if a.len()==2 && a[1]=="--check-skin" {
+        let m = model.read(std.sys.Fs.read(a[0])?)?
+        check_skin(m) catch {
+            model.Bad { why } => { std.sys.Stdio.eprintln(why); return 1 },
+            _ => { std.sys.Stdio.eprintln("Unreadable texture"); return 1 },
+        }
+        std.sys.Stdio.write_out("${m.parts.len()} textured parts, ${m.pictures.len()} embedded maps\n")?
+        return 0
+    }
+    if a.len()==2 && a[1]=="--views" { return try_views(a[0]) catch { Unreadable { why } => { std.sys.Stdio.write_out("$why   NOT GOOD\n")?; 2u8 }, _ => ? } }
+    if a.len()==2 && a[1]=="--prop" { return write_prop(a[0]) catch { Unreadable { why } => { std.sys.Stdio.eprintln(why); 1u8 }, _ => ? } }
+    if a.len() >= 5 && a[1] == "--finer" {
+        let sheet = picture(a[0])?
+        let views = views_of(sheet) catch { Unreadable { why } => { std.sys.Stdio.eprintln(why); return 1 } }
+        let like: Vec<Example> = []
+        for i in 0..(a.len() - 3) / 2 {
+            let p = picture(a[3 + i * 2])?
+            let seen = shown_in(p, views_of(p) catch { Unreadable { .. } => [] })
+            like.push(Example { p: move p, inside: move seen, times: std.num.parse_f64(a[4 + i * 2])?.to_f32() })
+        }
+        std.sys.Fs.write(a[2], image.png_encode(grown(sheet, views, like))?)?
+        return 0
+    }
+    let first = ""
+    let tall: f32 = 2.0
+    let hand: f32 = 0.0
+    let hold: u64 = 99
+    let trust = false
+    let blind = false
+    let straight = false
+    let square = false
+    let turns = true
+    let temples = false
+    let level = false
+    let plates = false
+    let beast = false
+    let arms = false
+    let plain = false
+    let only_look = false
+    let quick = false
+    let i: u64 = 1
+    while i < a.len() {
+        let word: view str = a[i]
+        if word == "--like" && i + 1 < a.len() { first = a[i + 1].clone() }
+        if word == "--ordered" { trust = true }
+        if word == "--no-eyes" { blind = true }
+        if word == "--straight" { straight = true }
+        if word == "--square" { square = true }
+        if word == "--temples" { temples = true }
+        if word == "--level" { level = true }
+        if word == "--plates" { plates = true }
+        if word == "--beast" { beast = true }
+        if word == "--arms" { arms = true }
+        if word == "--unturned" { turns = false }
+        if word == "--plain" { plain = true }
+        if word == "--look" { only_look = true }
+        if word == "--quick" { quick = true }
+        if word == "--tall" && i + 1 < a.len() { tall = std.num.parse_f64(a[i + 1])?.to_f32() }
+        if word == "--hand" && i + 1 < a.len() { hand = std.num.parse_f64(a[i + 1])?.to_f32() / 100.0 }
+        if word == "--hold" {
+            if i + 1 >= a.len() { return 1 }
+            let n = std.num.parse_f64(a[i + 1])?
+            if !(n >= 1.0 && n <= 8.0 && n == n.round()) { return 1 }
+            hold = n.to_u64() - 1
+        }
+        i += 1
+    }
+    let clock = std.perf.now_ns()
+    let out: view str = a[0]
+    let second = roomy(out, "body", "-normal")?
+    let slanted = second is .Some(_)
+    let .Some(drawn) = roomy(out, "body", "")? else { std.sys.Stdio.eprintln("no body.png"); return 1 }
+    let face = roomy(out, "head", "")?
+    let eyed = marked(if face is .Some(f) { f.clone() } else { drawn.clone() })
+    let dots: u64 = 0
+    for on in eyed { if on { dots += 1 } }
+    if dots < 12 && !blind && quick && !only_look {
+        // a first look is worth more than none
+        std.sys.Stdio.eprintln("no empty eye sockets: its eyes are only painted on. Drawn as openings of flat magenta #FF00FF it gets real ones")
+        blind = true
+    }
+    if dots < 12 && !blind {
+        std.sys.Stdio.eprintln("${if face is .Some(_) { "head.png" } else { "body.png" }}: no empty eye sockets. Draw every eye as an opening of flat magenta #FF00FF, or say --no-eyes")
+        return 1
+    }
+    if only_look {
+        let good = true
+        for name in ["body", "head", "hand", "hand-right", "foot", "foot-right"] {
+            let .Some(sheet) = roomy(out, name, "")? else { continue }
+            let main = name == "body"
+            let g = laid(sheet, 99, trust, main && straight, turns, square, level, main && plain) catch { Unreadable { why } => { std.sys.Stdio.write_out("$name.png: $why   NOT GOOD\n")?; good = false; continue } }
+            let line = "$name: ${share(g.after)} of its sides fit no common shape"
+            if !main && g.after > 0.05 {
+                let (k, left) = g.odd_one()
+                // the gold mech's head left 5.3 % and came out well, a bard's with 8.3 % did not
+                let far = g.after > 0.07
+                line.push(if far { ", at most 7   NOT GOOD: drawn again it would come out better" } else { ", a little much. Go on, and order it again only if it looks wrong when built" })
+                if left < g.after * 0.6 { line.push(". Side ${k + 1} spoils it, without it ${share(left)} is left") }
+                if far { good = false }
+            }
+            std.sys.Stdio.write_out("$line\n")?
+        }
+        return if good { 0 } else { 2 }
+    }
+    let whole = made(drawn, second, hold, trust, straight, turns, square, level, plain, quick, beast, arms) catch {
+        Unreadable { why } => {
+            std.sys.Stdio.eprintln("body.png: $why")
+            return 1
+        }
+    }
+    if beast && whole.views.len() == 8 { let rows = whole.one_tail(); if rows >= 3 { whole.text.push("a tail between its legs from the front, $rows rows high: none grows under the chest\n") } }
+    std.sys.Stdio.eprintln("body: ${whole.solid.nx} x ${whole.solid.ny} x ${whole.solid.nz}, ${ms(clock)} ms")
+    let text = whole.text.clone()
+    let high = whole.high
+    let views = whole.views.clone()
+    for v in mut views { if temples { v.last = true } }
+    let cams = whole.cams.clone()
+    let many = views.len()
+    let field = Whole { body: whole.solid.clone(), limbs: [] }
+    // a body drawn beside the middle of its cell reaches farther to one side than to the other
+    let tips = tips_of(views[0], cams[0])
+    let names: Vec<str> = []
+    for kind in [Kind.Head, Kind.Hand, Kind.Foot] {
+        let name = match kind { Kind.Head => "head", Kind.Hand => "hand", Kind.Foot => "foot" }
+        if roomy(out, name, "")? is .Some(sheet) {
+            let part = made(sheet, roomy(out, name, "-normal")?, 99, trust, false, turns, square, level, false, quick) catch {
+                Unreadable { why } => {
+                    std.sys.Stdio.eprintln("$name.png: $why")
+                    return 1
+                }
+                _ => ?
+            }
+            for v in mut part.views { if temples { v.last = true } }
+            if beast && kind == Kind.Head { let long = part.solid.scooped(part.views, part.cams); if long > 0.0 { text.push("head: its mouth stands open, the jaw is ${tenths(long / part.high * 100.0)} % of its height long\n") } }
+            if beast && kind == Kind.Head { let dots = cut_off(mut part.views, sheet); if dots > 0 { text.push("head: $dots dots of the flat face where its neck was cut aren't painted\n") } }
+            let shown: Option<Seat> = .None
+            if plates && kind == Kind.Head {
+                let l = laid_over(views[0], part.views[0])
+                text.push("head: laid over the body's front the pictures are ${share(l.alike)} alike\n")
+                if l.alike > 0.35 { shown = .Some(l.seat(cams[0], part.cams[0])) }
+            }
+            let on = if beast && kind == Kind.Head && many == 8 && part.views.len() == 8 { let (s, alike, sure) = beast_seat(whole, part, drawn, sheet); text.push("head: its profile laid over the body's is ${share(alike.max(0.0))} alike\n"); if sure || alike > 0.2 { Option.Some(s) } else { Option<Seat>.None } } else { Option<Seat>.None }
+            let (seat, off) = if on is .Some(s) { (s, 0.0f32) } else { seated(whole.solid, high, part, kind, false, hand, std.f32.min(whole.hi.x - 10.0, tips.0), shown) }
+            text.push("$name: drawn ${tenths(1.0 / seat.size)} times as large as on the body; there the two skins lie ${share(off)} of its height apart\n")
+            if kind == Kind.Hand { text.push("a hand is ${tenths(wrist(part.solid, part.high) * seat.size / high * 100.0)} % of the body's height from wrist to fingertip; people's are 11 %\n") }
+            text.push(part.text)
+            text.push("$name: seen from")
+            for c in part.cams { text.push(" ${degrees(c.yaw)}") }
+            text.push(" degrees\n")
+            if kind != Kind.Head {
+                let other = part.clone()
+                if roomy(out, "$name-right", "")? is .Some(second) {
+                    other = made(second, roomy(out, "$name-right", "-normal")?, 99, trust, false, turns, square, level, false, quick) catch {
+                        Unreadable { why } => {
+                            std.sys.Stdio.eprintln("$name-right.png: $why")
+                            return 1
+                        }
+                        _ => ?
+                    }
+                }
+                let (mirrored, far) = seated(whole.solid, high, other, kind, true, hand, std.f32.min(whole.hi.x - 10.0, tips.1))
+                text.push("$name-right: drawn ${tenths(1.0 / mirrored.size)} times as large as on the body; there the two skins lie ${share(far)} of its height apart\n")
+                field.limbs.push(Limb { kind: kind, made: move other, seat: mirrored })
+                names.push("$name-right")
+            }
+            if plates && kind == Kind.Head {
+                for r in masts_of(part.solid, part.views, part.cams, part.high, 0.028) { field.masts.push(Mast { top: seat.on(r.top), foot: seat.on(r.foot), wide: r.wide * seat.size }) }
+                // what the small drawing shows of the head's own aerials is not wanted a second time
+                for r in masts_of(whole.solid, views, cams, high, 0.014) {
+                    let own = seat.own(r.foot)
+                    if !part.views[0].covers(part.cams[0], own.x, own.y, part.high * 0.03) { field.masts.push(r) }
+                }
+                text.push("${field.masts.len()} rods set in\n")
+                std.sys.Stdio.eprintln("${field.masts.len()} rods")
+                for r in field.masts { text.push("rod: top ${share(r.top.y / high)} up, ${share(r.wide * 2.0 / high)} thick\n") }
+            }
+            let limb = Limb { kind: kind, made: move part, seat: seat, ahead: beast && kind == Kind.Head }
+            if limb.ahead { let gone = field.body.shed(limb); if gone > 0 { text.push("head: ${share(gone.to_f32() / field.body.v.len().to_f32())} of the room held horns or the like of the old head, and they went\n") } }
+            field.limbs.push(move limb)
+            names.push(name.clone())
+            std.sys.Stdio.eprintln("$name: ${ms(clock)} ms")
+        }
+    }
+    // a thing much wider than high would cost the quick one minutes at the grain of its height
+    let long = if quick { std.f32.max(high, std.f32.max(whole.hi.x - whole.lo.x, whole.hi.z - whole.lo.z)) } else { high }
+    let body = shapes.mesh_of(whole.solid, whole.lo, whole.hi, std.f32.max(long / 370.0, if quick { 1.2f32 } else { 0.8 }))
+    if field.limbs.len() > 0 {
+        let fine = high / if quick { 640.0f32 } else { 900.0 }
+        let lo = whole.lo
+        let hi = whole.hi
+        for l in field.limbs {
+            let (a, b) = l.block()
+            lo = lo.min(a)
+            hi = hi.max(b)
+        }
+        for r in field.masts { for p in [r.top, r.foot] { lo = lo.min(p.sub(math.Vec3.splat(r.wide + 4.0))); hi = hi.max(p.add(math.Vec3.splat(r.wide + 4.0))) } }
+        let (skin, holes) = shapes.mesh_sparse(field, lo, hi, fine, 1.5)
+        // where two forms flow into each other the distances are far from true: look at more of the room until the skin is closed
+        for loose in [3.0f32, 6.0, 12.0] {
+            if holes == 0 { break }
+            let (again, left) = shapes.mesh_sparse(field, lo, hi, fine, loose)
+            skin = move again
+            holes = left
+        }
+        if holes > 0 { text.push("$holes holes in the skin\n") }
+        body = move skin
+    }
+    // one creature is one piece
+    body = body.without_crumbs(0.05)
+    let ties = ties_of(body)
+    for _c in 0..2 { body.at = eased(eased(body.at, ties, 0.5), ties, -0.52) }
+    std.sys.Stdio.eprintln("skin: ${body.tri.len() / 3} triangles, ${ms(clock)} ms")
+    if !slanted && !plain {
+        let from: Vec<Cam> = []
+        for k in whole.use { from.push(cams[k]) }
+        body.at = carved(body, whole.alike, from, 1.0, high / 400.0)
+    }
+    if slanted {
+        let (mid, far) = crisped(mut body, whole, field.limbs, high / 400.0)
+        text.push("edges: the skin moved ${tenths(mid)} dots in the middle and ${tenths(far)} at most to look as the twins say\n")
+        std.sys.Stdio.eprintln("edges: ${ms(clock)} ms")
+    }
+    let ups = body.ups()
+    if hold < many {
+        let plain = match_of(shot(body, ups, cams[hold], views[hold].w, views[hold].h), views[hold])
+        let (c, best) = found(body, ups, views[hold], cams[hold])
+        cams[hold] = c
+        text.push("Side ${hold + 1} took no part. At its ordered angle it matches ${share(plain)}, at ${degrees(c.yaw)} degrees ${share(best)}.\n")
+    }
+    if straight {
+        for k in 0..many {
+            if k == hold || whole.use.contains(k) { continue }
+            let (c, _fit) = found(body, ups, views[k], cams[k], if turns { 1.0 } else { 0.0 })
+            cams[k] = c
+        }
+    }
+    let w = views[0].w
+    let h = views[0].h
+    let all = shots(body, ups, cams, w, h)
+    let board = Board.new(w * many, h * 3)
+    let sum: f32 = 0.0
+    for k in 0..many {
+        let m = match_of(all[k], views[k])
+        if k != hold { sum += m }
+        text.push("side ${k + 1}: ordered ${k * 360 / many}, used ${degrees(cams[k].yaw)} degrees, match ${share(m)}\n")
+        board.drawing(k * w, 0, views[k])
+        board.clay(k * w, h, all[k])
+        board.differs(k * w, h * 2, all[k], views[k])
+    }
+    text.push("mean match ${share(sum / (if hold < many { many - 1 } else { many }).to_f32())}\n")
+    std.sys.Fs.write("$out/body-beside.png", board.file()?)?
+    // its eight sides are small: what the finer drawing of the head shows of the same stuff is carried over
+    let sheet: Option<image.Image> = .None
+    let (few, order) = (body.at.len(), body.tri.clone())
+    let grew = false
+    let (wide, narrow): (Vec<math.Vec3>, Vec<math.Vec3>) = ([], [])
+    if roomy(out, "body", "-paint")? is .Some(paint) {
+        let like: Vec<Example> = []
+        for l in field.limbs {
+            if l.kind != Kind.Head || l.seat.size <= 0.0 { continue }
+            if roomy(out, "head", "-paint")? is .Some(near) { let own = eyes_healed(near, l.made.views); like.push(Example { inside: shown_in(own, l.made.views), p: move own, times: 1.0 / l.seat.size }) }
+        }
+        // and the picture it all began with, if it is large enough. Nobody knows how it stands there, so it counts as filling most of the height
+        if first.len() > 0 { if if_there(first)? is .Some(p) { like.push(Example { times: p.h.to_f32() * 0.85 / high, inside: shown_in(p, []), p: move p }) } }
+        let fine = grown(eyes_healed(paint, views), views, like)
+        std.sys.Stdio.eprintln("its paint is ${fine.w / paint.w} times as fine now, ${ms(clock)} ms")
+        if fine.w > paint.w {
+            grew = true
+            std.sys.Fs.write("$out/body-grown.png", image.png_encode(fine)?)?
+            if quick {
+                let all: Vec<bool> = Vec.filled(body.at.len(), true)
+                // the head's drawing looks twice as closely, so there only half as far round
+                let t = ties_of(body)
+                let near_by = at_large_of(body.ups(), t, 175)
+                wide = finer(shapes.Mesh { at: at_large_of(near_by, t, 525), tri: body.tri.clone() }, all.clone()).at.clone()
+                narrow = finer(shapes.Mesh { at: move near_by, tri: body.tri.clone() }, all.clone()).at.clone()
+                body = finer(body, all)
+            }
+        }
+        sheet = .Some(move fine)
+    }
+    // the head carries the finest paint: twice as many points as its form needs
+    for l in field.limbs {
+        if l.kind != Kind.Head || (grew && quick) { continue }
+        body = finer(body, [l.share(p) > 0.5 for p in body.at])
+    }
+    ups = body.ups()
+    let hollow: Vec<bool> = Vec.filled(body.at.len(), false)
+    let balls: Vec<shapes.Extra> = []
+    if dots >= 12 {
+        let seat = Seat { at: math.Vec3.ZERO, size: 1.0, x: math.Vec3.X, y: math.Vec3.Y, z: math.Vec3.Z }
+        let from = cams.clone()
+        let wide = w
+        let tall_of = h
+        for l in field.limbs {
+            if l.kind != Kind.Head { continue }
+            seat = l.seat
+            from = l.made.cams.clone()
+            wide = l.made.views[0].w
+            tall_of = l.made.views[0].h
+        }
+        let sheet = if face is .Some(f) { f.clone() } else { drawn.clone() }
+        let (near, ways) = seen_from(body, ups, seat)
+        let look = if std.sys.Fs.exists("$out/eyes.json")? { std.json.decode<Eye>(std.sys.Fs.read_text("$out/eyes.json")?)? } else { Eye {} }
+        let open = lidded(sheet, look)
+        if level {
+            let sides = views.clone()
+            for l in field.limbs { if l.kind == Kind.Head { sides = l.made.views.clone() } }
+            given_up(mut open, sheet.w.to_u64(), sides)
+            if paired_up(mut open, sheet, from, wide, tall_of) { text.push("One profile shows no socket: that eye is the other one, mirrored.\n") }
+        }
+        let seen = shots(near, ways, from, wide, tall_of)
+        let eyes = sockets_of(sheet, from, seen, open)
+        let part = room_made(mut open, sheet.w.to_u64(), from, eyes)
+        if part < 1.0 { eyes = sockets_of(sheet, from, seen, open); text.push("The sockets are too large for so slim a head: made ${share(part)} as wide.\n") }
+        // a person's pupil lies above the middle of the opening: 3.5 mm under the upper lid and 5.2 over the lower
+        if look.high > 0.0 { for e in mut eyes { e.lift = e.high * 0.1; e.at = e.at.add(math.Vec3.Y.scale(e.lift)) } }
+        let lids = near.at.clone()
+        hollow = hollowed(mut lids, sheet, from, wide, tall_of, eyes, open)
+        for i in 0..lids.len() { if lids[i] != near.at[i] { body.at[i] = seat.on(lids[i]) } }
+        ups = body.ups()
+        let (ball, hue) = if eyes.len() > 0 { eyeball(look, eyes[0].wide / eyes[0].size, eyes[0].high / eyes[0].size, eyes[0].lift / eyes[0].size) } else { eyeball(look) }
+        text.push("${eyes.len()} eyes")
+        let aside = off_middle(body.at, high)
+        let between: f32 = 0.0
+        for e in eyes { between += seat.on(e.at).x / eyes.len().to_f32() }
+        for e in eyes {
+            let right = math.Vec3.new(e.ahead.z, 0.0, -e.ahead.x)
+            let turned: Vec<math.Vec3> = [math.Quat.from_axis_angle(math.Vec3.Y, e.turn).mul_vec3(q) for q in ball.at]
+            let own: Vec<math.Vec3> = [seat.on(e.at.add(right.scale(q.x * e.size)).add(math.Vec3.Y.scale(q.y * e.size)).add(e.ahead.scale(q.z * e.size))) for q in turned]
+            let mid = seat.on(e.at)
+            text.push("; side ${e.side + 1}, ${tenths(e.size * seat.size / high * tall * 1000.0)} mm at ${(mid.x - aside) / high * tall} ${mid.y / high * tall} ${mid.z / high * tall}")
+            let name = if mid.x > between || (eyes.len() == 1 && mid.x > 0.0) { "eye-left" } else { "eye-right" }
+            for b in balls { if b.name == name { name = "$name-${balls.len()}" } }
+            balls.push(shapes.Extra { name: name, face: shapes.Mesh { at: own.clone(), tri: ball.tri.clone() }.ups(), at: move own, uv: Vec.filled(ball.at.len(), math.Vec2.ZERO), tint: hue.clone(), tri: ball.tri.clone(), rough: 0.12, made_of: "eye" })
+        }
+        text.push("\n")
+        if eyes.len() == 0 && !quick {
+            std.sys.Stdio.eprintln("the magenta sockets lie nowhere on the body")
+            return 1
+        }
+    }
+    ties = ties_of(body)
+    let tint: Vec<math.Vec3> = Vec.filled(body.at.len(), math.Vec3.splat(0.4))
+    let skin = Coat { c: [], sure: [], seen: [] }
+    if sheet is .Some(paint) { skin = coat_except(body, ups, cams, views, paint, high * 0.01, hold, move wide) }
+    for n in 0..field.limbs.len() {
+        let l: view Limb = field.limbs[n]
+        let name: view str = names[n]
+        let (near, ways) = seen_from(body, ups, l.seat)
+        let v: view View = l.made.views[0]
+        let own_sheet = l.seat.other && if_there("$out/$name.png")? is .Some(_)
+        if !l.seat.other || own_sheet {
+            let faces = shots(near, ways, l.made.cams, v.w, v.h)
+            let close = Board.new(v.w * l.made.views.len(), v.h * 2)
+            for k in 0..l.made.views.len() {
+                close.drawing(k * v.w, 0, l.made.views[k])
+                close.clay(k * v.w, v.h, faces[k])
+            }
+            std.sys.Fs.write("$out/$name-beside.png", close.file()?)?
+        }
+        let sheet = match l.kind { Kind.Head => "head", Kind.Hand => "hand", Kind.Foot => "foot" }
+        if own_sheet { sheet = names[n].clone() }
+        if roomy(out, sheet, "-paint")? is .Some(paint) {
+            if skin.c.len() > 0 {
+                let slow: Vec<math.Vec3> = []
+                if narrow.len() > 0 { slow = seen_from(body, narrow, l.seat).1 }
+                let own = coat_of(near, ways, l.made.cams, l.made.views, eyes_healed(paint, l.made.views), l.made.high * 0.02, move slow)
+                for q in 0..body.at.len() {
+                    let t = l.share(body.at[q])
+                    if t <= 0.0 { continue }
+                    // where only one of the two sees a point, that one counts
+                    let x = t * std.f32.min(own.sure[q] * 20.0, 1.0)
+                    let y = (1.0 - x) * std.f32.min(skin.sure[q] * 20.0, 1.0)
+                    if x + y > 0.0 { skin.c[q] = skin.c[q].scale(y / (x + y)).add(own.c[q].scale(x / (x + y))) }
+                    skin.sure[q] = std.f32.max(shapes.mix(skin.sure[q], own.sure[q], t), y * skin.sure[q])
+                }
+            }
+        }
+    }
+    if skin.c.len() > 0 {
+        if beast && many == 8 { for l in field.limbs {
+            if l.kind != Kind.Head || !l.ahead { continue }
+            let (lo, hi) = l.block()
+            let back = lo.z - (hi.z - lo.z) * 0.4
+            if roomy(out, "body", "-paint")? is .Some(paint) { std.sys.Stdio.eprintln("behind the head: ${skin.folded(body, cams, views, eyes_healed(paint, views), [p.z > back && p.y > lo.y for p in body.at])} points no side sees go on as the flank does") }
+        } }
+        skin.filled(ties)
+        if roomy(out, "body", "-paint")? is .Some(paint) {
+            let done = skin.topped(body, views, eyes_healed(paint, views))
+            std.sys.Stdio.eprintln("from above: $done of ${body.at.len()} points painted patch by patch, ${ms(clock)} ms")
+        }
+        tint = skin.c.clone()
+        for i in 0..tint.len() { if hollow[i] { tint[i] = math.Vec3.new(0.035, 0.006, 0.006) } }
+        // each sheet beside the painted body, eyes and all
+        for n in 0..field.limbs.len() {
+            let l: view Limb = field.limbs[n]
+            if l.kind != Kind.Head { continue }
+            let all = body.clone()
+            let hue = tint.clone()
+            for b in balls {
+                let first = all.at.len().to_u32()
+                for i in 0..b.at.len() {
+                    all.at.push(b.at[i])
+                    hue.push(b.tint[i])
+                }
+                for t in b.tri { all.tri.push(first + t) }
+            }
+            let (near, _ways) = seen_from(all, all.ups(), l.seat)
+            if balls.len() > 0 {
+                // the eyes from close by: on the whole sheet each is a few dots wide, and a stare goes unseen
+                let mid = math.Vec3.ZERO
+                for b in balls { mid = mid.add(l.seat.own(b.at[0]).scale(1.0 / balls.len().to_f32())) }
+                let far = l.made.views[0].h.to_f32() * 0.6
+                let near_by: Vec<Cam> = []
+                for turn in [0.0f32, 45.0, 90.0, 315.0] {
+                    let c = Cam { yaw: turn * DEGREE, cx: 0.0, cy: 0.0, s: 600.0 / far }
+                    let p = c.see(mid)
+                    near_by.push(Cam { yaw: c.yaw, cx: 300.0 - p.x, cy: 200.0 - p.y, s: c.s })
+                }
+                std.sys.Fs.write("$out/eyes-close.png", painted(near, hue, near_by, 600, 400).file()?)?
+            }
+            std.sys.Fs.write("$out/${names[n]}-painted.png", painted(near, hue, l.made.cams, l.made.views[0].w, l.made.views[0].h).file()?)?
+        }
+    }
+    std.sys.write_text("$out/report.txt", text)?
+    // metres, soles at the ground
+    let size = tall / (high - 4.0)
+    let aside = off_middle(body.at, high)
+    for b in 0..balls.len() { for i in 0..balls[b].at.len() { balls[b].at[i] = balls[b].at[i].sub(math.Vec3.X.scale(aside)).scale(size) } }
+    let at: Vec<math.Vec3> = []
+    for p in body.at { at.push(p.sub(math.Vec3.X.scale(aside)).scale(size)) }
+    // without the points that only hold paint: the thin model is made from this one, many times as fast
+    if std.sys.Fs.exists("$out/body-shape.glb")? { std.sys.Fs.remove("$out/body-shape.glb")? }
+    if grew {
+        let plain = shapes.Extra { name: "body", at: at[0..few].to_vec(), face: ups[0..few].to_vec(), uv: Vec.filled(few, math.Vec2.ZERO), tint: tint[0..few].to_vec(), tri: move order }
+        std.sys.Fs.write("$out/body-shape.glb", shapes.glb_with([], [plain])?)?
+    }
+    let uv: Vec<math.Vec2> = Vec.filled(at.len(), math.Vec2.new(0.0, 0.0))
+    let extras: Vec<shapes.Extra> = [shapes.Extra { name: "body", at: move at, face: move ups, uv: move uv, tint: move tint, tri: body.tri.clone() }]
+    for b in balls { extras.push(b.clone()) }
+    std.sys.Fs.write("$out/body.glb", shapes.glb_with([], extras)?)?
+    std.sys.Stdio.write_out(text)?
+    std.sys.Stdio.eprintln("written, done in ${ms(clock)} ms")
+    0
+}

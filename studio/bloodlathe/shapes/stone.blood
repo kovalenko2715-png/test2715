@@ -1,0 +1,130 @@
+/// A ringed standing cross, 2.3 m high. The knotwork is one formula, not a drawing.
+namespace shapes
+
+pub struct Stone { pub seed: u32 = 3 }
+
+const MID: f32 = 1.68
+
+/// Knotwork: two families of slanting lines that turn back at the edge of the panel. Where they cross,
+/// a cosine lifts the one and sinks the other by turns, so every band goes over, under, over, under.
+/// x and y from the panel's corner; s is the width of one mesh. Gives a height, 0 to 1.
+pub fn knot(x: f32, y: f32, s: f32, wide: f32, high: f32) -> f32 {
+    if x < 0.0 || y < 0.0 || x > wide || y > high { return 0.0 }
+    let edge = std.f32.min(std.f32.min(x, wide - x), std.f32.min(y, high - y))
+    let calm = ramp(0.0, s * 0.45, edge)
+    let turn = std.f32.cos(std.f32.PI * x / s) * calm
+    let a = band((x - y) / (2.0 * s), s) * (0.72 + 0.28 * turn)
+    let b = band((x + y) / (2.0 * s), s) * (0.72 - 0.28 * turn)
+    std.f32.max(a, b)
+}
+
+/// One band seen across: round, with a groove along its middle.
+priv fn band(u: f32, s: f32) -> f32 {
+    let d = std.f32.abs(u - std.f32.round(u)) * 2.0 * s * 0.7071
+    let w = s * 0.36
+    if d >= w { return 0.0 }
+    let t = d / w
+    std.f32.sqrt(1.0 - t * t * t * t) - 0.22 * ramp(0.3, 0.0, t)
+}
+
+/// How far the front stands out (or is cut in) at x, y. 0 is the untouched face, -1 the ground of a panel.
+pub fn carving(x: f32, y: f32) -> f32 {
+    // the shaft: four meshes wide
+    let s: f32 = 0.0575
+    let k = panel(x + 2.0 * s, y - 0.42, s, 4.0 * s, 15.0 * s)
+    // the arms
+    let r: f32 = 0.05
+    k = std.f32.min(k, panel(std.f32.abs(x) - 0.245, y - MID + r, r, 4.0 * r, 2.0 * r))
+    k = std.f32.min(k, panel(x + r, y - MID - 0.235, r, 2.0 * r, 5.0 * r))
+    let dx = x
+    let dy = y - MID
+    let far = std.f32.sqrt(dx * dx + dy * dy)
+    let round = std.f32.atan2(dy, dx) + std.f32.PI
+    // the ring: the same knot, bent round
+    if far > 0.29 && far < 0.41 && std.f32.abs(dx) > 0.12 && std.f32.abs(dy) > 0.12 {
+        let m: f32 = 0.035
+        k = std.f32.min(k, panel(far - 0.315, round * 22.0 * m * 2.0 / std.f32.TAU, m, 2.0 * m, 1000.0))
+    }
+    // the middle: three spirals round a boss
+    if far < 0.15 {
+        let arms = std.f32.sin(3.0 * round + 34.0 * std.f32.sqrt(far))
+        let disc = -1.0 + ramp(-0.35, 0.45, arms)
+        let out = ramp(0.135, 0.128, far)
+        k = std.f32.min(k, mix(0.0, disc, out))
+        k = std.f32.max(k, 3.4 * std.f32.sqrt(std.f32.max(0.0, 1.0 - far * far / 0.0030)) - 0.6 - 0.4 * ramp(0.05, 0.06, far))
+    }
+    k
+}
+
+/// A sunk panel with the knot standing in it, 0 outside of it.
+priv fn panel(x: f32, y: f32, s: f32, wide: f32, high: f32) -> f32 {
+    let rim: f32 = 0.009
+    let out = std.f32.max(std.f32.max(-x, x - wide), std.f32.max(-y, y - high))
+    if out > rim { return 0.0 }
+    let floor = -ramp(rim, rim * 0.4, out)
+    floor + knot(x, y, s, wide, high) * 0.95 * ramp(0.0, -0.001, out)
+}
+
+priv fn front(x: f32, y: f32) -> f32 {
+    let dy = y - MID
+    let shaft = box2(x, y - 1.25, mix(0.185, 0.115, ramp(0.2, 2.2, y)), 1.05)
+    let arm = box2(x, dy, 0.475, 0.082 + 0.28 * x * x)
+    let far = std.f32.sqrt(x * x + dy * dy)
+    let ring = std.f32.abs(far - 0.35) - 0.055
+    let head = box2(x, y - 2.12, 0.105 + 0.35 * std.f32.max(y - 1.95, 0.0), 0.17)
+    let d = std.f32.min(std.f32.min(shaft, arm), std.f32.min(ring, head))
+    // the four round bites where the arms meet
+    let bx = std.f32.abs(x) - 0.155
+    let by = std.f32.abs(dy) - 0.155
+    carve(d, std.f32.sqrt(bx * bx + by * by) - 0.062, 0.01)
+}
+
+priv fn Stone.at(f: Stone, p: math.Vec3, carved: bool) -> f32 {
+    // rain and frost: bend the whole a little, eat the edges, wash some of the carving out
+    let big = fbm(f.seed, p, 0.55, 2)
+    let fine = fbm(f.seed + 9, p, 0.11, 4)
+    let x = p.x + 0.012 * big
+    let y = p.y
+    let z = std.f32.abs(p.z + 0.02 * big)
+    let ring_only = ramp(0.16, 0.24, std.f32.min(std.f32.abs(x), std.f32.abs(y - MID))) * ramp(1.1, 1.25, y)
+    let thick = mix(0.105, 0.075, ramp(0.3, 2.2, y)) - 0.018 * ring_only
+    let flat = front(x, y)
+    let cut_in = if carved { carving(x, y) } else { 0.0 }
+    let worn = 0.62 + 0.5 * ramp(-0.35, 0.25, big + fine * 0.5)
+    let deep = z - thick - 0.0135 * cut_in * std.f32.min(worn, 1.0)
+    let body = both(flat, deep, 0.022)
+    let foot = both(box2(x, y - 0.13, 0.36 - 0.35 * y, 0.21), z - 0.27 + 0.33 * y, 0.05)
+    let step = both(box2(x, y - 0.02, 0.45, 0.08), z - 0.34, 0.05)
+    let d = std.f32.min(melt(body, foot, 0.02), step)
+    // a piece has broken off one arm
+    let cut = (x * 0.8 + (y - MID) * 0.6 - 0.415) + 0.05 * fine + 0.03 * big
+    d = both(d, cut, 0.012)
+    d + (if carved { 0.0065 * fine } else { 0.0 }) + 0.004 * big
+}
+
+impl Field for Stone {
+    fn dist(f: Stone, p: math.Vec3) -> f32 { f.at(p, true) }
+    fn form(f: Stone, p: math.Vec3) -> f32 { f.at(p, false) }
+
+    fn paint(f: Stone, p: math.Vec3, n: math.Vec3) -> Paint {
+        let big = fbm(f.seed + 20, p, 0.35, 3)
+        let fine = fbm(f.seed + 21, p, 0.03, 3)
+        let grain = fbm(f.seed + 22, p, 0.008, 2)
+        let c = v3(0.50, 0.485, 0.45).scale(1.0 + 0.22 * big + 0.16 * fine + 0.14 * grain)
+        // dirt stays in the cuts
+        let cut = if std.f32.abs(n.z) > 0.2 && p.y > 0.36 { ramp(-0.25, -0.95, carving(p.x, p.y)) } else { 0.0 }
+        c = c.lerp(v3(0.21, 0.19, 0.16), cut * 0.75)
+        // rain runs down dark
+        let run = ramp(0.05, 0.4, fbm(f.seed + 23, v3(p.x * 6.0, p.y * 0.7, p.z * 6.0), 0.5, 3))
+        c = c.scale(1.0 - 0.25 * run)
+        // lichen in round spots
+        let spots = noise.Noise { seed: f.seed + 24 }.worley3(p.x * 9.0, p.y * 9.0, p.z * 9.0)
+        let lichen = ramp(0.36, 0.26, spots.f1.value + 0.16 * fine) * ramp(0.0, 0.25, fbm(f.seed + 25, p, 0.4, 2))
+        c = c.lerp(v3(0.72, 0.70, 0.50), lichen * 0.8)
+        // moss where water stays: low down, on top of things, in the cuts
+        let wet = 0.75 * n.y + 0.55 * ramp(0.7, 0.0, p.y) + 0.35 * cut + 0.9 * fbm(f.seed + 26, p, 0.22, 4)
+        let moss = ramp(0.5, 0.78, wet)
+        c = c.lerp(v3(0.27, 0.34, 0.12).scale(1.0 + 0.5 * fine + 0.35 * grain), moss)
+        Paint { c: c, rough: 0.93 }
+    }
+}

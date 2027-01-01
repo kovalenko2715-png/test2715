@@ -1,0 +1,68 @@
+namespace spin
+
+/// A block 100 high whose front is a roof: two flats that meet in an upright ridge. wide: how round every edge is.
+priv struct Block { wide: f32 }
+
+impl shapes.Field for Block {
+    fn dist(f: Self, p: math.Vec3) -> f32 {
+        let sides = shapes.both(p.x.abs() - 40.0, (p.y - 50.0).abs() - 46.0, f.wide)
+        let roof = shapes.both((p.z + p.x - 30.0) * 0.7071, (p.z - p.x - 30.0) * 0.7071, f.wide)
+        shapes.both(shapes.both(sides, roof, f.wide), -30.0 - p.z, f.wide)
+    }
+    fn form(f: Self, p: math.Vec3) -> f32 { f.dist(p) }
+    fn paint(_f: Self, _p: math.Vec3, _n: math.Vec3) -> shapes.Paint { shapes.Paint { c: math.Vec3.splat(0.5) } }
+}
+
+/// What a sheet of four sides and its twin say about a field: its outlines, and how its skin looks.
+priv fn drawn_as<F: shapes.Field + std.Shareable>(f: F) -> Made needs { std.tasks.Tasks } {
+    let m = shapes.mesh_of(f, shapes.v3(-60.0, -6.0, -60.0), shapes.v3(60.0, 110.0, 60.0), 0.7)
+    let ups: Vec<math.Vec3> = [shapes.slope(f, p, 0.05) for p in m.at]
+    let cams: Vec<Cam> = [Cam { yaw: k.to_f32() * 90.0 * DEGREE, cx: 75.0, cy: 120.0 } for k in 0..4u64]
+    let views: Vec<View> = []
+    let looks: Vec<Vec<math.Vec3>> = []
+    for s in shots(m, ups, cams, 150, 150) {
+        views.push(View { w: 150, h: 150, d: [if n > EMPTY { -5.0f32 } else { 5.0 } for n in s.near], light: [] })
+        looks.push([n.normalize_or_zero() for n in s.face])
+    }
+    Made { solid: Solid { lo: math.Vec3.ZERO, step: 1.0, nx: 0, ny: 0, nz: 0, v: [] }, views: move views, alike: [], cams: move cams, use: [0, 1, 2, 3], lo: math.Vec3.ZERO, hi: math.Vec3.ZERO, high: 400.0, text: "", looks: move looks }
+}
+
+/// How far the skin's foremost point, half way up, lies behind the sharp ridge.
+priv fn blunt(m: shapes.Mesh) -> f32 {
+    let front: f32 = 0.0
+    for p in m.at { if (p.y - 50.0).abs() < 20.0 { front = front.max(p.z) } }
+    30.0 - front
+}
+
+test "an edge the solid rounded off gets hard again, and no triangle folds over" {
+    provide { std.tasks.PoolTasks } {
+        let m = shapes.mesh_of(Block { wide: 10.0 }, shapes.v3(-60.0, -6.0, -60.0), shapes.v3(60.0, 110.0, 60.0), 0.7)
+        let before = blunt(m)
+        let _far = crisped(mut m, drawn_as(Block { wide: 0.01 }), [], 0.25)
+        assert before > 2.0
+        assert blunt(m) < before * 0.6
+        let ups = m.ups()
+        let folded = 0u64
+        for t in 0..m.tri.len() / 3 {
+            let (a, b, c) = (m.tri[t * 3].to_u64(), m.tri[t * 3 + 1].to_u64(), m.tri[t * 3 + 2].to_u64())
+            if m.at[b].sub(m.at[a]).cross(m.at[c].sub(m.at[a])).dot(ups[a].add(ups[b]).add(ups[c])) <= 0.0 { folded += 1 }
+        }
+        assert folded == 0
+    }
+}
+
+test "what is drawn round stays round, and what no twin sees stays as it was" {
+    provide { std.tasks.PoolTasks } {
+        let soft = Block { wide: 14.0 }
+        let m = shapes.mesh_of(soft, shapes.v3(-60.0, -6.0, -60.0), shapes.v3(60.0, 110.0, 60.0), 0.7)
+        let _far = crisped(mut m, drawn_as(soft), [], 0.25)
+        let worst: f32 = 0.0
+        for p in m.at { worst = worst.max(soft.dist(p).abs()) }
+        assert worst < 0.3
+        let old = m.at.clone()
+        let blind = drawn_as(soft)
+        blind.looks = []
+        let _none = crisped(mut m, blind, [], 0.25)
+        assert m.at == old
+    }
+}

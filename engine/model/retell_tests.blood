@@ -1,0 +1,56 @@
+/// A move told anew in a finished file: the new numbers are read back, and nothing else changes.
+namespace model
+
+priv fn stick() -> Model {
+    let m = Model { bones: [], parts: [], materials: [], pictures: [], moves: [] }
+    m.bones.push(Bone { name: "root", up: .None, rest: Stand {}, undo: math.Mat4.IDENTITY })
+    m.bones.push(Bone { name: "tip", up: .Some(0), rest: Stand { at: math.Vec3.Y }, undo: math.Mat4.from_translation(math.Vec3.NEG_Y) })
+    for name in ["nod", "still"] {
+        let turns = Track { bone: 1, turns: [math.Quat.IDENTITY, math.Quat.from_rotation_x(0.5)], places: [], times: [0.0, 1.0] }
+        m.moves.push(Move { name: name.clone(), seconds: 1.0, loops: true, hit: 0.5, tracks: [move turns], path: [(0.0, math.Vec3.ZERO), (1.0, math.Vec3.new(0.0, 0.0, 2.5))] })
+    }
+    m
+}
+
+test "a retold move is read back, over the old numbers or behind them" {
+    let old = stick().write()?
+    let same = Track { bone: 1, turns: [math.Quat.from_rotation_x(0.25), math.Quat.IDENTITY], places: [], times: [0.0, 1.0] }
+    let more = Track { bone: 0, turns: [], places: [math.Vec3.ZERO, math.Vec3.X, math.Vec3.Z], times: [0.0, 0.5, 1.0] }
+    let file = retell(old, [(0, [move same, move more])])?
+    let m = read(file)?
+    assert m.moves.len() == 2 && m.bones.len() == 2
+    assert m.moves[0].name == "nod" && m.moves[0].loops && m.moves[0].hit == 0.5
+    assert m.moves[0].tracks.len() == 2
+    assert m.moves[0].path.len() == 2 && m.moves[0].path[1].0 == 1.0 && m.moves[0].path[1].1.z == 2.5
+    let now: Vec<Stand> = []
+    m.pose(0, 0.0, mut now)
+    assert now[1].turn.dot(math.Quat.from_rotation_x(0.25)) > 0.99999
+    m.pose(0, 0.5, mut now)
+    assert now[0].at.distance(math.Vec3.X) < 0.0001
+    // the other move is as it was
+    m.pose(1, 0.9999, mut now)
+    assert now[1].turn.dot(math.Quat.from_rotation_x(0.5)) > 0.99999
+}
+
+test "another clock takes the old track's place" {
+    let slow = Track { bone: 1, turns: [math.Quat.IDENTITY, math.Quat.IDENTITY, math.Quat.IDENTITY], places: [], times: [0.0, 0.5, 1.0] }
+    let m = read(retell(stick().write()?, [(1, [move slow])])?)?
+    assert m.moves[1].tracks.len() == 1 && m.moves[1].tracks[0].times.len() == 3
+}
+
+test "shares told as fractions become bytes that add up to 255" {
+    let bin: Vec<u8> = Vec.with_capacity(32)
+    bin.resize_u8(32, 0)
+    let given: Vec<f32> = [0.5, 0.3, 0.2, 0.0, 2.0, 1.0, 0.0, 0.0]
+    for i in 0u64..8 { bin.put_u32_le(i * 4, given[i].to_bits()) }
+    let points: Vec<u8> = Vec.with_capacity(2 * POINT)
+    points.resize_u8(2 * POINT, 0)
+    shares(mut points, bin, Run { from: 0, step: 16, count: 2, kind: 5126, per: 4 })
+    for i in 0u64..2 {
+        let all = 0u64
+        for k in 0u64..4 { all += points[i * POINT + 36 + k].to_u64() }
+        assert all == 255
+    }
+    assert points[36] >= 127 && points[36] <= 129 && points[39] == 0
+    assert points[POINT + 36] == 170 && points[POINT + 37] == 85
+}

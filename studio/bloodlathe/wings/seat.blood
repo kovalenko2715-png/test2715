@@ -1,0 +1,121 @@
+/// Where on a finished body the wings grow, how large they are, and how it carries itself in the air. All of it is read from the file: its bones and its skin.
+namespace wings
+
+/// lies: folded, they lie against its flanks. chest: the bone they hang on. mid: what the body turns round. size: beside the flyer of testing/limbs whose beat it gets. hinge, flank: of the left wing, in the resting body.
+struct Seat { person: bool, chest: u64, mid: math.Vec3, size: f32, hinge: math.Vec3, flank: math.Vec3, lies: bool = false }
+
+/// The resting body as one sees it: every point that hangs on the trunk, and every other, with the way it faces.
+/// back: every point but those of the head. A bull's hump may move with its neck and its rump with its tail, and both are its back all the same.
+struct Hull { trunk: Vec<math.Vec3>, back: Vec<math.Vec3>, at: Vec<math.Vec3>, face: Vec<math.Vec3> }
+
+fn load3(p: model.Part, i: u64, from: u64) -> math.Vec3 {
+    let k = i * model.POINT + from
+    v(std.f32.from_bits(std.bytes.load_u32_le(p.points, k)), std.f32.from_bits(std.bytes.load_u32_le(p.points, k + 4)), std.f32.from_bits(std.bytes.load_u32_le(p.points, k + 8)))
+}
+/// The bone a point hangs on most.
+fn holder(p: model.Part, i: u64) -> u64 {
+    if !p.bends { return p.on ?? 0 }
+    let best = 0u64
+    for k in 1u64..4 { if p.points[i * model.POINT + 36 + k] > p.points[i * model.POINT + 36 + best] { best = k } }
+    p.points[i * model.POINT + 32 + best].to_u64()
+}
+/// Every bone, in the model's own space.
+fn stands(m: model.Model, now: Vec<model.Stand>) -> Vec<model.Stand> {
+    let out: Vec<model.Stand> = []
+    for i in 0..now.len() {
+        let s = now[i]
+        out.push(match m.bones[i].up { .Some(u) => model.Stand { turn: out[u].turn.mul(s.turn), at: out[u].at.add(out[u].turn.mul_vec3(s.at)) }, .None => s })
+    }
+    out
+}
+fn resting(m: model.Model) -> Vec<model.Stand> { [b.rest for b in m.bones] }
+/// The skin of some parts, bent as the bones stand.
+fn skinned(m: model.Model, now: Vec<model.Stand>, wings_: bool, each: (u64, u64, math.Vec3, math.Vec3) -> ()) {
+    let (at, skin): (Vec<math.Mat4>, Vec<math.Mat4>) = ([], [])
+    m.stand(now, mut at, mut skin)
+    for k in 0..m.parts.len() {
+        let p: view model.Part = m.parts[k]
+        if p.name.starts_with("wing-") != wings_ { continue }
+        let still = match p.on { .Some(b) => at[b].mul(p.lies), .None => p.lies }
+        for i in 0..p.points.len() / model.POINT {
+            let (q, n) = (load3(p, i, 0), load3(p, i, 12))
+            if !p.bends { each(k, i, still.transform_point3(q), still.transform_vector3(n)); continue }
+            let (a, f) = (math.Vec3.ZERO, math.Vec3.ZERO)
+            for c in 0u64..4 {
+                let w = p.points[i * model.POINT + 36 + c].to_f32() / 255.0
+                if w == 0.0 { continue }
+                let t = skin[p.points[i * model.POINT + 32 + c].to_u64()]
+                a = a.add(t.transform_point3(q).scale(w))
+                f = f.add(t.transform_vector3(n).scale(w))
+            }
+            each(k, i, a, f)
+        }
+    }
+}
+fn on_trunk(m: model.Model) -> Vec<bool> {
+    [["pelvis", "spine_01", "spine_02", "spine_03", "clavicle_l", "clavicle_r", "Hips", "Chest", "Body", "Back", "Torso", "Torso2", "Torso3", "BackShoulder.L", "BackShoulder.R", "FrontShoulder.L", "FrontShoulder.R"].to_vec().find_index({ n => n == b.name }) is .Some(_) for b in m.bones]
+}
+fn hull(m: model.Model) -> Hull {
+    let trunk = on_trunk(m)
+    let head: Vec<bool> = [b.name.contains("Head") || b.name.contains("Ear") || b.name.contains("Jaw") || b.name.contains("Horn") for b in m.bones]
+    let h = Hull { trunk: [], back: [], at: [], face: [] }
+    skinned(m, resting(m), false, { k, i, p, n =>
+        let on = holder(m.parts[k], i)
+        if trunk[on] { h.trunk.push(p) }
+        if !head[on] { h.back.push(p) }
+        h.at.push(p)
+        h.face.push(n.normalize_or_zero())
+    })
+    h
+}
+
+/// The outermost spot of the trunk near a line: the rearmost of a person's back, the highest of a beast's.
+fn Hull.out(h: Hull, person: bool, x: f32, along: f32, near: f32, all: bool = false) -> Option<f32> {
+    let best: Option<f32> = .None
+    for p in (if all { h.back.clone() } else { h.trunk.clone() }) {
+        let (a, far) = if person { (p.y, -p.z) } else { (p.z, p.y) }
+        if (p.x.abs() - x).abs() > near || (a - along).abs() > near { continue }
+        best = .Some(far.max(best ?? far))
+    }
+    best
+}
+fn seat(m: model.Model, h: Hull, size: f32) -> Seat fails { model.Bad } {
+    let at = stands(m, resting(m))
+    if m.bone("spine_03") is .Some(chest) {
+        let (.Some(head), .Some(arm), .Some(hip)) = (m.bone("Head"), m.bone("upperarm_l"), m.bone("pelvis")) else { fail model.Bad { why: "it has a spine, but no Head, upperarm_l or pelvis" } }
+        // the angel knight's head sits at 1.667 metres, and his wings a little above the middle between chest and shoulders
+        let u = at[head].at.y / 1.667
+        let y = at[chest].at.y + 0.6 * (at[arm].at.y - at[chest].at.y)
+        let low = at[hip].at.y + 0.06 * u
+        let back = h.out(true, 0.09 * u, y, 0.05 * u) ?? 0.16 * u - at[chest].at.z
+        let loin = h.out(true, 0.09 * u, low, 0.05 * u) ?? back
+        return Seat { person: true, chest, mid: v(0.0, at[chest].at.y - 0.1 * u, at[chest].at.z), size: u * size, hinge: v(0.09 * u, y, 0.03 * u - back), flank: v(0.10 * u, low, 0.03 * u - loin) }
+    }
+    if m.bone("Torso2") is .Some(chest) && m.bone("Back") is .Some(hips) {
+        // an animal on the free bones: slimmer than a hydra, so the wings grow where its own back begins to slope, over the forelegs
+        let mid = at[chest].at.add(at[hips].at).scale(0.5)
+        let (front, long) = (at[m.bone("FrontUpperLeg.L") ?? chest].at.z, at[chest].at.z - at[hips].at.z)
+        let u = at[chest].at.y / 1.051
+        let wide: f32 = 0.0
+        for p in h.trunk { if (p.z - at[chest].at.z).abs() < 0.15 * u && p.y > at[chest].at.y { wide = wide.max(p.x.abs()) } }
+        let (x, z, back) = (wide * 0.5, at[chest].at.z + (front - at[chest].at.z) * 0.3, at[hips].at.z - 0.1 * long)
+        let high = h.out(false, x, z, 0.08 * u, true) ?? mid.y + 0.3 * u
+        let rump = h.out(false, x, back, 0.08 * u, true) ?? high
+        // a griffin of 1.6 metres at the back spans 7 and a half
+        return Seat { person: false, chest, mid, size: u * size * 0.24, hinge: v(x, high - 0.05 * u, z), flank: v(wide * 0.8, rump - 0.10 * u, back), lies: true }
+    }
+    let (.Some(chest), .Some(hips)) = (m.bone("Chest"), m.bone("Hips")) else { fail model.Bad { why: "it has neither a person's spine_03 nor a beast's Chest and Hips: no wings for this body yet" } }
+    let u = at[chest].at.y / 1.051
+    let mid = at[chest].at.add(at[hips].at).scale(0.5)
+    let (z, back) = (mid.z + 0.45 * u, mid.z - 0.75 * u)
+    let high = h.out(false, 0.38 * u, z, 0.12 * u) ?? mid.y + 0.5 * u
+    let rump = h.out(false, 0.38 * u, back, 0.12 * u) ?? high
+    Seat { person: false, chest, mid, size: u * size, hinge: v(0.38 * u, high - 0.06 * u, z), flank: v(0.38 * u, rump - 0.06 * u, back) }
+}
+
+/// Is a spot deep in the body? The nearest point of its skin says so.
+fn Hull.holds(h: Hull, p: math.Vec3, deep: f32) -> bool {
+    let (best, k) = (1.0e9f32, 0u64)
+    for i in 0..h.at.len() { let d = h.at[i].sub(p); let l = d.dot(d); if l < best { best = l; k = i } }
+    p.sub(h.at[k]).dot(h.face[k]) < -deep
+}

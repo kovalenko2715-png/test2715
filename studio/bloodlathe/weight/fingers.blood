@@ -1,0 +1,112 @@
+/// Finds the fingers of a hand from its skin alone. Seen from the wrist every fingertip is a summit, and the web between two fingers is the pass between them.
+namespace weight
+
+/// One summit: the point furthest out, and how far out the pass to its higher neighbour lies.
+priv struct Summit { tip: u64, pass: f64 }
+
+/// Each finger as four places: knuckle, middle joint, last joint, tip. The thumb first, then from the index on. Empty when there is no thumb with two fingers beside it.
+/// tip: the furthest point of the arm. reach: how far the wrist is from it along the skin. wrist: the ring there.
+pub fn Skin.fingers(s: Skin, tip: u64, reach: f64, wrist: Ring) -> Vec<Vec<sinew.V>> {
+    let n = s.at.len()
+    let out = s.walk([tip.to_u32()])
+    // all that hangs together with the tip and isn't cut off at the wrist. A thumb's tip may well be further from the longest finger's than the wrist is
+    let near = wrist.long / std.f64.TAU * 1.9
+    let hand: Vec<bool> = Vec.filled(n, false)
+    let start: Vec<u32> = []
+    let edge: Vec<u64> = [tip]
+    hand[tip] = true
+    while edge.len() > 0 {
+        let i = edge.pop() ?? tip
+        for e in s.first[i]..s.first[i + 1] {
+            let j = s.next[e].to_u64()
+            if out[i] < reach && out[j] >= reach && s.at[j].sub(wrist.mid).long() < near { start.push(i.to_u32()); continue }
+            if !hand[j] { hand[j] = true; edge.push(j) }
+        }
+    }
+    if start.is_empty() { return [] }
+    let far = s.walk(start)
+    let most: f64 = 0.0
+    for i in 0..n { if hand[i] { most = most.max(far[i]) } }
+    // from the tips inwards, a sixteenth of a millimetre to a shelf on a man's hand; pieces that meet become one, and the lower summit ends there
+    let fine = most / 3000.0
+    let shelves: Vec<Vec<u32>> = [[] for _i in 0..3001]
+    for i in 0..n { if hand[i] { shelves[(far[i] / fine).to_u64().to_f64().min(3000.0).to_u64()].push(i.to_u32()) } }
+    let root: Vec<u32> = [i.to_u32() for i in 0..n]
+    let peak: Vec<u64> = [i for i in 0..n]
+    let met: Vec<bool> = Vec.filled(n, false)
+    let summits: Vec<Summit> = []
+    let first_pass: f64 = 0.0
+    for down in 0u64..3001 {
+        for p in shelves[3000 - down] {
+            let i = p.to_u64()
+            met[i] = true
+            for e in s.first[i]..s.first[i + 1] {
+                let j = s.next[e].to_u64()
+                if !met[j] { continue }
+                let (a, b) = (top(mut root, p).to_u64(), top(mut root, s.next[e]).to_u64())
+                if a == b { continue }
+                let (high, low) = if far[peak[a]] >= far[peak[b]] { (peak[a], peak[b]) } else { (peak[b], peak[a]) }
+                join(mut root, a.to_u32(), b.to_u32())
+                peak[top(mut root, p).to_u64()] = high
+                if far[low] - far[i] < 0.06 * most { continue }
+                summits.push(Summit { tip: low, pass: far[i] })
+                // the highest one of all ends where the first of the others joins it
+                first_pass = first_pass.max(far[i])
+            }
+        }
+    }
+    let best = tip
+    for i in 0..n { if hand[i] && far[i] > far[best] { best = i } }
+    if summits.len() < 2 || summits.len() > 4 { return [] }
+    summits.push(Summit { tip: best, pass: first_pass })
+    // the thumb's tip is the nearest to the wrist; the web behind a little finger can lie as far back as the thumb's
+    let thumb = 0u64
+    for k in 1..summits.len() { if s.at[summits[k].tip].sub(wrist.mid).long() < s.at[summits[thumb].tip].sub(wrist.mid).long() { thumb = k } }
+
+    let all: Vec<Vec<sinew.V>> = []
+    for k in 0..summits.len() {
+        let free = far[summits[k].tip] - summits[k].pass
+        let line = s.inwards(summits[k].tip, free / 20.0)
+        if line.len() < 16 { return [] }
+        let end = s.at[summits[k].tip]
+        if k == thumb {
+            let knuckle = along(line, 18.0)
+            all.push([mix(knuckle, wrist.mid, 0.7), knuckle, along(line, 8.5), end])
+        } else {
+            // the knuckle lies behind the web: on in the direction the finger comes from
+            let (a, b) = (along(line, 17.0), along(line, 13.0))
+            all.push([a.add(unit(a.sub(b)).scale(free * 0.45)), along(line, 13.2), along(line, 6.1), end])
+        }
+    }
+    // a coarse hand of few triangles gives joints that lie nowhere near it: then rather no fingers
+    let palm = s.at[tip].sub(wrist.mid).long()
+    for f in all { for q in f { if !(q.sub(wrist.mid).long() < palm * 1.15) { return [] } } }
+    // the others in a row, by how far their knuckles are from the thumb's
+    let row: Vec<Vec<sinew.V>> = [all[thumb].clone()]
+    let left: Vec<u64> = [k for k in 0..all.len() if k != thumb]
+    while left.len() > 0 {
+        let near = 0u64
+        for k in 1..left.len() { if all[left[k]][0].sub(all[thumb][1]).long() < all[left[near]][0].sub(all[thumb][1]).long() { near = k } }
+        row.push(all[left[near]].clone())
+        let gone = left[near]
+        left = [k for k in left if k != gone]
+    }
+    row
+}
+
+/// A finger from its tip inwards, 20 rings to its web.
+priv fn Skin.inwards(s: Skin, tip: u64, step: f64) -> Vec<Ring> {
+    let field = s.walk([tip.to_u32()])
+    let rings: Vec<Ring> = []
+    for k in 0u64..19 {
+        let here = s.rings(field, (k.to_f64() + 0.001).max(0.2) * step)
+        if here.is_empty() { break }
+        rings.push(here[if k < 3 { 0u64 } else { onward(here, rings[rings.len() - 1]) }])
+    }
+    rings
+}
+priv fn along(rings: Vec<Ring>, k: f64) -> sinew.V {
+    let i = k.min((rings.len() - 1).to_f64())
+    let a = i.min((rings.len() - 2).to_f64()).to_u64()
+    mix(rings[a].mid, rings[a + 1].mid, i - a.to_f64())
+}

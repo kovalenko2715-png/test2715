@@ -1,0 +1,352 @@
+/// Mends a finished move of any body with standing feet, whoever made it: the trunk goes where the ground can push it, the feet stay
+/// where they were, and the legs between follow with the smallest turn they need. Everything else rides along.
+namespace moves
+
+/// A foot: its bone, and the spots of its sole in the resting model's space. on: the bone that carries each spot, such as toes that bend; empty if the foot carries them all.
+pub struct Sole { pub bone: u64, pub spots: Vec<math.Vec3>, pub on: Vec<u64> = [] }
+/// Where spot `k` is. at: the bones seen upright.
+priv fn Sole.spot(f: Sole, k: u64, rest: [math.Mat4], at: [math.Mat4]) -> math.Vec3 {
+    let b = if f.on.is_empty() { f.bone } else { f.on[k] }
+    at[b].transform_point3(f.spots[k].sub(rest[b].w_axis.truncate()))
+}
+
+/// What came of it. short: metres the worst foot is away from where it was, because its leg can't reach, while it stands. moved, turned: the largest change of the trunk. No tracks: nothing better was found, and the move stays as it was.
+pub struct Mended { pub tracks: Vec<model.Track>, pub short: f32, pub moved: f64, pub turned: f64 }
+
+/// The trunk: the lowest bone every foot hangs from; and for each foot the bones that are its alone, from the top down to the foot.
+pub struct Legs { pub trunk: u64, pub chains: Vec<Vec<u64>> }
+
+pub fn legs_of(m: model.Model, feet: Vec<Sole>) -> Legs fails { Bad } {
+    if feet.is_empty() { fail Bad { why: "say which bones are its feet" } }
+    let over: Vec<u64> = Vec.filled(m.bones.len(), 0)
+    for f in feet { for b in line(m, f.bone) { over[b] += 1 } }
+    let trunk: Option<u64> = .None
+    for i in 0..over.len() { if over[i] == feet.len() && !feet.any({ f => f.bone == i }) { trunk = .Some(i) } }
+    let .Some(top) = trunk else { fail Bad { why: "its feet hang from no common bone" } }
+    let chains: Vec<Vec<u64>> = []
+    for f in feet {
+        let mine: Vec<u64> = []
+        for b in line(m, f.bone) { if over[b] == 1 && b != top { mine.push(b) } }
+        mine.reverse()
+        if mine.len() < 3 { fail Bad { why: "the leg of ${m.bones[f.bone].name} needs two bones above the foot that are its own" } }
+        chains.push(move mine)
+    }
+    Legs { trunk: top, chains: move chains }
+}
+/// A bone and all it hangs from, upwards.
+priv fn line(m: model.Model, bone: u64) -> Vec<u64> {
+    let out: Vec<u64> = [bone]
+    let next = m.bones[bone].up
+    loop {
+        let .Some(u) = next else { break }
+        out.push(u)
+        next = m.bones[u].up
+    }
+    out
+}
+
+/// Bones as they stand in the resting model.
+pub fn resting(m: model.Model) -> Vec<math.Mat4> {
+    let now: Vec<model.Stand> = [b.rest for b in m.bones]
+    let at: Vec<math.Mat4> = []
+    let skin: Vec<math.Mat4> = []
+    m.stand(now, mut at, mut skin)
+    at
+}
+
+/// The same bones with the turn they rest in taken out, so that in the resting model every one stands square to the world. Weights and soles
+/// are told in that frame, and a skeleton may rest as it likes.
+pub fn upright(at: [math.Mat4], rest: [math.Mat4]) -> Vec<math.Mat4> {
+    [at[i].mul(math.Mat4.from_quat(at_rest_turn(rest[i]).conjugate())) for i in 0..at.len()]
+}
+
+/// The spots of the soles that touch, nearer to the ground than 2 cm.
+priv fn standing(feet: Vec<Sole>, rest: [math.Mat4], at: [math.Mat4]) -> Vec<math.Vec2> {
+    let out: Vec<math.Vec2> = []
+    for f in feet {
+        for k in 0..f.spots.len() {
+            let q = f.spot(k, rest, at)
+            if q.y < 0.02 { out.push(math.Vec2.new(q.x, q.z)) }
+        }
+    }
+    out
+}
+
+/// What the law says of a move as it is, looked at `rate` times a second.
+pub fn hear(m: model.Model, which: u64, w: Weight, feet: Vec<Sole>, rate: f64) -> Asks {
+    let long = m.moves[which].seconds.to_f64()
+    let n = (long * rate + 0.5).to_u64()
+    if n < 5 { n = 5 }
+    let dt = long / n.to_f64()
+    let rest = resting(m)
+    let frames: Vec<Vec<math.Mat4>> = []
+    let stands: Vec<Vec<math.Vec2>> = []
+    for i in 0..n + 1 {
+        let now: Vec<model.Stand> = []
+        let at: Vec<math.Mat4> = []
+        let skin: Vec<math.Mat4> = []
+        held(m, which, (i.to_f64() * dt).to_f32(), mut now)
+        m.stand(now, mut at, mut skin)
+        let up = upright(at, rest)
+        stands.push(standing(feet, rest, up))
+        frames.push(move up)
+    }
+    w.asks(upright(rest, rest), frames, stands, dt, m.moves[which].loops)
+}
+/// The pose at a time. The very end of a loop stays the end, and doesn't jump back to the start.
+priv fn held(m: model.Model, which: u64, seconds: f32, mut now: Vec<model.Stand>) {
+    let end = m.moves[which].seconds
+    m.pose(which, if seconds >= end { std.f32.from_bits(end.to_bits() - 1) } else { seconds }, mut now)
+}
+
+/// The trunk and the legs of one picture, moved by `g`. Gives back how far the worst foot is short.
+priv fn give(m: model.Model, l: Legs, rest: [math.Mat4], mid: Triple, g: Give, mut now: Vec<model.Stand>, mut at: Vec<math.Mat4>, mut pulls: Vec<Pull>, standing: [bool]) -> f32 {
+    let skin: Vec<math.Mat4> = []
+    m.stand(now, mut at, mut skin)
+    let feet: Vec<math.Mat4> = [at[c[c.len() - 1]] for c in l.chains]
+    let turn = math.Quat.from_rotation_z(g.roll.to_f32()).mul(math.Quat.from_rotation_x(g.tip.to_f32()))
+    let c = math.Vec3.new(mid.x.to_f32(), mid.y.to_f32(), mid.z.to_f32())
+    let was = at[l.trunk].w_axis.truncate()
+    let to = c.add(turn.mul_vec3(was.sub(c))).add(math.Vec3.new(g.across.to_f32(), g.up.to_f32(), g.along.to_f32()))
+    let (over, from) = match m.bones[l.trunk].up {
+        .Some(u) => (faces(m, now, .Some(u)), at[u].w_axis.truncate()),
+        .None => (math.Quat.IDENTITY, math.Vec3.ZERO),
+    }
+    let own = over.mul(now[l.trunk].turn)
+    now[l.trunk] = model.Stand { at: over.conjugate().mul_vec3(to.sub(from)), turn: over.conjugate().mul(turn).mul(own).normalize_or_identity() }
+    m.stand(now, mut at, mut skin)
+    let short: f32 = 0.0
+    for k in 0..l.chains.len() {
+        let (off, top, lack) = follow(m, l.chains[k], rest, feet[k], mut now, at)
+        if !standing[k] { continue }
+        short = short.max(off)
+        if lack > -0.004 {
+            let way = feet[k].w_axis.truncate().sub(top).normalize_or_zero()
+            pulls.push(Pull { arm: wide(top.sub(to)).add(wide(turn.mul_vec3(was.sub(c)))), way: wide(way), lack: lack.to_f64() })
+        }
+    }
+    m.stand(now, mut at, mut skin)
+    short
+}
+/// How a bone is turned, seen from outside.
+priv fn faces(m: model.Model, now: Vec<model.Stand>, bone: Option<u64>) -> math.Quat {
+    let q = math.Quat.IDENTITY
+    let next = bone
+    loop {
+        let .Some(u) = next else { break }
+        q = now[u].turn.mul(q)
+        next = m.bones[u].up
+    }
+    q
+}
+
+/// One leg: the smallest turns of its joints that put the foot back. The top joint turns every way, those below it like hinges about
+/// the line that runs from side to side in the resting body, and only a little otherwise.
+priv fn follow(m: model.Model, chain: [u64], rest: [math.Mat4], foot: math.Mat4, mut now: Vec<model.Stand>, at: [math.Mat4]) -> (f32, math.Vec3, f32) {
+    let k = chain.len() - 1
+    let over = match m.bones[chain[0]].up {
+        .Some(u) => faces(m, now, .Some(u)),
+        .None => math.Quat.IDENTITY,
+    }
+    let top = at[chain[0]].w_axis.truncate()
+    let long: f32 = 0.0
+    for i in 1..k + 1 { long += now[chain[i]].at.length() }
+    let goal = foot.w_axis.truncate()
+    let way = goal.sub(top)
+    let want = if way.length() > long * 0.9995 { top.add(way.scale(long * 0.9995 / way.length())) } else { goal }
+    let old: Vec<math.Quat> = [now[b].turn for b in chain]
+    // each joint's three axes in its own frame, square to the resting body
+    let own_axis: Vec<math.Quat> = [at_rest_turn(rest[b]).conjugate() for b in chain]
+    let bent: Vec<math.Vec3> = Vec.filled(k, math.Vec3.ZERO)
+    let joints: Vec<math.Vec3> = Vec.filled(k + 1, math.Vec3.ZERO)
+    let turns: Vec<math.Quat> = Vec.filled(k, math.Quat.IDENTITY)
+    let error = math.Vec3.ZERO
+    for round in 0u64..13 {
+        let q = over
+        let p = top
+        for i in 0..k {
+            joints[i] = p
+            let a = bent[i].length()
+            let own = if a > 0.0000001 { old[i].mul(math.Quat.from_axis_angle(own_axis[i].mul_vec3(bent[i].scale(1.0 / a)), a)) } else { old[i] }
+            now[chain[i]].turn = own.normalize_or_identity()
+            q = q.mul(now[chain[i]].turn)
+            turns[i] = q
+            p = p.add(q.mul_vec3(now[chain[i + 1]].at))
+        }
+        joints[k] = p
+        error = want.sub(p)
+        if round == 12 { break }
+        // of all turns that reach, the smallest: how each joint moves the foot, and what each turn costs
+        let square = [Triple {}, Triple {}, Triple {}]
+        let goes = wide(error)
+        for i in 0..k {
+            for e in 0u64..3 {
+                let push = wide(turns[i].mul_vec3(own_axis[i].mul_vec3(axis(e))).cross(p.sub(joints[i])))
+                let cheap = ease(i, e)
+                goes = goes.add(push.scale(part(bent[i], e)))
+                square[0] = square[0].add(push.scale(push.x * cheap))
+                square[1] = square[1].add(push.scale(push.y * cheap))
+                square[2] = square[2].add(push.scale(push.z * cheap))
+            }
+        }
+        let soft = (long * long).to_f64() * 0.000001
+        let y = three([Triple { x: square[0].x + soft, ..square[0] }, Triple { y: square[1].y + soft, ..square[1] }, Triple { z: square[2].z + soft, ..square[2] }], goes)
+        for i in 0..k {
+            let next = [0.0f32, 0.0, 0.0]
+            for e in 0u64..3 {
+                let push = wide(turns[i].mul_vec3(own_axis[i].mul_vec3(axis(e))).cross(p.sub(joints[i])))
+                next[e] = (push.dot(y) * ease(i, e)).to_f32()
+            }
+            let step = math.Vec3.new(next[0], next[1], next[2]).sub(bent[i])
+            let size = step.length()
+            bent[i] = bent[i].add(if size > 0.4 { step.scale(0.4 / size) } else { step })
+        }
+    }
+    let q = over
+    for i in 0..k { q = q.mul(now[chain[i]].turn) }
+    let was = at_rest_turn(foot)
+    now[chain[k]].turn = q.conjugate().mul(was).normalize_or_identity()
+    (joints[k].distance(goal), top, way.length() - long * 0.9985)
+}
+priv fn axis(e: u64) -> math.Vec3 { if e == 0 { math.Vec3.X } else if e == 1 { math.Vec3.Y } else { math.Vec3.Z } }
+priv fn part(v: math.Vec3, e: u64) -> f64 { (if e == 0 { v.x } else if e == 1 { v.y } else { v.z }).to_f64() }
+priv fn ease(joint: u64, e: u64) -> f64 { if joint == 0 || e == 0 { 1.0 } else { 0.03 } }
+priv fn three(m: [Triple; 3], b: Triple) -> Triple {
+    let c = m[1].cross(m[2])
+    let det = m[0].dot(c)
+    if det.abs() < 1.0e-30 { return Triple {} }
+    // the table is the same mirrored, so its rows are its columns
+    Triple { x: b.dot(c) / det, y: b.dot(m[2].cross(m[0])) / det, z: b.dot(m[0].cross(m[1])) / det }
+}
+/// The turn in a place without scale.
+priv fn at_rest_turn(m: math.Mat4) -> math.Quat {
+    let x = m.x_axis.truncate()
+    let y = m.y_axis.truncate()
+    let z = m.z_axis.truncate()
+    let t = x.x + y.y + z.z
+    let q = if t > 0.0 { math.Quat.from_xyzw(y.z - z.y, z.x - x.z, x.y - y.x, 1.0 + t) }
+        else if x.x > y.y && x.x > z.z { math.Quat.from_xyzw(1.0 + x.x - y.y - z.z, x.y + y.x, z.x + x.z, y.z - z.y) }
+        else if y.y > z.z { math.Quat.from_xyzw(x.y + y.x, 1.0 - x.x + y.y - z.z, y.z + z.y, z.x - x.z) }
+        else { math.Quat.from_xyzw(z.x + x.z, y.z + z.y, 1.0 - x.x - y.y + z.z, x.y - y.x) }
+    q.normalize_or_identity()
+}
+
+/// The whole move as it is with these answers.
+priv fn tried(m: model.Model, l: Legs, w: Weight, rest: [math.Mat4], first: Asks, mids: Vec<Triple>, sum: Vec<Give>, poses: Vec<Vec<model.Stand>>, down: Vec<Vec<bool>>, stands: Vec<Vec<math.Vec2>>) -> Asks {
+    let frames: Vec<Vec<math.Mat4>> = []
+    let pulls: Vec<Vec<Pull>> = []
+    for i in 0..poses.len() {
+        let now = poses[i].clone()
+        let at: Vec<math.Mat4> = []
+        let mine: Vec<Pull> = []
+        give(m, l, rest, mids[i], sum[i], mut now, mut at, mut mine, down[i])
+        frames.push(upright(at, rest))
+        pulls.push(move mine)
+    }
+    let asks = w.asks(upright(rest, rest), frames, stands, first.dt, first.loops)
+    for i in 0..pulls.len() { asks.at[i].pulls = pulls[i].clone() }
+    asks
+}
+/// Which feet stand in a pose.
+priv fn touching(m: model.Model, rest: [math.Mat4], feet: Vec<Sole>, now: Vec<model.Stand>) -> Vec<bool> {
+    let at: Vec<math.Mat4> = []
+    let skin: Vec<math.Mat4> = []
+    m.stand(now, mut at, mut skin)
+    let up = upright(at, rest)
+    [!standing([Sole { bone: f.bone, spots: f.spots.clone(), on: f.on.clone() }], rest, up).is_empty() for f in feet]
+}
+
+/// rounds: how many steps are tried at most.
+pub fn mend(m: model.Model, which: u64, w: Weight, feet: Vec<Sole>, how: Leave, rounds: u64) -> Mended fails { Bad } {
+    let l = legs_of(m, feet)?
+    let first = hear(m, which, w, feet, 60.0)
+    let n = first.at.len()
+    let rest = resting(m)
+    let sum: Vec<Give> = Vec.filled(n, Give {})
+    let short: f32 = 0.0
+    let now: Vec<model.Stand> = []
+    let stands: Vec<Vec<math.Vec2>> = [q.stands.clone() for q in first.at]
+    let poses: Vec<Vec<model.Stand>> = []
+    for i in 0..n {
+        held(m, which, (i.to_f64() * first.dt).to_f32(), mut now)
+        poses.push(now.clone())
+    }
+    let feet_down: Vec<Vec<bool>> = [touching(m, rest, feet, poses[i]) for i in 0..n]
+    let mids: Vec<Triple> = [q.middle for q in first.at]
+    // a step is only taken if it brings the move nearer to the law; if not, a shorter one
+    let asks = tried(m, l, w, rest, first, mids, sum, poses, feet_down, stands)
+    let fault = asks.fault(how)
+    let more = asks.lawful(sum, how)
+    let k = 1.0f64
+    for _ in 0..rounds {
+        if k < 0.01 { break }
+        let next: Vec<Give> = [Give { up: sum[i].up + more[i].up * k, along: sum[i].along + more[i].along * k, tip: sum[i].tip + more[i].tip * k, across: sum[i].across + more[i].across * k, roll: sum[i].roll + more[i].roll * k } for i in 0..n]
+        let now_asks = tried(m, l, w, rest, first, mids, next, poses, feet_down, stands)
+        let left = now_asks.fault(how)
+        if left < fault {
+            sum = move next
+            asks = move now_asks
+            fault = left
+            more = asks.lawful(sum, how)
+            k = (k * 1.6).min(1.0)
+        } else { k *= 0.4 }
+    }
+    // written down at the very times the move had
+    let times: Vec<f32> = []
+    for t in m.moves[which].tracks { if t.times.len() > times.len() { times = t.times.clone() } }
+    let changed: Vec<u64> = [l.trunk]
+    for c in l.chains { changed.append_copy(c) }
+    let turns: Vec<Vec<math.Quat>> = [Vec<math.Quat>.new() for _ in changed]
+    let places: Vec<math.Vec3> = []
+    let moved = 0.0f64
+    let turned = 0.0f64
+    for t in times {
+        held(m, which, t, mut now)
+        let u = (t.to_f64() / first.dt).min((n - 1).to_f64())
+        let i = u.to_u64()
+        if i > n - 2 { i = n - 2 }
+        let g = between(sum, i, u - i.to_f64(), first.loops)
+        let at: Vec<math.Mat4> = []
+        // turned about the same point as in the rounds
+        let mid = mids[i].add(mids[i + 1].sub(mids[i]).scale(u - i.to_f64()))
+        let pulls: Vec<Pull> = []
+        let down = touching(m, rest, feet, now)
+        short = short.max(give(m, l, rest, mid, g, mut now, mut at, mut pulls, down))
+        moved = moved.max((g.up * g.up + g.along * g.along + g.across * g.across).sqrt())
+        turned = turned.max(g.tip.abs()).max(g.roll.abs())
+        for k in 0..changed.len() { turns[k].push(now[changed[k]].turn) }
+        places.push(now[l.trunk].at)
+    }
+    let tracks: Vec<model.Track> = [model.Track { bone: l.trunk, turns: [], places: move places, times: times.clone() }]
+    for k in 0..changed.len() { tracks.push(model.Track { bone: changed[k], turns: turns[k].clone(), places: [], times: times.clone() }) }
+    let out = Mended { tracks: move tracks, short, moved, turned }
+    // heard once more as it will be played; what isn't better is not given out
+    let old = m.moves[which]
+    let same = model.Move { name: old.name.clone(), seconds: old.seconds, loops: old.loops, hit: old.hit, tracks: [model.Track { bone: k.bone, turns: k.turns.clone(), places: k.places.clone(), times: k.times.clone() } for k in old.tracks], path: old.path.clone() }
+    let new = out.into(old)
+    let bare = model.Model { bones: [model.Bone { name: b.name.clone(), up: b.up, rest: b.rest, undo: b.undo } for b in m.bones], parts: [], materials: [], pictures: [], moves: [move same, move new] }
+    if hear(bare, 1, w, feet, 60.0).fault(how) >= hear(bare, 0, w, feet, 60.0).fault(how) { return Mended { tracks: [], short: 0.0, moved: 0.0, turned: 0.0 } }
+    out
+}
+/// A smooth curve through the pictures' answers.
+priv fn between(s: Vec<Give>, i: u64, u: f64, loops: bool) -> Give {
+    let n = s.len()
+    let a = if i > 0 { s[i - 1] } else if loops { s[n - 2] } else { s[0] }
+    let d = if i + 2 < n { s[i + 2] } else if loops { s[1] } else { s[n - 1] }
+    let b = s[i]
+    let c = s[i + 1]
+    Give { up: curve(a.up, b.up, c.up, d.up, u), along: curve(a.along, b.along, c.along, d.along, u), tip: curve(a.tip, b.tip, c.tip, d.tip, u), across: curve(a.across, b.across, c.across, d.across, u), roll: curve(a.roll, b.roll, c.roll, d.roll, u) }
+}
+priv fn curve(a: f64, b: f64, c: f64, d: f64, u: f64) -> f64 {
+    b + 0.5 * u * (c - a + u * (2.0 * a - 5.0 * b + 4.0 * c - d + u * (3.0 * (b - c) + d - a)))
+}
+/// The move with its mended tracks in place of the old ones.
+pub fn Mended.into(t: Mended, old: model.Move) -> model.Move {
+    let out: Vec<model.Track> = []
+    for k in old.tracks {
+        let gone = t.tracks.any({ x => x.bone == k.bone && (x.places.len() > 0) == (k.places.len() > 0) })
+        if !gone && (k.turns.len() > 0 || k.places.len() > 0) { out.push(model.Track { bone: k.bone, turns: k.turns.clone(), places: k.places.clone(), times: k.times.clone() }) }
+    }
+    for k in t.tracks { out.push(model.Track { bone: k.bone, turns: k.turns.clone(), places: k.places.clone(), times: k.times.clone() }) }
+    model.Move { name: old.name.clone(), seconds: old.seconds, loops: old.loops, hit: old.hit, tracks: move out, path: old.path.clone(), hits: old.hits.clone() }
+}

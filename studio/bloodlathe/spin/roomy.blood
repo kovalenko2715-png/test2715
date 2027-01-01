@@ -1,0 +1,116 @@
+/// Wide arms and long ears often run over the edge of their cell. Then the sheet is cut along the empty gaps between the
+/// figures instead, and laid out anew with larger cells. All twins of a sheet are cut where the sheet itself is.
+namespace spin
+
+/// Where a sheet of `across` figures a row is cut: across + 1 columns for each of its two rows, and between the rows at `mid`. size: how wide and high a cell has to be.
+pub struct Cuts { pub across: u64, pub at: Vec<u64>, pub mid: u64, pub size: u64 }
+
+/// .None if every figure stays inside its cell.
+pub fn cuts_of(p: image.Image) -> Option<Cuts> {
+    let w = p.w.to_u64()
+    let h = p.h.to_u64()
+    let across: u64 = if w > h * 3 / 2 { 4 } else { 2 }
+    let cell = w / across
+    let mid = h / 2
+    if cell < 100 || mid < 100 { return .None }
+    // a forearm of the lower row may begin above the middle
+    if across_row(p, mid) || across_row(p, mid - 1) {
+        for d in 1..h / 10 {
+            if !across_row(p, h / 2 - d) { mid = h / 2 - d; break }
+            if !across_row(p, h / 2 + d) { mid = h / 2 + d; break }
+        }
+    }
+    let over = mid != h / 2
+    let out = Cuts { across: across, at: [], mid: mid, size: std.num.max(cell, h / 2) + 2 * (std.num.max(mid, h / 2) - std.num.min(mid, h / 2)) }
+    for r in 0..2u64 {
+        let full: Vec<bool> = []
+        for x in 0..w { full.push(drawn_on(p, x, r * mid, if r == 0 { mid } else { h })) }
+        out.at.push(0)
+        for b in 1..across {
+            let edge = b * w / across
+            let cut = edge
+            if full[edge] || full[edge - 1] {
+                over = true
+                // the empty column nearest to the edge, and from there the middle of its gap
+                let near = edge
+                for d in 0..cell / 3 {
+                    if !full[edge + d] { near = edge + d; break }
+                    if !full[edge - d] { near = edge - d; break }
+                }
+                // two figures that touch can't be told apart here
+                if full[near] { return .None }
+                let a = near
+                let z = near
+                while a > edge - cell / 3 && !full[a - 1] { a -= 1 }
+                while z < edge + cell / 3 && !full[z + 1] { z += 1 }
+                cut = (a + z) / 2
+            }
+            out.at.push(cut)
+        }
+        out.at.push(w)
+        for k in 0..across {
+            let mid = k * w / across + cell / 2
+            for x in out.at[r * (across + 1) + k]..out.at[r * (across + 1) + k + 1] {
+                if full[x] { out.size = std.num.max(out.size, 2 * (if x > mid { x - mid } else { mid - x }) + cell / 12) }
+            }
+        }
+    }
+    if over { .Some(out) } else { .None }
+}
+
+/// Does the column show anything but its backdrop between two rows? The backdrop is taken from the top of the column.
+priv fn drawn_on(p: image.Image, x: u64, from: u64, to: u64) -> bool {
+    let back = ((from + 2) * p.w.to_u64() + x) * 4
+    let many: u64 = 0
+    for y in from + 3..to - 3 {
+        let i = (y * p.w.to_u64() + x) * 4
+        let off: i64 = 0
+        for c in 0..3u64 { off += std.num.max(p.pixels[i + c].to_i64() - p.pixels[back + c].to_i64(), p.pixels[back + c].to_i64() - p.pixels[i + c].to_i64()) }
+        if off > 70 { many += 1 }
+    }
+    many > 1
+}
+
+/// Does the row show anything but its backdrop?
+priv fn across_row(p: image.Image, y: u64) -> bool {
+    let w = p.w.to_u64()
+    let back = (y * w + 2) * 4
+    let many: u64 = 0
+    for x in 3..w - 3 {
+        let i = (y * w + x) * 4
+        let off: i64 = 0
+        for c in 0..3u64 { off += std.num.max(p.pixels[i + c].to_i64() - p.pixels[back + c].to_i64(), p.pixels[back + c].to_i64() - p.pixels[i + c].to_i64()) }
+        if off > 70 { many += 1 }
+    }
+    many > 1
+}
+
+/// The sheet with cells large enough for all its figures. `of` may be a twin of another size.
+pub fn relaid(p: image.Image, cuts: Cuts, of: u32) -> image.Image {
+    let w = p.w.to_u64()
+    let h = p.h.to_u64()
+    let wide = of.to_u64()
+    let size = cuts.size * w / wide
+    let cell = w / cuts.across
+    let to = size * cuts.across
+    let dots: Vec<u8> = Vec.with_capacity(to * size * 2 * 4)
+    for y in 0..size * 2 {
+        for x in 0..to {
+            let k = x / size
+            let r = y / size
+            let row = r * h / 2
+            // the middles of the old cell and the new one lie on each other
+            let sx = (x % size).to_i64() - (size / 2).to_i64() + (cell / 2).to_i64() + (k * w / cuts.across).to_i64()
+            let sy = (y % size).to_i64() - (size / 2).to_i64() + (h / 4 + row).to_i64()
+            let a = (cuts.at[r * (cuts.across + 1) + k] * w / wide).to_i64()
+            let z = (cuts.at[r * (cuts.across + 1) + k + 1] * w / wide).to_i64()
+            let mid = cuts.mid * w / wide
+            let top = if r == 0 { 0 } else { mid.to_i64() }
+            let low = if r == 0 { mid.to_i64() } else { h.to_i64() }
+            let inside = sx >= a && sx < z && sy >= top && sy < low
+            let i = if inside { (sy.to_u64() * w + sx.to_u64()) * 4 } else { (((if r == 0 { 0 } else { cuts.mid * w / wide }) + 2) * w + a.to_u64() + 2) * 4 }
+            for c in 0..4u64 { dots.push(p.pixels[i + c]) }
+        }
+    }
+    image.Image { w: to.to_u32(), h: (size * 2).to_u32(), pixels: move dots }
+}

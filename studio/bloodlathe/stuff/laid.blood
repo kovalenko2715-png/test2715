@@ -1,0 +1,317 @@
+/// Writes what was found into the model: its surface pictures, its skin map, and a part of its own for what light goes into.
+namespace stuff
+
+/// How deep light gets into skin, in metres, before a third is left.
+const DEEP: f32 = 0.011
+const BEHIND: str = "-skin"
+
+/// What came out. share: of each entry, how much of the painted skin it is, 0 to 1. glows: how much lets light in. relief: for each material with a normal map, its name, and how far the surface leaned on average before and after, in degrees.
+pub struct Done { pub share: Vec<f32>, pub glows: f32, pub sheets: Vec<Shown>, pub relief: Vec<(str, f32, f32)> }
+/// For the picture to look at: whose paint it goes with, and the stuff at each dot of its sheet, 255 for none.
+pub struct Shown { pub picture: Option<u64>, pub w: u64, pub h: u64, pub kind: Vec<u8> }
+
+/// What is set in ready-made and has its own gloss already.
+fn left_alone(name: str) -> bool {
+    for n in ["eye", "Teeth", "teeth", "claw", "Claw", "Fins", "sword", "shield", "mace", "socket", "glass", "globe", "cloth-", "lining-", "hair-"] { if name.starts_with(n) { return true } }
+    false
+}
+
+/// Nothing told: then only the relief is made, and light goes into the bare parts.
+/// bare: the parts that are ready-made bare skin, hands or feet: they have the gloss of real skin already, and only need to let light in.
+pub fn laid(mut m: model.Model, told: Told, bare: Vec<str>) -> Done needs { std.tasks.Tasks } fails { Wrong, image.Error } {
+    let like = [stuff_of(e)? for e in told.materials]
+    let want = [colour_of(e.colour)? for e in told.materials]
+    let places = [may_be(m, e) for e in told.materials]
+    let out = Done { share: Vec.filled(like.len(), 0.0), glows: 0.0, sheets: [], relief: [] }
+    let (lo, hi) = (math.Vec3.splat(1.0e9), math.Vec3.splat(-1.0e9))
+    // the whole body together: an arm that hangs on a shoulder isn't thin there
+    let all = light.Heavy.new()
+    for p in m.parts {
+        if !p.bends { continue }
+        let first = all.at.len().to_u32()
+        for i in 0..p.points.len() / model.POINT { let a = spot(p, i); lo = lo.min(a); hi = hi.max(a); all.at.push(a) }
+        for i in 0..p.count { all.tri.push(first + corner(p, i).to_u32()) }
+        for _t in 0..p.count / 3 { all.laid.push(false) }
+    }
+    let tall = if all.at.is_empty() { 1.8f32 } else { hi.y - lo.y }
+    // skin is as thick on a giant as on a man, but seen from as far as his size asks for
+    let deep = DEEP * (tall / 1.8).max(0.3).sqrt()
+    let room: Option<light.Cells> = if all.at.is_empty() { .None } else { .Some(light.Cells.of(all, (tall * 0.016).max(0.004))) }
+    let (dots, lit) = (0.0f32, 0.0f32)
+    for s in 0..m.materials.len() {
+        let .Some(hue_of) = m.materials[s].picture else { continue }
+        let (which, rigid) = (Vec<u64>.new(), true)
+        for k in 0..m.parts.len() { if m.parts[k].material == s && !left_alone(m.parts[k].name) { which.push(k); if m.parts[k].bends { rigid = false } } }
+        if which.is_empty() || m.materials[s].clear > 0.0 || m.materials[s].cut > 0.0 { continue }
+        let name = m.parts[which[0]].name.clone()
+        let ready = bare.contains(name)
+        let paint = image.decode(m.pictures[hue_of], image.Caps.default())?
+        // a plain colour of a few dots has nothing to tell and nowhere to write to
+        if paint.w < 64 || paint.h < 64 { continue }
+        // a thing it carries is only touched if somebody said what it is made of
+        let of_it = [e.on.contains(name) for e in told.materials]
+        let (gw, gh, raised): (u64, u64, Vec<f32>) = (1, 1, [if ready { 0.0 } else { UNTOLD }])
+        let (iron, told_of): (Vec<u8>, Vec<u8>) = ([], [])
+        let done = false
+        if m.materials[s].surface is .Some(old) {
+            let gloss = image.decode(m.pictures[old], image.Caps.default())?
+            let (w, h) = (gloss.w.to_u64(), gloss.h.to_u64())
+            if w >= 64 && h >= 64 && (ready || !told.materials.is_empty() && (!rigid || of_it.contains(true))) {
+                let sheet = Sheet.of(m, which, w, h)
+                let n = w * h
+                let soft: Vec<f32> = Vec.filled(n, 0.0)
+                let (glow, inside) = (0.25f32, [1.0f32, 0.4, 0.24])
+                if ready { for i in 0..n { if sheet.owner[i] != NONE { soft[i] = 1.0 } } } else {
+                    let hue = hues(paint, w, h)
+                    let off: Vec<Vec<f32>> = [Vec.with_capacity(sheet.at.len()) for _e in like]
+                    for (k, _first) in sheet.first {
+                        let p: view model.Part = m.parts[k]
+                        let many = p.points.len() / model.POINT
+                        let by = if rigid { [Vec<f32>.filled(many, if on { 0.0 } else { 1.0 }) for on in of_it] }
+                            else if !p.bends || m.bones.is_empty() { [Vec<f32>.filled(many, 0.0) for _on in of_it] }
+                            else { away(m, p, places, tall) }
+                        for e in 0..like.len() { for v in by[e] { off[e].push(v) } }
+                    }
+                    let near = want.clone()
+                    let much = sheet.sorted(hue, mut near, off)
+                    let bright = [c.x for c in hue]
+                    let round = sheet.soft(bright, 4)
+                    let kind: Vec<u8> = Vec.filled(n, 255)
+                    let (sum, tint, lets) = (0.0f32, [0.0f32; 3], 0.0f32)
+                    let steel: Vec<u8> = Vec.filled(n * 4, 0)
+                    raised = Vec.filled(n, 0.0)
+                    for i in 0..n {
+                        if sheet.owner[i] == NONE { continue }
+                        let (rough, metal, worn, best, most) = (0.0f32, 0.0f32, 0.0f32, 0u64, 0.0f32)
+                        for k in 0..like.len() {
+                            let v = much[k][i]
+                            rough += v * like[k].rough
+                            metal += v * like[k].metal
+                            worn += v * like[k].worn
+                            raised[i] += v * like[k].raised
+                            if like[k].skin > 0.0 { soft[i] += v; sum += v * like[k].skin; lets += v; for c in 0u64..3 { tint[c] += v * like[k].inside[c] } }
+                            out.share[k] += v
+                            if v > most { most = v; best = k }
+                        }
+                        dots += 1.0
+                        lit += soft[i]
+                        kind[i] = best.to_u8()
+                        // what is rubbed is brighter than what lies round it, and smoother; what is closed in keeps its dirt
+                        let shut = if m.materials[s].shuts { 1.0 - gloss.pixels[i * 4].to_f32() / 255.0 } else { 0.0 }
+                        let own = ((round[i] - bright[i]) * 0.012).max(-0.16).min(0.16) * worn + shut * 0.14
+                        gloss.pixels[i * 4 + 1] = shapes.byte((rough + own).max(0.08).min(1.0))
+                        gloss.pixels[i * 4 + 2] = shapes.byte(metal)
+                        steel[i * 4] = shapes.byte(metal)
+                    }
+                    if lets > 0.0 { glow = sum / lets; for c in 0u64..3 { inside[c] = tint[c] / lets } }
+                    for i in 1..n { if kind[i] == 255 { kind[i] = kind[i - 1] } }
+                    sheet.spread(mut gloss.pixels)
+                    sheet.spread(mut steel)
+                    gw = w
+                    gh = h
+                    let file = image.jpeg_encode(gloss, 90)?
+                    m.materials[s].surface = .Some(hung(mut m, s, old, move file))
+                    m.materials[s].rough = 1.0
+                    m.materials[s].metal = 1.0
+                    iron = move steel
+                    told_of = kind.clone()
+                    out.sheets.push(Shown { picture: .Some(hue_of), w, h, kind: move kind })
+                }
+                // before its skin becomes a part of its own, for both wear this
+                if !ready { if relief(mut m, s, which, paint, raised, gw, gh, tall, told_of, like)? is .Some(by) { out.relief.push((name.clone(), by.before, by.after)); painted(mut m, s, hue_of, mut paint, iron, gw, gh, by)?; if m.materials[s].picture != .Some(hue_of) { for q in mut out.sheets { if q.picture == .Some(hue_of) { q.picture = m.materials[s].picture } } } } }
+                done = true
+                if !rigid && room is .Some(cells) { lets_in(mut m, s, which, sheet, soft, glow, inside, all, cells, deep)? }
+            }
+        }
+        if !done && !ready { if relief(mut m, s, which, paint, raised, gw, gh, tall, told_of, like)? is .Some(by) { out.relief.push((name.clone(), by.before, by.after)); painted(mut m, s, hue_of, mut paint, iron, gw, gh, by)?; if m.materials[s].picture != .Some(hue_of) { for q in mut out.sheets { if q.picture == .Some(hue_of) { q.picture = m.materials[s].picture } } } } }
+    }
+    for k in 0..out.share.len() { out.share[k] /= dots.max(1.0) }
+    out.glows = lit / dots.max(1.0)
+    let new = tidy(mut m)
+    for q in mut out.sheets { if q.picture is .Some(k) { q.picture = new[k] } }
+    out
+}
+
+/// Hangs a new picture where an old one was, or beside it if another material wears that too.
+fn hung(mut m: model.Model, s: u64, old: u64, move file: Vec<u8>) -> u64 {
+    let shared = false
+    for q in 0..m.materials.len() { let t: view model.Material = m.materials[q]; if q != s && (t.surface == .Some(old) || t.picture == .Some(old) || t.normal == .Some(old)) { shared = true } }
+    if shared { m.pictures.push(move file); return m.pictures.len() - 1 }
+    m.pictures[old] = move file
+    old
+}
+
+/// Steel that is painted grey gives back half of the light that real steel does, for a painter puts in the shadow as well: so metal gets brighter. And the bottom of each grain gets darker.
+/// steel: how metallic each dot of a sheet w x h is; empty for nowhere.
+fn painted(mut m: model.Model, s: u64, hue_of: u64, mut paint: image.Image, steel: Vec<u8>, w: u64, h: u64, by: Lain) fails { image.Error } {
+    let (pw, ph) = (paint.w.to_u64(), paint.h.to_u64())
+    for y in 0..ph { for x in 0..pw {
+        let k = if steel.is_empty() { 0.0f32 } else { between_dots(steel, 4, 0, x, y, pw, ph, w, h) / 255.0 }
+        let grain = (if by.w == pw && by.h == ph { by.shade[(y * pw + x) * 4].to_f32() } else { between_dots(by.shade, 4, 0, x, y, pw, ph, by.w, by.h) }) / 127.0 - 1.0079
+        let more = (1.0 + 0.24 * k) * (1.0 + grain)
+        if (more - 1.0).abs() < 0.004 { continue }
+        for c in 0u64..3 { let i = (y * pw + x) * 4 + c; paint.pixels[i] = (paint.pixels[i].to_f32() * more).min(250.0).to_u8() }
+    } }
+    let file = if pw > 2048 { image.jpeg_encode_420(paint, 88)? } else { image.jpeg_encode(paint, 92)? }
+    m.materials[s].picture = .Some(hung(mut m, s, hue_of, move file))
+}
+/// What a smaller or larger sheet w x h holds at dot x, y of one pw x ph, without steps.
+fn between_dots(v: Vec<u8>, step: u64, c: u64, x: u64, y: u64, pw: u64, ph: u64, w: u64, h: u64) -> f32 {
+    let (fx, fy) = (((x.to_f32() + 0.5) * w.to_f32() / pw.to_f32() - 0.5).max(0.0), ((y.to_f32() + 0.5) * h.to_f32() / ph.to_f32() - 0.5).max(0.0))
+    let (x0, y0) = (std.num.min(fx.to_u64(), w - 1), std.num.min(fy.to_u64(), h - 1))
+    let (x1, y1) = (std.num.min(x0 + 1, w - 1), std.num.min(y0 + 1, h - 1))
+    let (a, b) = (fx - x0.to_f32(), fy - y0.to_f32())
+    let top = v[(y0 * w + x0) * step + c].to_f32() * (1.0 - a) + v[(y0 * w + x1) * step + c].to_f32() * a
+    let low = v[(y1 * w + x0) * step + c].to_f32() * (1.0 - a) + v[(y1 * w + x1) * step + c].to_f32() * a
+    top * (1.0 - b) + low * b
+}
+fn dot_at(u: f32, v: f32, w: u64, h: u64) -> u64 { (v * h.to_f32()).max(0.0).min(h.to_f32() - 1.0).to_u64() * w + (u * w.to_f32()).max(0.0).min(w.to_f32() - 1.0).to_u64() }
+
+/// The colour of each dot of a sheet of this size, from a picture as large or larger.
+fn hues(p: image.Image, nw: u64, nh: u64) -> Vec<math.Vec3> {
+    let (w, h) = (p.w.to_u64(), p.h.to_u64())
+    let out: Vec<math.Vec3> = Vec.with_capacity(nw * nh)
+    for y in 0..nh { for x in 0..nw {
+        let (x0, y0) = (std.num.min(x * w / nw, w - 1), std.num.min(y * h / nh, h - 1))
+        let (x1, y1) = (std.num.max((x + 1) * w / nw, x0 + 1), std.num.max((y + 1) * h / nh, y0 + 1))
+        let sum = math.Vec3.ZERO
+        for b in y0..y1 { for a in x0..x1 { let i = (b * w + a) * 4; sum = sum.add(math.Vec3.new(p.pixels[i].to_f32(), p.pixels[i + 1].to_f32(), p.pixels[i + 2].to_f32())) } }
+        let c = sum.scale(1.0 / ((x1 - x0) * (y1 - y0)).to_f32())
+        out.push(lab(c.x, c.y, c.z))
+    } }
+    out
+}
+
+/// The skin map of one material, and its skin as a part of its own. Whoever draws it can then light skin as skin, even if it reads no map, and doesn't pay for it on steel.
+fn lets_in(mut m: model.Model, s: u64, which: Vec<u64>, sheet: Sheet, soft: Vec<f32>, glow: f32, inside: [f32; 3], all: light.Heavy, cells: light.Cells, deep: f32) needs { std.tasks.Tasks } fails { image.Error } {
+    let n = soft.len()
+    let (sum, many) = (0.0f32, 0.0f32)
+    for i in 0..n { if sheet.owner[i] != NONE { sum += soft[i]; many += 1.0 } }
+    if sum < many * 0.004 { return }
+    // through the body from every point, straight and a little to all sides
+    let far = deep * 6.0
+    let thin: Vec<f32> = Vec.filled(sheet.at.len(), 0.0)
+    std.tasks.par_for_chunks_mut(mut thin.view_of_mut(), 256, { (k: u64, mut row: [f32]) -> () =>
+        for i in 0..row.len() {
+            let up = sheet.up[k * 256 + i].normalize_or_zero()
+            let side = (if up.y.abs() < 0.9 { math.Vec3.Y } else { math.Vec3.X }).cross(up).normalize_or_zero()
+            let over = up.cross(side)
+            let from = sheet.at[k * 256 + i].sub(up.scale(0.0002))
+            let light = 0.0f32
+            for r in 0u64..7 {
+                let a = r.to_f32() * 1.0471976
+                let dir = if r == 6 { up.neg() } else { up.neg().add(side.scale(std.f32.cos(a) * 0.6)).add(over.scale(std.f32.sin(a) * 0.6)).normalize_or_zero() }
+                let d = cells.through(all, from, dir, far)
+                if d < far { light += std.f32.exp(-d / deep) / 7.0 }
+            }
+            row[i] = light
+        }
+    })
+    let map: Vec<u8> = Vec.filled(n * 4, 0)
+    for i in 0..n {
+        map[i * 4 + 3] = 255
+        if sheet.owner[i] == NONE { continue }
+        map[i * 4] = shapes.byte(soft[i])
+        map[i * 4 + 1] = shapes.byte(soft[i] * sheet.between(thin, i))
+    }
+    sheet.spread(mut map)
+    m.pictures.push(image.jpeg_encode(image.Image { w: sheet.w.to_u32(), h: sheet.h.to_u32(), pixels: move map }, 88)?)
+    m.materials[s].skin_picture = .Some(m.pictures.len() - 1)
+    // each triangle by what most of it is. Where two parts share a sheet only one owns its dots, so they are asked by where they lie on it
+    let is_skin: Vec<Vec<bool>> = []
+    let (yes, no) = (0u64, 0u64)
+    for k in which {
+        let p: view model.Part = m.parts[k]
+        let row: Vec<bool> = []
+        for t in 0..p.count / 3 {
+            let c = [uv(p, corner(p, t * 3 + e)) for e in 0u64..3]
+            let mid = c[0].add(c[1]).add(c[2]).scale(1.0 / 3.0)
+            let (got, of) = (0.0f32, 0.0f32)
+            for q in [mid, c[0].add(mid).scale(0.5), c[1].add(mid).scale(0.5), c[2].add(mid).scale(0.5)] {
+                let i = dot_at(q.x, q.y, sheet.w, sheet.h)
+                if sheet.owner[i] != NONE { got += soft[i]; of += 1.0 }
+            }
+            let on = of > 0.0 && got > of * 0.5
+            row.push(on)
+            if on { yes += 1 } else { no += 1 }
+        }
+        is_skin.push(move row)
+    }
+    if yes == 0 { return }
+    let skin = m.materials[s].clone()
+    skin.skin = glow
+    skin.skin_colour = inside
+    if no * 50 < yes { m.materials[s] = move skin; return }
+    skin.name = "${skin.name}$BEHIND"
+    let second = m.materials.len()
+    m.materials.push(move skin)
+    for j in 0..which.len() {
+        let p = m.parts[which[j]].clone()
+        let (a, b) = (some_of(p, is_skin[j], false), some_of(p, is_skin[j], true))
+        if b.count == 0 { continue }
+        if a.count == 0 { m.parts[which[j]].material = second; continue }
+        b.name = "${p.name}$BEHIND"
+        b.material = second
+        m.parts[which[j]] = move a
+        m.parts.push(move b)
+    }
+}
+
+/// The triangles of a part that are, or are not, with only the points they need.
+fn some_of(p: model.Part, on: Vec<bool>, want: bool) -> model.Part {
+    let out = p.clone()
+    let now: Vec<u32> = Vec.filled(p.points.len() / model.POINT, NONE)
+    out.points.clear()
+    out.order.clear()
+    out.coat.clear()
+    out.hold.clear()
+    out.count = 0
+    out.low = math.Vec3.splat(1.0e9)
+    out.high = math.Vec3.splat(-1.0e9)
+    for t in 0..on.len() {
+        if on[t] != want { continue }
+        for e in 0u64..3 {
+            let i = corner(p, t * 3 + e)
+            if now[i] == NONE {
+                now[i] = (out.points.len() / model.POINT).to_u32()
+                for b in p.points[i * model.POINT..(i + 1) * model.POINT] { out.points.push(b) }
+                if p.coat.len() > 0 { out.coat.push(p.coat[i]) }
+                if p.hold.len() > 0 { out.hold.push(p.hold[i]) }
+                out.low = out.low.min(spot(p, i))
+                out.high = out.high.max(spot(p, i))
+            }
+            out.order.push_u32_le(now[i])
+        }
+        out.count += 3
+    }
+    out
+}
+
+/// Leaves out the materials and pictures of an earlier run that nobody wears any more. Gives the new number of each picture.
+fn tidy(mut m: model.Model) -> Vec<Option<u64>> {
+    let (stuffs, all) = (Vec<Option<u64>>.filled(m.materials.len(), .None), Vec<Option<u64>>.filled(m.pictures.len(), .None))
+    let (materials, pictures): (Vec<model.Material>, Vec<Vec<u8>>) = ([], [])
+    for k in 0..m.parts.len() + m.worn.len() {
+        let old = if k < m.parts.len() { m.parts[k].material } else { m.worn[k - m.parts.len()].material }
+        if stuffs[old] is .None {
+            let s = m.materials[old].clone()
+            s.picture = kept(s.picture, m.pictures, mut all, mut pictures)
+            s.normal = kept(s.normal, m.pictures, mut all, mut pictures)
+            s.surface = kept(s.surface, m.pictures, mut all, mut pictures)
+            s.glow_picture = kept(s.glow_picture, m.pictures, mut all, mut pictures)
+            s.skin_picture = kept(s.skin_picture, m.pictures, mut all, mut pictures)
+            stuffs[old] = .Some(materials.len())
+            materials.push(move s)
+        }
+        let new = stuffs[old] ?? 0
+        if k < m.parts.len() { m.parts[k].material = new } else { m.worn[k - m.parts.len()].material = new }
+    }
+    m.materials = move materials
+    m.pictures = move pictures
+    all
+}
+fn kept(which: Option<u64>, from: Vec<Vec<u8>>, mut new: Vec<Option<u64>>, mut to: Vec<Vec<u8>>) -> Option<u64> {
+    let .Some(i) = which else { return .None }
+    if new[i] is .None { new[i] = .Some(to.len()); to.push(from[i].clone()) }
+    new[i]
+}

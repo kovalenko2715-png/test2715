@@ -1,0 +1,70 @@
+/// Places, directions and turns in 64 bits: the search adds up too many small steps for 32.
+namespace sinew
+
+@derive(Copy)
+pub struct V { pub x: f64 = 0.0, pub y: f64 = 0.0, pub z: f64 = 0.0 }
+
+@inline
+pub fn v(x: f64, y: f64, z: f64) -> V { V { x, y, z } }
+@inline
+pub fn V.add(a: V, b: V) -> V { V { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+@inline
+pub fn V.sub(a: V, b: V) -> V { V { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+@inline
+pub fn V.scale(a: V, k: f64) -> V { V { x: a.x * k, y: a.y * k, z: a.z * k } }
+@inline
+pub fn V.dot(a: V, b: V) -> f64 { a.x * b.x + a.y * b.y + a.z * b.z }
+@inline
+pub fn V.cross(a: V, b: V) -> V { V { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x } }
+@inline
+pub fn V.long(a: V) -> f64 { std.f64.sqrt(a.dot(a)) }
+
+/// A turn, as the three directions its x, y and z axes point in.
+@derive(Copy)
+pub struct M { pub a: V, pub b: V, pub c: V }
+pub const STILL: M = M { a: V { x: 1.0 }, b: V { y: 1.0 }, c: V { z: 1.0 } }
+
+@inline
+pub fn M.of(m: M, p: V) -> V { m.a.scale(p.x).add(m.b.scale(p.y)).add(m.c.scale(p.z)) }
+@inline
+pub fn M.mul(m: M, n: M) -> M { M { a: m.of(n.a), b: m.of(n.b), c: m.of(n.c) } }
+@inline
+pub fn M.axis(m: M, i: u64) -> V { if i == 0 { m.a } else if i == 1 { m.b } else { m.c } }
+
+/// m turned about its own axis i.
+@inline
+pub fn M.turned(m: M, i: u64, angle: f64) -> M {
+    let s = std.f64.sin(angle)
+    let c = std.f64.cos(angle)
+    if i == 0 { return M { a: m.a, b: m.b.scale(c).add(m.c.scale(s)), c: m.c.scale(c).sub(m.b.scale(s)) } }
+    if i == 1 { return M { a: m.a.scale(c).sub(m.c.scale(s)), b: m.b, c: m.c.scale(c).add(m.a.scale(s)) } }
+    M { a: m.a.scale(c).add(m.b.scale(s)), b: m.b.scale(c).sub(m.a.scale(s)), c: m.c }
+}
+
+/// The turn from one stand to the next as a direction and an angle in one, for turns well under a quarter.
+@inline
+pub fn between(from: M, to: M) -> V {
+    // to * from^T, its uneven part
+    let w = from.a.cross(to.a).add(from.b.cross(to.b)).add(from.c.cross(to.c)).scale(0.5)
+    let s2 = w.dot(w)
+    w.scale(1.0 + s2 * (1.0 / 6.0 + s2 * (3.0 / 40.0 + s2 * 15.0 / 336.0)))
+}
+
+/// How hard something is to turn, seen from outside: xx, yy, zz, xy, xz, yz.
+@derive(Copy)
+pub struct Heavy { pub xx: f64 = 0.0, pub yy: f64 = 0.0, pub zz: f64 = 0.0, pub xy: f64 = 0.0, pub xz: f64 = 0.0, pub yz: f64 = 0.0 }
+
+@inline
+pub fn Heavy.of(h: Heavy, w: V) -> V { V { x: h.xx * w.x + h.xy * w.y + h.xz * w.z, y: h.xy * w.x + h.yy * w.y + h.yz * w.z, z: h.xz * w.x + h.yz * w.y + h.zz * w.z } }
+@inline
+pub fn Heavy.half(h: Heavy, k: Heavy) -> Heavy { Heavy { xx: (h.xx + k.xx) * 0.5, yy: (h.yy + k.yy) * 0.5, zz: (h.zz + k.zz) * 0.5, xy: (h.xy + k.xy) * 0.5, xz: (h.xz + k.xz) * 0.5, yz: (h.yz + k.yz) * 0.5 } }
+/// The same thing after its body has turned by m.
+pub fn Heavy.turned(h: Heavy, m: M) -> Heavy {
+    let p = h.of(v(m.a.x, m.b.x, m.c.x))
+    let q = h.of(v(m.a.y, m.b.y, m.c.y))
+    let r = h.of(v(m.a.z, m.b.z, m.c.z))
+    let x = m.of(p)
+    let y = m.of(q)
+    let z = m.of(r)
+    Heavy { xx: x.x, yy: y.y, zz: z.z, xy: x.y, xz: x.z, yz: y.z }
+}

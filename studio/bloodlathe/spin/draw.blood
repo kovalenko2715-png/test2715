@@ -1,0 +1,174 @@
+/// Draws the body from the same sides as the sheet, to measure it against the drawings and to look at it.
+namespace spin
+
+pub const EMPTY: f32 = -1.0e8
+
+/// near: how near to the viewer the body is at each dot, EMPTY where there's none. face: which way it looks
+/// there, seen from the viewer (x right, y up, z towards the viewer).
+pub struct Shot { pub w: u64, pub h: u64, pub near: Vec<f32>, pub face: Vec<math.Vec3> }
+
+pub fn shot(m: shapes.Mesh, ups: Vec<math.Vec3>, c: Cam, w: u64, h: u64) -> Shot {
+    let near: Vec<f32> = Vec.filled(w * h, EMPTY)
+    let face: Vec<math.Vec3> = Vec.filled(w * h, math.Vec3.ZERO)
+    let spots: Vec<math.Vec3> = Vec.with_capacity(m.at.len())
+    let looks: Vec<math.Vec3> = Vec.with_capacity(m.at.len())
+    let (sn, cs) = std.f32.sin_cos(c.yaw)
+    for p in m.at { spots.push(c.see(p)) }
+    for n in ups { looks.push(math.Vec3.new(cs * n.x - sn * n.z, n.y, sn * n.x + cs * n.z)) }
+    for t in 0..m.tri.len() / 3 {
+        let ia = m.tri[t * 3].to_u64()
+        let ib = m.tri[t * 3 + 1].to_u64()
+        let ic = m.tri[t * 3 + 2].to_u64()
+        let a = spots[ia]
+        let b = spots[ib]
+        let d = spots[ic]
+        let area = (b.x - a.x) * (d.y - a.y) - (d.x - a.x) * (b.y - a.y)
+        if std.f32.abs(area) < 0.000001 { continue }
+        let x0 = std.f32.max(std.f32.ceil(a.x.min(b.x).min(d.x)), 0.0)
+        let x1 = std.f32.min(a.x.max(b.x).max(d.x), w.to_f32() - 1.0)
+        let y0 = std.f32.max(std.f32.ceil(a.y.min(b.y).min(d.y)), 0.0)
+        let y1 = std.f32.min(a.y.max(b.y).max(d.y), h.to_f32() - 1.0)
+        let y = y0
+        while y <= y1 {
+            let x = x0
+            while x <= x1 {
+                let q = ((x - a.x) * (d.y - a.y) - (d.x - a.x) * (y - a.y)) / area
+                let r = ((b.x - a.x) * (y - a.y) - (x - a.x) * (b.y - a.y)) / area
+                if q >= -0.0001 && r >= -0.0001 && q + r <= 1.0001 {
+                    let z = a.z + (b.z - a.z) * q + (d.z - a.z) * r
+                    let i = y.to_u64() * w + x.to_u64()
+                    if z > near[i] {
+                        near[i] = z
+                        face[i] = looks[ia].scale(1.0 - q - r).add(looks[ib].scale(q)).add(looks[ic].scale(r))
+                    }
+                }
+                x += 1.0
+            }
+            y += 1.0
+        }
+    }
+    Shot { w: w, h: h, near: move near, face: move face }
+}
+
+/// One shot for each camera, side by side on all processors.
+pub fn shots(m: shapes.Mesh, ups: Vec<math.Vec3>, cams: Vec<Cam>, w: u64, h: u64) -> Vec<Shot> needs { std.tasks.Tasks } {
+    let out: Vec<Shot> = []
+    for _c in cams { out.push(Shot { w: 0, h: 0, near: [], face: [] }) }
+    std.tasks.par_for_chunks_mut(mut out.view_of_mut(), 1, { (k: u64, mut one: [Shot]) -> () =>
+        one[0] = shot(m, ups, cams[k], w, h)
+    })
+    out
+}
+
+/// How much two figures have in common: shared dots over all dots either one covers. 1 is the same outline.
+pub fn match_of(s: Shot, v: View) -> f32 {
+    let both: f32 = 0.0
+    let any: f32 = 0.0
+    for i in 0..v.d.len() {
+        let a = s.near[i] > EMPTY
+        let b = v.d[i] < 0.0
+        if a && b { both += 1.0 }
+        if a || b { any += 1.0 }
+    }
+    both / std.f32.max(any, 1.0)
+}
+
+/// turns: 0 to shift the drawing only.
+/// Finds from where a side that took no part was drawn, by turning the finished body, and how well it matches.
+pub fn found(m: shapes.Mesh, ups: Vec<math.Vec3>, v: View, start: Cam, turns: f32 = 1.0) -> (Cam, f32) needs { std.tasks.Tasks } {
+    let c = start
+    let best: f32 = 0.0
+    for size in [8.0f32, 4.0, 2.0, 1.0] {
+        for _again in 0..6 {
+            let tries: Vec<Cam> = []
+            for a in 0..5 {
+                for b in 0..3 {
+                    for d in 0..3 {
+                tries.push(Cam { yaw: c.yaw + (a.to_f32() - 2.0) * size * turns * DEGREE, cx: c.cx + (b.to_f32() - 1.0) * size * 0.75, cy: c.cy + (d.to_f32() - 1.0) * size * 0.4, s: c.s })
+                    }
+                }
+            }
+            let marks: Vec<f32> = Vec.filled(tries.len(), 0.0)
+            std.tasks.par_for_chunks_mut(mut marks.view_of_mut(), 1, { (k: u64, mut out: [f32]) -> () =>
+                out[0] = match_of(shot(m, ups, tries[k], v.w, v.h), v)
+            })
+            let better = false
+            for k in 0..tries.len() {
+                if marks[k] > best + 0.00001 {
+                    best = marks[k]
+                    c = tries[k]
+                    better = true
+                }
+            }
+            if !better { break }
+        }
+    }
+    (c, best)
+}
+
+/// Rows of pictures for one sheet, each dot 0 to 255 grey, or a colour where outlines disagree.
+pub struct Board { pub w: u64, pub h: u64, pub dots: Vec<u8> }
+
+pub fn Board.new(w: u64, h: u64) -> Board {
+    let dots: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for _i in 0..w * h {
+        dots.push(56)
+        dots.push(67)
+        dots.push(82)
+        dots.push(255)
+    }
+    Board { w: w, h: h, dots: move dots }
+}
+
+fn Board.put(mut b: Board, x: u64, y: u64, r: f32, g: f32, l: f32) {
+    let i = (y * b.w + x) * 4
+    b.dots[i] = shapes.byte(r)
+    b.dots[i + 1] = shapes.byte(g)
+    b.dots[i + 2] = shapes.byte(l)
+}
+
+/// The drawing itself.
+pub fn Board.drawing(mut b: Board, x0: u64, y0: u64, v: View) {
+    for i in 0..v.d.len() { if v.d[i] < 0.0 { b.put(x0 + i % v.w, y0 + i / v.w, v.light[i], v.light[i], v.light[i]) } }
+}
+
+/// The body in plain grey, lit from above the viewer's left shoulder.
+pub fn Board.clay(mut b: Board, x0: u64, y0: u64, s: Shot) {
+    let sun = math.Vec3.new(-0.4, 0.55, 0.73).normalize_or_zero()
+    for i in 0..s.near.len() {
+        if s.near[i] <= EMPTY { continue }
+        let n = s.face[i].normalize_or_zero()
+        let l = 0.12 + 0.55 * std.f32.max(n.dot(sun), 0.0) + 0.12 * std.f32.max(n.z, 0.0)
+        b.put(x0 + i % s.w, y0 + i / s.w, l, l, l)
+    }
+}
+
+/// The body in its own colours from each side, evenly lit, as a painted sheet shows it: a doubled or blurred feature is seen here first.
+pub fn painted(m: shapes.Mesh, tint: Vec<math.Vec3>, cams: Vec<Cam>, w: u64, h: u64) -> Board {
+    let across = cams.len() / 2
+    let b = Board.new(w * across, h * 2)
+    for k in 0..cams.len() {
+        // a shot turns what it carries with the camera: turned back first, the colours come out as they are
+        let (sn, cs) = std.f32.sin_cos(cams[k].yaw)
+        let s = shot(m, [math.Vec3.new(cs * c.x + sn * c.z, c.y, cs * c.z - sn * c.x) for c in tint], cams[k], w, h)
+        for i in 0..s.near.len() {
+            if s.near[i] > EMPTY { b.put(k % across * w + i % w, k / across * h + i / w, stored(s.face[i].x), stored(s.face[i].y), stored(s.face[i].z)) }
+        }
+    }
+    b
+}
+
+priv fn stored(x: f32) -> f32 { if x <= 0.0031308 { std.f32.max(x, 0.0) * 12.92 } else { 1.055 * std.f32.pow(x, 1.0 / 2.4) - 0.055 } }
+
+/// Grey: both. Blue: only the drawing. Red: only the body.
+pub fn Board.differs(mut b: Board, x0: u64, y0: u64, s: Shot, v: View) {
+    for i in 0..v.d.len() {
+        let a = s.near[i] > EMPTY
+        let d = v.d[i] < 0.0
+        if a && d { b.put(x0 + i % v.w, y0 + i / v.w, 0.55, 0.55, 0.55) }
+        if a && !d { b.put(x0 + i % v.w, y0 + i / v.w, 0.95, 0.25, 0.2) }
+        if !a && d { b.put(x0 + i % v.w, y0 + i / v.w, 0.2, 0.75, 1.0) }
+    }
+}
+
+pub fn Board.file(b: Board) -> Vec<u8> fails { image.Error } { image.png_encode(image.Image { w: b.w.to_u32(), h: b.h.to_u32(), pixels: b.dots.clone() })? }

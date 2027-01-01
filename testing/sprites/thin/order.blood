@@ -1,0 +1,73 @@
+/// The same triangles, one after the other in an order that suits the graphics chip: it bends and turns a point once for as many triangles as come soon after each other, and again for every one that comes later. Nothing about the body changes.
+namespace thin
+
+/// Of so many points a chip is thought to remember at the least.
+const KEPT: u32 = 16
+/// Goes round one point after the other, always on to a neighbour that is still remembered (after Sander, Nehab and Barczak, "Fast triangle reordering for vertex locality", 2007). Its points then lie in the order they are first needed.
+pub fn Lighter.ordered(l: Lighter) -> Lighter {
+    let (n, corners) = (l.points.len() / POINT, l.order.len() / 4)
+    let of: Vec<u32> = Vec.with_capacity(corners)
+    for k in 0..corners { of.push(whole(l.order, k * 4)) }
+    // which triangles hang on which point, and how many of them are still to come
+    let first: Vec<u32> = Vec.filled(n + 1, 0)
+    for v in of { first[v.to_u64() + 1] += 1 }
+    let left: Vec<u32> = [first[v + 1] for v in 0..n]
+    for v in 0..n { first[v + 1] += first[v] }
+    let fill = first.clone()
+    let list: Vec<u32> = Vec.filled(corners, 0)
+    for k in 0..corners { let v = of[k].to_u64(); list[fill[v].to_u64()] = (k / 3).to_u32(); fill[v] += 1 }
+    let when: Vec<u32> = Vec.filled(n, 0)
+    let now = KEPT + 1
+    let done: Vec<bool> = Vec.filled(corners / 3, false)
+    let back: Vec<u32> = []
+    let place: Vec<u32> = Vec.filled(n, std.u32.MAX)
+    let out = Lighter { points: Vec.with_capacity(l.points.len()), order: Vec.with_capacity(l.order.len()) }
+    let (many, next) = (0u32, 0u64)
+    let round: Vec<u32> = []
+    while true {
+        // no way on: back to a point one has been at, or to the next one nobody has
+        let hub = n
+        let best = -1i64
+        for v in round {
+            let k = v.to_u64()
+            if left[k] == 0 { continue }
+            // the longest remembered goes first, if it lasts until all about it is done
+            let age = now - when[k]
+            let good = if age + 2 * left[k] <= KEPT { age.to_i64() } else { 0 }
+            if good > best { best = good; hub = k }
+        }
+        while hub == n { let v = (back.pop() ?? break).to_u64(); if left[v] > 0 { hub = v } }
+        while hub == n && next < n { if left[next] > 0 { hub = next } else { next += 1 } }
+        if hub == n { break }
+        round.clear()
+        for s in first[hub]..first[hub + 1] {
+            let t = list[s.to_u64()].to_u64()
+            if done[t] { continue }
+            done[t] = true
+            for e in 0u64..3 {
+                let v = of[t * 3 + e]
+                let k = v.to_u64()
+                if place[k] == std.u32.MAX { place[k] = many; many += 1; for b in l.points[k * POINT..(k + 1) * POINT] { out.points.push(b) } }
+                out.order.push_u32_le(place[k])
+                round.push(v)
+                back.push(v)
+                left[k] -= 1
+                if now - when[k] > KEPT { when[k] = now; now += 1 }
+            }
+        }
+    }
+    move out
+}
+/// How many points a chip has to work out for each triangle if it remembers `kept` of them, a new one for the oldest. 0.5 is the least a closed skin without seams can come to, 3 the most.
+pub fn Lighter.asked(l: Lighter, kept: u64) -> f32 {
+    let last: Vec<u32> = Vec.filled(kept, std.u32.MAX)
+    let (n, at) = (0u64, 0u64)
+    for k in 0..l.order.len() / 4 {
+        let v = whole(l.order, k * 4)
+        if last.contains(v) { continue }
+        n += 1
+        last[at] = v
+        at = (at + 1) % kept
+    }
+    if n == 0 { 0.0 } else { n.to_f32() * 12.0 / l.order.len().to_f32() }
+}

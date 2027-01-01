@@ -1,0 +1,411 @@
+/// Playback of the Quaternius library on its own rig.
+namespace moves
+
+// Metres at the size of the library's rig. The three loops travel 1.35, 5 and 5.5 metres.
+// Change the length of a stride as well as the tempo, especially between walking and jogging.
+pub fn Walker.recorded_gait(w: Walker, speed: f32, fast: f32) -> Gait {
+    let scale = w.frame.leg / RIG_LEG
+    let v = speed / scale
+    let runs = soft(1.6, 4.8, v)
+    let sprint = soft(4.8, 7.2, v)
+    let stride = mix(mix(1.35, 5.0, runs), 5.5, sprint) * w.manner.stride
+    let round = (stride / v.max(0.01)).min(mix(1.0, 0.76, sprint) + 0.33 * (1.0 - runs))
+    let stands = mix(mix(0.56, 0.17, runs), 0.14, sprint).min(0.86 / (round * v).max(0.01))
+    Gait { fast, round, stands, ahead: 0.43 * stands * round, runs, goes: soft(0.04, 0.95, v) }
+}
+
+priv fn Library.sample(l: Library, name: str, phase: f32, mut now: Vec<model.Stand>) {
+    let i = l.find(name) ?? 0
+    l.pose(i, phase * l.all[i].act.seconds, mut now)
+}
+
+priv fn Walker.going(w: Walker, l: Library, mut now: Vec<model.Stand>) {
+    let g = w.gait()
+    let other: Vec<model.Stand> = []
+    // Left heel at frame 0 of the walk, first contact one frame into the jog and sprint.
+    if g.goes < 1.0 { l.pose(l.find("Idle_Loop") ?? 0, w.seconds, mut now) }
+    if g.goes == 0.0 { return }
+    if g.runs < 1.0 {
+        l.sample("Walk_Fwd_Loop", w.round, mut other)
+        if g.goes < 1.0 { model.blend(now, mut other, g.goes) }
+        now = move other
+    }
+    if g.runs > 0.0 {
+        let run: Vec<model.Stand> = []
+        l.sample("Jog_Fwd_Loop", w.round + 1.0 / 28.0, mut run)
+        if g.runs < 1.0 { model.blend(now, mut run, g.runs) }
+        now = move run
+    }
+    let sprint = soft(4.8, 7.2, w.speed.length() * RIG_LEG / w.frame.leg)
+    if sprint > 0.0 {
+        let fast: Vec<model.Stand> = []
+        l.sample("Sprint_Loop", w.round + 1.0 / 20.0, mut fast)
+        model.blend(now, mut fast, sprint)
+        now = move fast
+    }
+}
+
+/// Choose the pose after stepping. The control clock can interrupt any clip.
+pub fn Walker.perform(w: Walker, l: Library, mut now: Vec<model.Stand>) {
+    if w.climbs >= 0.0 { return w.pull_up(l, mut now) }
+    if w.rolls >= 0.0 { return w.roll_pose(l, mut now) }
+    if w.flies { return w.jump_pose(l, mut now) }
+    w.going(l, mut now)
+    if w.striking() {
+        w.cut_pose(l, mut now)
+        return
+    }
+    if w.landed < 0.30 {
+        let land: Vec<model.Stand> = []
+        // Scale the bend by impact speed up to a normal jump. Blend back
+        // into the gait instead of squeezing in the clip's long stand-up.
+        let impact = (-w.rise / 4.9).max(0.0).min(1.0)
+        l.pose(l.find("Jump_Land") ?? 0, w.landed * impact, mut land)
+        model.blend(land, mut now, soft(0.0, 0.30, w.landed).max(0.35 * w.gait().goes))
+    }
+    let weight = w.manner.momentum
+    if weight > 0.0 {
+        let f: view Frame = w.frame
+        let look = w.glance.is * weight
+        let bank = w.bank.is * weight
+        let fold = w.compression() / f.leg
+        let pitch = (0.65 * w.lean.is + 0.35 * w.nod.is) * weight + fold * 0.65
+        f.tilt_joint(mut now, f.spine, turned(look * 0.36).mul(math.Quat.from_rotation_z(bank)).mul(math.Quat.from_rotation_x(pitch)))
+        // Lead the turn with the gaze and keep the eyes near the horizon.
+        f.tilt_joint(mut now, f.neck, turned(look * 0.64).mul(math.Quat.from_rotation_z(-bank * 0.65)).mul(math.Quat.from_rotation_x(-pitch * 0.55)))
+    }
+}
+
+priv fn Walker.compression(w: Walker) -> f32 {
+    w.give.is.max(0.0).min(0.16 * w.frame.leg) * w.manner.momentum
+}
+
+// The two rigs have different local axes. Apply the correction in body space.
+priv fn Frame.tilt_joint(f: Frame, mut now: Vec<model.Stand>, bone: u64, turn: math.Quat) {
+    let parent = f.joint(now, f.up[bone]).turn
+    now[bone].turn = parent.conjugate().mul(turn).mul(parent).mul(now[bone].turn).normalize_or_identity()
+}
+
+priv fn Walker.jump_pose(w: Walker, l: Library, mut now: Vec<model.Stand>) {
+    let t = w.aloft
+    if w.rise > 0.0 {
+        // Skip the long preparation. The controller has already left the ground.
+        l.sample("Jump_Start", (0.08 + 0.92 * t / 0.48).min(1.0), mut now)
+    } else {
+        l.pose(l.find("Jump_Loop") ?? 0, t, mut now)
+        let reach: Vec<model.Stand> = []
+        l.sample("Jump_Land", 0.0, mut reach)
+        model.blend(reach, mut now, (w.left / 0.22).min(1.0))
+    }
+    if t < 0.10 {
+        let from: Vec<model.Stand> = []
+        w.going(l, mut from)
+        model.blend(from, mut now, t / 0.10)
+    }
+}
+
+priv fn Walker.roll_pose(w: Walker, l: Library, mut now: Vec<model.Stand>) {
+    let u = w.rolls
+    // The last sixteen pictures only stand up. Spend most of the roll travelling.
+    let phase = if u < 0.80 { u / 0.80 * 28.0 } else { 28.0 + (u - 0.80) * 80.0 }
+    l.sample("Roll", phase / 44.0, mut now)
+    let weight = soft(0.0, 0.11, u) * (1.0 - soft(0.86, 1.0, u))
+    if weight < 1.0 {
+        let from: Vec<model.Stand> = []
+        w.going(l, mut from)
+        model.blend(from, mut now, weight)
+    }
+}
+
+priv fn Walker.pull_up(w: Walker, l: Library, mut now: Vec<model.Stand>) {
+    let f: view Frame = w.frame
+    let high = (w.climb_to.y - w.climb_from.y) / f.leg
+    let u = w.climbs
+    let tall = w.caught || high > 1.7
+    l.sample(if w.bounds && high < STRIDE { "StepUp" } else if tall { "ClimbUp_2m" } else { "ClimbUp_1m" }, u, mut now)
+    if (w.caught || high > 2.6) && u < 0.50 {
+        // A high edge starts in a hang before the pull over the lip.
+        let hang: Vec<model.Stand> = []
+        if w.caught { l.pose(l.find("Climb_Idle_Loop") ?? 0, w.seconds, mut hang) }
+        else { l.sample("ClimbLedge", (u - 0.17).max(0.0) * 1.3, mut hang) }
+        let hangs = soft(0.10, 0.23, u) * (1.0 - soft(0.32, 0.50, u))
+        model.blend(hang, mut now, 1.0 - hangs)
+    }
+    // The high move already rises inside the clip. The controller supplies that rise here.
+    let root = f.joint(now, f.up[f.hips])
+    let pelvis = f.joint(now, f.hips)
+    let offset = (pelvis.at.y - f.at[f.hips].y).max(0.0)
+    now[f.hips].at = now[f.hips].at.sub(root.turn.conjugate().mul_vec3(math.Vec3.new(0.0, offset, 0.0)))
+    let weight = soft(0.0, 0.14, u) * (1.0 - soft(0.73, 1.0, u))
+    if weight < 1.0 {
+        let base: Vec<model.Stand> = []
+        w.going(l, mut base)
+        model.blend(base, mut now, weight)
+    }
+}
+
+priv fn Library.slash(l: Library, blow: u32, t: f32, mut now: Vec<model.Stand>) {
+    let name = match blow { 0 => "Sword_Light_A", 1 => "Sword_Light_B", _ => "Sword_Light_C" }
+    if t >= 0.36 {
+        l.sample("${name}_Rec", (t - 0.36) / (WHOLE - 0.36), mut now)
+        return
+    }
+    // The blade crosses in just one or two source frames. Give those frames
+    // the same time in all three blows, including the longer third windup.
+    let i = l.find(name) ?? 0
+    let contact = match blow { 0 => 7.1f32, 1 => 7.0f32, _ => 13.73f32 }
+    let frame = if t < 0.15 {
+        (contact - 1.0) * t / 0.15
+    } else if t < 0.25 {
+        contact + (t - 0.20) * 20.0
+    } else {
+        mix(contact + 1.0, l.all[i].act.seconds * 30.0, (t - 0.25) / 0.11)
+    }
+    l.pose(i, frame / 30.0, mut now)
+}
+
+priv fn Walker.cut_pose(w: Walker, l: Library, mut now: Vec<model.Stand>) {
+    let t = w.strikes
+    let cut: Vec<model.Stand> = []
+    l.slash(w.blow, t, mut cut)
+    if w.follows && t < 0.09 { l.slash(w.last_blow, w.last_cut, mut now) }
+    let weight = (t / 0.09).min(1.0) * ((WHOLE - t) / 0.12).min(1.0)
+    model.blend(now, mut cut, weight)
+    now = move cut
+}
+
+/// A joint in body space, including the rig's turned root.
+pub fn Frame.joint(f: Frame, now: Vec<model.Stand>, bone: u64) -> model.Stand {
+    let here = now[bone]
+    let i = bone
+    while f.up[i] != i {
+        i = f.up[i]
+        here.at = now[i].at.add(now[i].turn.mul_vec3(here.at))
+        here.turn = now[i].turn.mul(here.turn)
+    }
+    here
+}
+
+/// Carry a recorded upper body on the walker's continuous stride, including the airborne foot.
+pub fn Walker.walk_pose(w: Walker, mut now: Vec<model.Stand>) {
+    let f: view Frame = w.frame
+    let step: Vec<model.Stand> = []
+    w.pose(mut step)
+    // Preserve the recorded forward lean while the pelvis turns under the shoulders.
+    let old = f.joint(now, f.spine).turn
+    now[f.hips] = step[f.hips]
+    let parent = f.joint(now, f.up[f.spine]).turn
+    now[f.spine].turn = parent.conjugate().mul(old).slerp(step[f.spine].turn, 0.35)
+    now[f.chest].turn = now[f.chest].turn.slerp(step[f.chest].turn, 0.35)
+    for i in 0u64..2 {
+        for j in [f.thigh[i], f.shin[i], f.foot[i], f.toes[i]] { now[j] = step[j] }
+        for j in [f.arm[i], f.fore[i]] { now[j].turn = now[j].turn.slerp(step[j].turn, 0.4) }
+    }
+}
+
+/// Fit only the joints that have a contact. The sample remains the target for everything else.
+pub fn Walker.contacts(w: Walker, mut now: Vec<model.Stand>) {
+    if w.flies || w.rolls >= 0.0 || w.striking() { return }
+    let f: view Frame = w.frame
+    let root = f.joint(now, f.up[f.hips]).turn
+    let back = turned(-w.face)
+    let shift = math.Vec3.ZERO
+    if w.climbs >= 0.0 {
+        let hold = w.holds()
+        if hold == 0.0 { return }
+        // Put the torso within reach of both grips before bending the elbows.
+        for i in 0u64..2 {
+            let shoulder = f.joint(now, f.arm[i]).at
+            let far = f.rest[f.fore[i]].length() + f.rest[f.hand[i]].length()
+            let to = w.grip(i).sub(shoulder.add(shift))
+            shift = shift.add(to.normalize_or_zero().scale((to.length() - far * 0.96).max(0.0)))
+        }
+        now[f.hips].at = now[f.hips].at.add(root.conjugate().mul_vec3(shift.scale(hold)))
+        for i in 0u64..2 {
+            let side = if i == 0 { 1.0f32 } else { -1.0f32 }
+            f.pin(mut now, f.arm[i], f.fore[i], f.hand[i], w.grip(i), math.Vec3.new(side * 0.75, -0.5, -0.8), hold)
+        }
+        return
+    }
+    // Absorb the load over planted feet. Keep the other leg's recorded swing.
+    shift.y = -w.compression()
+    for i in 0u64..2 {
+        if w.feet[i].up { continue }
+        let to = back.mul_vec3(w.feet[i].ankle.sub(w.at)).sub(f.joint(now, f.thigh[i]).at)
+        let reach = (f.rest[f.shin[i]].length() + f.rest[f.foot[i]].length()) * 0.998
+        shift.y = shift.y.min(to.y + (reach * reach - level(to).dot(to)).max(0.0).sqrt())
+    }
+    now[f.hips].at = now[f.hips].at.add(root.conjugate().mul_vec3(shift))
+    for i in 0u64..2 {
+        let foot = w.feet[i]
+        let held = soft(0.0, 1.0, w.held)
+        let weight = if !foot.up { 1.0f32 } else if w.last_plant is .None { swing_weight(foot.s).max(held) } else { mix(w.held_from, 1.0, held) }
+        if weight == 0.0 { continue }
+        let ahead = turned(foot.face - w.face)
+        let sole = math.Quat.from_rotation_arc(math.Vec3.Y, back.mul_vec3(foot.tilt)).mul(ahead)
+        let ankle = back.mul_vec3(foot.ankle.sub(w.at))
+        let end = f.foot[i]
+        let was = f.joint(now, end).turn
+        f.pin(mut now, f.thigh[i], f.shin[i], end, ankle, ahead.mul_vec3(math.Vec3.Z), weight)
+        let target = sole.mul(math.Quat.from_rotation_x(-foot.tip)).mul(f.turn[end])
+        let parent = f.joint(now, f.shin[i]).turn
+        now[end].turn = parent.conjugate().mul(was.slerp(target, weight)).normalize_or_identity()
+    }
+}
+
+// Rotate each link from the recorded pose to a reachable target without changing its length.
+priv fn Frame.pin(f: Frame, mut now: Vec<model.Stand>, a: u64, b: u64, end: u64, to: math.Vec3, pole: math.Vec3, weight: f32) {
+    let start = f.joint(now, a).at
+    let joint = bend(start, to, f.rest[b].length(), f.rest[end].length(), pole)
+    for bone in [a, b] {
+        let from = f.joint(now, bone)
+        let link = from.turn.mul_vec3(f.rest[if bone == a { b } else { end }])
+        let goal = if bone == a { joint } else { to }
+        let delta = math.Quat.from_rotation_arc(link.normalize_or_zero(), goal.sub(from.at).normalize_or_zero())
+        let parent = f.joint(now, f.up[bone]).turn
+        now[bone].turn = parent.conjugate().mul(math.Quat.IDENTITY.slerp(delta, weight)).mul(from.turn).normalize_or_identity()
+    }
+}
+
+/// Apply the balance response over the live clip, holding both soles to
+/// their own targets. The moving foot has its own clearance during a step.
+pub fn Balance.pose(b: Balance, f: Frame, mut now: Vec<model.Stand>) {
+    let effort = b.arms.is.max(0.0).min(1.0)
+    let shift = b.centre.add(math.Vec3.Y.scale(b.under[2] - 0.13 * effort * f.leg))
+    let ankles = b.feet
+    for i in 0u64..2 {
+        let rest = f.at[f.foot[i]]
+        ankles[i] = ankles[i].add(math.Vec3.new(0.0, rest.y + b.under[i], rest.z))
+        let to = ankles[i].sub(f.joint(now, f.thigh[i]).at).sub(b.centre)
+        let length = 0.994 * (f.rest[f.shin[i]].length() + f.rest[f.foot[i]].length())
+        shift.y = shift.y.min(to.y + (length * length - level(to).dot(to)).max(0.0).sqrt())
+    }
+    let parent = f.joint(now, f.up[f.hips]).turn
+    now[f.hips].at = now[f.hips].at.add(parent.conjugate().mul_vec3(shift))
+    let tilt = math.Quat.from_rotation_z(b.roll.is.max(-0.53).min(0.53)).mul(math.Quat.from_rotation_x(b.pitch.is.max(-0.53).min(0.53) + 0.22 * effort))
+    f.tilt_joint(mut now, f.spine, tilt)
+    f.tilt_joint(mut now, f.neck, math.Quat.IDENTITY.slerp(tilt.conjugate(), 0.55))
+    for i in 0u64..2 {
+        let side = if i == 0 { 1.0f32 } else { -1.0f32 }
+        f.tilt_joint(mut now, f.arm[i], math.Quat.from_rotation_z(side * effort * 0.98).mul(math.Quat.from_rotation_x(-0.36 * effort)))
+        f.tilt_joint(mut now, f.fore[i], turned(-side * b.elbows.is * 0.45).mul(math.Quat.from_rotation_x(-0.32 * b.elbows.is)))
+        f.pin(mut now, f.thigh[i], f.shin[i], f.foot[i], ankles[i], math.Vec3.new(0.22 * side, 0.0, 1.0), 1.0)
+        let knee = f.joint(now, f.shin[i]).turn
+        now[f.foot[i]].turn = knee.conjugate().mul(f.turn[f.foot[i]]).normalize_or_identity()
+    }
+}
+
+/// The whole body in the blow, on two flat feet. Balance.pose after it lets them step.
+pub fn Swiper.pose(b: Swiper, s: Swipe, f: Frame, mut now: Vec<model.Stand>) {
+    let (hip, q) = b.turns(s, f)
+    now.clear()
+    for i in 0..f.bones {
+        let up = f.up[i]
+        let turn = if up == i { f.turn[i] } else { q[up].mul(f.turn[up]).conjugate().mul(q[i]).mul(f.turn[i]).normalize_or_identity() }
+        now.push(model.Stand { at: f.rest[i], turn })
+    }
+    let root = f.up[f.hips]
+    now[f.hips].at = f.rest[f.hips].add(f.turn[root].conjugate().mul_vec3(hip.sub(f.at[f.hips])))
+    for i in 0u64..2 {
+        let side = if i == 0 { 1.0f32 } else { -1.0f32 }
+        let ankle = b.stance()[i].add(math.Vec3.new(0.0, f.at[f.foot[i]].y, f.at[f.foot[i]].z))
+        f.pin(mut now, f.thigh[i], f.shin[i], f.foot[i], ankle, math.Vec3.new(0.5 * side, 0.0, 1.0), 1.0)
+        now[f.foot[i]].turn = f.joint(now, f.shin[i]).turn.conjugate().mul(f.turn[f.foot[i]]).normalize_or_identity()
+    }
+}
+
+/// After any ready-made pose of somebody who stays where they are: each foot goes up or down with the ground under it and tilts with it, and the hips sink until the lower foot reaches.
+pub fn Walker.on_land(w: Walker, mut now: Vec<model.Stand>, ground: (f32, f32) -> f32) {
+    let f: view Frame = w.frame
+    let face = turned(w.face)
+    let most = 0.4 * f.leg
+    let up = [0.0f32; 2]
+    let lean = [math.Quat.IDENTITY; 2]
+    for i in 0u64..2 {
+        let p = w.at.add(face.mul_vec3(f.joint(now, f.foot[i]).at))
+        up[i] = (ground(p.x, p.z) - w.at.y).max(-most).min(most)
+        lean[i] = math.Quat.from_rotation_arc(math.Vec3.Y, turned(-w.face).mul_vec3(steep(p, ground)))
+    }
+    f.fit_feet(mut now, up, lean)
+}
+
+/// Shift each ankle vertically and tip the soles in body space. The pelvis follows the lower foot.
+pub fn Frame.fit_feet(f: Frame, mut now: Vec<model.Stand>, up: [f32; 2], lean: [math.Quat; 2]) {
+    f.place_feet(mut now, up, lean, up[0].min(up[1]))
+}
+
+/// Offset each ankle and the pelvis independently. All three heights are in body space.
+pub fn Frame.place_feet(f: Frame, mut now: Vec<model.Stand>, up: [f32; 2], lean: [math.Quat; 2], low: f32) {
+    let root = f.joint(now, f.up[f.hips])
+    now[f.hips].at = now[f.hips].at.add(root.turn.conjugate().mul_vec3(math.Vec3.new(0.0, low, 0.0)))
+    for i in 0u64..2 {
+        let hip = f.joint(now, f.thigh[i]).at
+        let knee = f.joint(now, f.shin[i]).at
+        let foot = f.joint(now, f.foot[i])
+        let to = foot.at.add(math.Vec3.new(0.0, up[i] - low, 0.0))
+        // the knee keeps pointing where the pose had it
+        let out = knee.sub(hip.lerp(foot.at, 0.5))
+        let next = bend(hip, to, knee.distance(hip), foot.at.distance(knee), if out.length() > 0.02 { out } else { math.Vec3.Z })
+        f.tilt_joint(mut now, f.thigh[i], math.Quat.from_rotation_arc(knee.sub(hip).normalize_or_zero(), next.sub(hip).normalize_or_zero()))
+        let shin = f.joint(now, f.shin[i]).at
+        let end = f.joint(now, f.foot[i]).at
+        f.tilt_joint(mut now, f.shin[i], math.Quat.from_rotation_arc(end.sub(shin).normalize_or_zero(), to.sub(shin).normalize_or_zero()))
+        now[f.foot[i]].turn = f.joint(now, f.shin[i]).turn.conjugate().mul(lean[i].mul(foot.turn)).normalize_or_identity()
+    }
+}
+
+/// Between the pose and Walker.contacts.
+pub fn Halt.pose(mut h: Halt, w: Walker, mut now: Vec<model.Stand>, dt: f32) {
+    if w.flies || w.rolls >= 0.0 || w.climbs >= 0.0 || w.striking() { return }
+    h.centre(w, mut now, dt)
+    h.give(w, mut now, dt)
+    h.reach(w, mut now, dt)
+}
+
+/// Brings the hips over the feet that end the walk, and back again when they go on.
+pub fn Halt.centre(mut h: Halt, w: Walker, mut now: Vec<model.Stand>, dt: f32) {
+    let f: view Frame = w.frame
+    let off = math.Vec3.ZERO
+    if w.last_plant is .Some(last) && w.stands(1 - h.foot) is .Some(lead) {
+        let phase = if w.feet[h.foot].up { w.feet[h.foot].s } else { 1.0f32 }
+        // from the leg that stands to a little more on the other
+        let to = lead.lerp(last, 0.56 * soft(0.20, 1.0, phase)).sub(w.at)
+        off = turned(-w.face).mul_vec3(to).sub(f.joint(now, f.hips).at)
+    }
+    let by = math.Vec3.new(h.side.to(off.x, 14.0, dt), 0.0, h.ahead.to(off.z, 12.0, dt))
+    now[f.hips].at = now[f.hips].at.add(f.joint(now, f.up[f.hips]).turn.conjugate().mul_vec3(by))
+}
+
+/// What the stop does to the body: the knees take the load first, then the chest and the arms carry on past the hips.
+pub fn Halt.give(mut h: Halt, w: Walker, mut now: Vec<model.Stand>, dt: f32) {
+    let f: view Frame = w.frame
+    let load = h.load.to(h.brake, 28.0, dt).min(0.9)
+    let pitch = h.chest.swing(0.52 * load, 16.0, 0.55, dt)
+    let reach = h.arms.swing(0.85 * load, 12.0, 0.8, dt)
+    let across = h.across.to(if h.foot == 1 { 1.0 } else { -1.0 }, 10.0, dt)
+    let dip = math.Vec3.new(0.0, -0.135 * load, -0.08 * load).scale(f.leg / RIG_LEG)
+    now[f.hips].at = now[f.hips].at.add(f.joint(now, f.up[f.hips]).turn.conjugate().mul_vec3(dip))
+    f.tilt_joint(mut now, f.spine, math.Quat.from_rotation_x(pitch))
+    f.tilt_joint(mut now, f.neck, math.Quat.from_rotation_x(-0.70 * pitch))
+    for i in 0u64..2 {
+        let side = if i == 0 { 1.0f32 } else { -1.0f32 }
+        let far = 0.62 - 0.24 * side * across
+        f.tilt_joint(mut now, f.arm[i], math.Quat.from_rotation_z(side * 0.38 * reach).mul(math.Quat.from_rotation_x(-pitch - far * reach)))
+        f.tilt_joint(mut now, f.fore[i], math.Quat.from_rotation_x(-0.40 * reach))
+    }
+}
+
+/// Lowers the hips while a foot is still on its way down, so that on a hill they don't drop when it lands, and lets them up again softly.
+priv fn Halt.reach(mut h: Halt, w: Walker, mut now: Vec<model.Stand>, dt: f32) {
+    let f: view Frame = w.frame
+    let low = 0.0f32
+    for i in 0u64..2 {
+        let foot = w.feet[i]
+        let to = turned(-w.face).mul_vec3(foot.ankle.sub(w.at)).sub(f.joint(now, f.thigh[i]).at)
+        let long = (f.rest[f.shin[i]].length() + f.rest[f.foot[i]].length()) * 0.998
+        let need = (to.y + (long * long - level(to).dot(to)).max(0.0).sqrt()).min(0.0)
+        low = low.min(need.max(-0.12 * f.leg) * (if foot.up { soft(0.4, 1.0, foot.s) } else { 1.0 }))
+    }
+    let by = h.sink.to(low, if low < h.sink.is { 60.0 } else { 12.0 }, dt)
+    now[f.hips].at = now[f.hips].at.add(f.joint(now, f.up[f.hips]).turn.conjugate().mul_vec3(math.Vec3.new(0.0, by, 0.0)))
+}

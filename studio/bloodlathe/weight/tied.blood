@@ -1,0 +1,136 @@
+/// A body as a few weights tied to something that moves. Nobody poses it: it is late, it is thrown, and it comes back, because of what it weighs.
+///
+/// moves.Ragdoll isn't used here: it falls free, and nothing of it can be held to a place that moves. When a rider lets go,
+/// `Path.speed` is what `moves.Fall.lets_go` wants, and from there he falls by everybody's rules.
+namespace weight
+
+/// home: where it sits on the mount. spring: how firmly it is drawn there when it hangs, grip: how much more when it holds on. damp: 1 never swings past.
+/// borne: how much of its weight the mount carries while the body sits.
+pub struct Weight { pub home: sinew.V, pub mass: f64, pub spring: f64, pub grip: f64, pub damp: f64, pub borne: f64 }
+
+/// What the body can't do. All of it in the mount's own space; the numbers stand for weights in their order.
+pub enum Rule {
+    /// two weights stay as far apart as they are at home
+    Rod { a: u64, b: u64 }
+    /// between `near` and `far` from a place on the mount: an arm that holds a bar
+    Reach { a: u64, to: sinew.V, near: f64, far: f64 }
+    /// between `near` and `far` from a joint that goes along with weight `from`: a leg at its hip
+    Leg { a: u64, from: u64, hip: sinew.V, near: f64, far: f64 }
+    /// inside a box
+    Keep { a: u64, low: sinew.V, high: sinew.V }
+    /// stays on its side of the middle, `near` away; `more` further out once it, or weight `with`, has risen
+    Aside { a: u64, side: f64, near: f64, more: f64, low: f64, high: f64, with: u64, with_low: f64, with_high: f64 }
+    /// outside a barrel that lies along z at this height
+    Outside { a: u64, height: f64, radius: f64 }
+}
+
+/// The first weight tells whether the body sits: below seat[0] above its home it does, above seat[1] it hangs on by its hands only.
+pub struct Tied { pub weights: Vec<Weight>, pub rules: Vec<Rule>, pub fall: f64, pub seat: [f64; 2], pub loss: f64 = 0.0015, pub passes: u64 = 5 }
+
+/// Where every weight is at every step, in the mount's space. gap: how far apart the last two rounds were: a round that doesn't close shows here.
+pub struct Path { pub at: Vec<Vec<sinew.V>>, pub step: f64, pub gap: f64 }
+
+/// mount: its turn and place at a moment. haul: 0 to 1, how hard he pulls himself back at a moment, though he doesn't sit.
+pub fn Tied.run(t: Tied, seconds: f64, rate: f64, laps: u64, mount: f64 -> (sinew.M, sinew.V), haul: f64 -> f64) -> Path {
+    let n = (seconds * rate).round().to_u64()
+    let dt = seconds / n.to_f64()
+    let count = t.weights.len()
+    let turns: Vec<sinew.M> = []
+    let places: Vec<sinew.V> = []
+    for i in 0..n {
+        let (m, o) = mount(i.to_f64() * dt)
+        turns.push(m)
+        places.push(o)
+    }
+    let p: Vec<sinew.V> = [w.home.add(places[0]) for w in t.weights]
+    let v: Vec<sinew.V> = Vec.filled(count, sinew.V {})
+    let before: Vec<Vec<sinew.V>> = []
+    let now: Vec<Vec<sinew.V>> = []
+    for _lap in 0..laps {
+        before = move now
+        now = []
+        for i in 0..n {
+            let m = turns[i]
+            let o = places[i]
+            let back = undone(m)
+            let j = (i + n - 1) % n
+            let sits = 1.0 - fade(back.of(p[0].sub(o)).y - t.weights[0].home.y, t.seat[0], t.seat[1])
+            let pull = sits.max(haul(i.to_f64() * dt))
+            let old = p.clone()
+            let u: Vec<sinew.V> = []
+            for k in 0..count {
+                let w: view Weight = t.weights[k]
+                let want = m.of(w.home).add(o)
+                let speed = want.sub(turns[j].of(w.home).add(places[j])).scale(1.0 / dt)
+                let firm = w.spring + w.grip * pull
+                let f = want.sub(p[k]).scale(firm).add(speed.sub(v[k]).scale(2.0 * w.damp * std.f64.sqrt(firm)))
+                f.y -= t.fall * (1.0 - sits * w.borne)
+                v[k] = v[k].add(f.scale(dt))
+                u.push(back.of(p[k].add(v[k].scale(dt)).sub(o)))
+            }
+            for _pass in 0..t.passes { for r in t.rules { t.hold(r, mut u) } }
+            for k in 0..count {
+                p[k] = m.of(u[k]).add(o)
+                v[k] = p[k].sub(old[k]).scale((1.0 - t.loss) / dt)
+            }
+            now.push(move u)
+        }
+    }
+    // the last round flows into the one before it, so that the end meets the beginning
+    let gap: f64 = 0.0
+    if before.len() == n {
+        for i in 0..n {
+            let w = fade(i.to_f64() * dt, seconds - 0.5, seconds)
+            for k in 0..count {
+                gap = gap.max(before[i][k].sub(now[i][k]).long())
+                now[i][k] = mix(now[i][k], before[i][k], w)
+            }
+        }
+    }
+    Path { at: move now, step: dt, gap }
+}
+
+priv fn between_of(from: sinew.V, p: sinew.V, near: f64, far: f64) -> sinew.V {
+    let d = p.sub(from)
+    let l = d.long().max(0.000000001)
+    from.add(d.scale(l.max(near).min(far) / l))
+}
+priv fn Tied.hold(t: Tied, r: Rule, mut u: Vec<sinew.V>) {
+    match r {
+        .Rod { a, b } => {
+            let d = u[b].sub(u[a])
+            let l = d.long().max(0.000000001)
+            let (ia, ib) = (1.0 / t.weights[a].mass, 1.0 / t.weights[b].mass)
+            let e = d.scale((l - t.weights[b].home.sub(t.weights[a].home).long()) / l / (ia + ib))
+            u[a] = u[a].add(e.scale(ia))
+            u[b] = u[b].sub(e.scale(ib))
+        }
+        .Reach { a, to, near, far } => { u[a] = between_of(to, u[a], near, far) }
+        .Leg { a, from, hip, near, far } => { u[a] = between_of(u[from].add(hip), u[a], near, far) }
+        .Keep { a, low, high } => {
+            let p = u[a]
+            u[a] = sinew.v(p.x.max(low.x).min(high.x), p.y.max(low.y).min(high.y), p.z.max(low.z).min(high.z))
+        }
+        .Aside { a, side, near, more, low, high, with, with_low, with_high } => {
+            let up = fade(u[a].y - t.weights[a].home.y, low, high).max(fade(u[with].y - t.weights[with].home.y, with_low, with_high))
+            u[a].x = side * (side * u[a].x).max(near + more * up)
+        }
+        .Outside { a, height, radius } => {
+            let (x, y) = (u[a].x, u[a].y - height)
+            let far = std.f64.sqrt(x * x + y * y)
+            if far < radius && far > 0.0 {
+                u[a].x = x * radius / far
+                u[a].y = height + y * radius / far
+            }
+        }
+    }
+}
+
+/// How fast weight k goes through the world in step i, metres a second: what it flies off with if it lets go there.
+pub fn Path.speed(p: Path, i: u64, k: u64, mount: f64 -> (sinew.M, sinew.V)) -> sinew.V {
+    let n = p.at.len()
+    let (after, before) = ((i + 1) % n, (i + n - 1) % n)
+    let (m1, o1) = mount(after.to_f64() * p.step)
+    let (m0, o0) = mount(before.to_f64() * p.step)
+    m1.of(p.at[after][k]).add(o1).sub(m0.of(p.at[before][k]).add(o0)).scale(0.5 / p.step)
+}

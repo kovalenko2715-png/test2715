@@ -1,0 +1,20 @@
+/// dress FIGURE.glb humanoid.moves OUT.glb MOVE ...     the plain mannequin has no moves of its own: this gives it some, to try things on
+namespace dress
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { run()?; 0u8 } catch {
+            model.Bad { why } => { std.sys.Stdio.eprintln(why); 1u8 },
+            moves.Bad { why } => { std.sys.Stdio.eprintln(why); 1u8 },
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("can't read or write $path"); 1u8 },
+        }
+    }
+}
+priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { model.Bad, moves.Bad, std.sys.IoError } {
+    let a = std.os.args()
+    if a.len() < 4 { fail moves.Bad { why: "dress FIGURE.glb humanoid.moves OUT.glb MOVE ..." } }
+    let m = model.read(std.sys.Fs.read(a[0])?)?
+    let book = moves.library(std.sys.Fs.read(a[1])?, m)?
+    for name in a[3..] { m.moves.push(book.all[book.find(name) ?? fail moves.Bad { why: "there is no move $name" }].act.clone()) }
+    std.sys.Fs.write(a[2], m.write()?)?
+}

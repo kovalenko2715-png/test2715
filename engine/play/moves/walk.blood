@@ -1,0 +1,650 @@
+/// Walks, runs, turns, starts and stops, live: a body goes where it is told, and its feet find their own places.
+///
+///     let w = moves.Walker.new(frame, moves.Manner {})
+///     w.step(moves.Wish { go: velocity, face: heading }, dt) { x, z => height_of_the_ground(x, z) }
+///     w.pose(mut figure.now)
+///     figure.world = w.world()
+///
+/// What it holds to: a foot on the ground stays where it stands until it lifts; the knees and hips follow from the feet.
+/// Step length and rhythm come from leg length and speed (Froude), so a giant strides slowly without being told.
+namespace moves
+
+priv const PULL: f32 = 9.81
+priv const DEG: f32 = 0.01745329252
+
+/// How somebody moves, apart from where. 1 is plain; every number may be changed while they walk.
+@repr(C)
+@derive(Copy)
+pub struct Manner {
+    /// how quickly they reach the speed they want, per second. 11 answers like a player's hand, 4 is heavy.
+    pub quick: f32 = 6.0
+    /// the same for stopping and slowing down
+    pub stops: f32 = 6.0
+    /// the most their feet can push, in metres a second each second: what makes a sprint hard to stop or bend. 30 bites, 12 skids.
+    pub grip: f32 = 1000.0
+    /// 0 to 1. Extra distance to shed or redirect speed, without slowing a straight start.
+    pub momentum: f32 = 0.0
+    /// how quickly they turn round, per second
+    pub turns: f32 = 7.0
+    /// 0 comes to rest without swinging past, 1 is a spring: lean, shoulders, arms and knees overshoot and settle
+    pub loose: f32 = 0.0
+    /// how much they lean into a start, a stop and a bend
+    pub leans: f32 = 1.0
+    /// how far the head and shoulders look into a turn before the body follows, 0 to 1
+    pub looks: f32 = 0.0
+    pub stride: f32 = 1.0
+    pub bounce: f32 = 1.0
+    pub sway: f32 = 1.0
+    pub arms: f32 = 1.0
+    /// degrees they stoop, always
+    pub stoop: f32 = 0.0
+    /// how far apart the feet stand
+    pub broad: f32 = 1.0
+    /// heel strike and toe-off angle scale. A high hock needs much less roll than a boot.
+    pub foot_roll: f32 = 1.0
+}
+
+/// go: metres a second over the ground. face: which way the body looks, in radians, 0 along +z and a quarter turn along +x.
+@repr(C)
+@derive(Copy)
+pub struct Wish { pub go: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, pub face: f32 = 0.0 }
+
+@repr(C)
+@derive(Copy)
+priv struct Foot {
+    /// where its ankle stands when the sole is flat, and which way it points
+    at: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    face: f32 = 0.0
+    /// toes up is positive
+    tip: f32 = 0.0
+    up: bool = false
+    /// through the step, 0 to 1
+    s: f32 = 0.0
+    from: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    from_speed: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    from_face: f32 = 0.0
+    from_tip: f32 = 0.0
+    takes: f32 = 0.4
+    /// may lift when its time comes
+    due: bool = true
+    /// the ankle, as drawn
+    ankle: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    speed: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// straight up from the ground it stands on
+    tilt: math.Vec3 = math.Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+    /// just come down: for sounds and dust
+    trod: bool = false
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Walker {
+    pub frame: Frame
+    pub manner: Manner
+    pub recorded: bool = false
+    pub at: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub speed: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub face: f32 = 0.0
+    /// 0 to 1 through two steps; the left foot comes down at 0
+    pub round: f32 = 0.0
+    pub still: bool = true
+    /// Optional last landing on a straight stop. Set at toe-off, in world space.
+    pub last_plant: Option<math.Vec3> = .None
+    /// What the hill adds to a stop, in m/s^2: more than 0 uphill. Halt sets it.
+    pub hill: f32 = 0.0
+    /// how far the foot that closes a stop has come over from the clip to its own way, and where it began
+    held: f32 = 0.0
+    held_from: f32 = 1.0
+    feet: [Foot; 2]
+    turning: Spring = Spring {}
+    ground: Spring = Spring {}
+    lean: Spring = Spring {}
+    bank: Spring = Spring {}
+    side: Spring = Spring {}
+    low: Spring = Spring {}
+    twist: Spring = Spring {}
+    list: Spring = Spring {}
+    chest: Spring = Spring {}
+    /// the chest's lean, later than the hips'
+    nod: Spring = Spring {}
+    /// the head turns first
+    glance: Spring = Spring {}
+    /// how far the knees give under a stop or a landing, in metres
+    give: Spring = Spring {}
+    swing: [Spring; 2] = [Spring {}, Spring {}]
+    elbow: [Spring; 2] = [Spring {}, Spring {}]
+    seconds: f32 = 0.0
+    /// in the air: how fast they rise, and for how long
+    pub flies: bool = false
+    rise: f32 = 0.0
+    aloft: f32 = 0.0
+    /// time to the ground while descending, then time since landing
+    left: f32 = 1.0
+    landed: f32 = 1.0
+    /// 0 on the ground, 1 in the air, softly
+    air: Spring = Spring {}
+    /// through a roll, 0 to 1; below 0 when they don't
+    pub rolls: f32 = -1.0
+    roll_way: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    roll_takes: f32 = 0.7
+    /// through a blow, in seconds of a plain one; below 0 when they don't strike
+    strikes: f32 = -1.0
+    strike_takes: f32 = 0.62
+    pub blow: u32 = 0
+    last_blow: u32 = 0
+    last_cut: f32 = 0.0
+    follows: bool = false
+    /// up an edge, 0 to 1; below 0 when they don't
+    pub climbs: f32 = -1.0
+    caught: bool = false
+    catch_speed: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    climb_takes: f32 = 1.0
+    /// a low edge taken at a run: over it in one stride, no stop below it
+    bounds: bool = false
+    /// metres a second they still have on top
+    carry: f32 = 0.0
+    climb_from: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    climb_to: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+}
+
+/// The numbers of one gait at one speed.
+@repr(C)
+@derive(Copy)
+pub struct Gait { fast: f32, round: f32, stands: f32, ahead: f32, runs: f32, goes: f32 }
+
+priv fn turned(face: f32) -> math.Quat { math.Quat.from_rotation_y(face) }
+priv fn level(v: math.Vec3) -> math.Vec3 { math.Vec3.new(v.x, 0.0, v.z) }
+
+pub fn Walker.new(frame: Frame, manner: Manner) -> Walker {
+    let feet = [Foot {}, Foot {}]
+    let w = Walker { frame, manner, feet }
+    w.put(math.Vec3.ZERO, 0.0)
+    w
+}
+
+/// Stands them somewhere, feet and all.
+pub fn Walker.put(mut w: Walker, at: math.Vec3, face: f32) {
+    w.at = at
+    w.seconds = 0.0
+    w.landed = 1.0
+    w.lean = Spring {}
+    w.nod = Spring {}
+    w.give = Spring {}
+    w.glance = Spring {}
+    w.bank = Spring {}
+    w.face = face
+    w.speed = math.Vec3.ZERO
+    w.still = true
+    w.last_plant = .None
+    w.flies = false
+    w.rolls = -1.0
+    w.climbs = -1.0
+    w.strikes = -1.0
+    w.turning = Spring { is: face }
+    w.ground = Spring { is: at.y }
+    for i in 0u64..2 {
+        let p = w.home(i)
+        w.feet[i] = Foot { at: p, face: face + w.out(i), ankle: p.add(math.Vec3.new(0.0, w.frame.at[w.frame.foot[i]].y, 0.0)) }
+    }
+}
+
+/// Has this foot, 0 left and 1 right, come down in the last step?
+pub fn Walker.trod(w: Walker, i: u64) -> bool { w.feet[i].trod }
+/// Where that foot stands, or None while it is in the air.
+pub fn Walker.stands(w: Walker, i: u64) -> Option<math.Vec3> { if w.feet[i].up { .None } else { .Some(w.feet[i].at) } }
+/// Fraction of the swing from lift to landing. Zero while planted.
+pub fn Walker.swing_phase(w: Walker, i: u64) -> f32 { if w.feet[i].up { w.feet[i].s } else { 0.0 } }
+pub fn Walker.world(w: Walker) -> math.Mat4 { math.Mat4.from_rotation_translation(turned(w.face), w.at) }
+
+/// Ends the walk with the step that is under way: that foot goes to `to` from where it is now, as fast as it is now, and none lifts after it.
+pub fn Walker.close(mut w: Walker, to: math.Vec3) {
+    w.last_plant = .Some(to)
+    w.held = 0.0
+    w.held_from = 1.0
+    for i in 0u64..2 {
+        let f = w.feet[i]
+        if !f.up { continue }
+        w.held_from = swing_weight(f.s)
+        w.feet[i] = Foot { s: 0.0, from: f.ankle, from_speed: f.speed, from_face: f.face, from_tip: f.tip, takes: ((1.0 - f.s) * f.takes).max(0.22 * (w.frame.leg / 0.83).sqrt()), ..f }
+    }
+}
+/// How much a foot in the air is held to its own way and not to the clip's.
+priv fn swing_weight(s: f32) -> f32 { 1.0 - soft(0.0, 0.15, s) + soft(0.85, 1.0, s) }
+
+/// Which way they are turning to, or already look.
+pub fn Walker.turning_to(w: Walker) -> f32 { w.face }
+pub fn Walker.gait(w: Walker) -> Gait {
+    let leg = w.frame.leg
+    let v = level(w.speed).length()
+    // speed as every size of leg feels it: 0.5 a brisk walk, 0.7 the change to a run
+    let fast = v / (PULL * leg).sqrt()
+    if w.recorded { return w.recorded_gait(v, fast) }
+    let step = 1.295 * leg * std.f32.pow(fast.max(0.0001), 0.55) * w.manner.stride
+    let slowest = 1.25 * (leg / 0.83).sqrt()
+    let round = (2.0 * step / v.max(0.001)).min(slowest)
+    let runs = soft(0.62, 0.86, fast)
+    let stands = mix(mix(0.66, 0.60, soft(0.15, 0.55, fast)), mix(0.44, 0.30, soft(0.8, 2.0, fast)), runs)
+    Gait { fast, round, stands, ahead: 0.42 * stands * round, runs, goes: soft(0.02, 0.22, fast) }
+}
+
+/// Seconds for two steps at the speed they go now.
+pub fn Walker.beat(w: Walker) -> f32 { w.gait().round }
+pub fn Walker.out(w: Walker, i: u64) -> f32 { (if i == 0 { 1.0f32 } else { -1.0f32 }) * mix(9.0, 4.0, w.gait().goes) * DEG }
+/// Half the space between the feet: narrower the faster they go.
+priv fn Walker.apart(w: Walker, g: Gait) -> f32 { w.frame.at[w.frame.thigh[0]].x * mix(mix(1.12, 0.62, g.goes), 0.25, g.runs) * w.manner.broad }
+/// Where this foot belongs when they stand.
+priv fn Walker.home(w: Walker, i: u64) -> math.Vec3 {
+    let side = if i == 0 { 1.0f32 } else { -1.0f32 }
+    level(w.at.add(turned(w.face).mul_vec3(math.Vec3.new(side * w.apart(w.gait()), 0.0, side * -0.02 * w.frame.leg)))).add(math.Vec3.new(0.0, w.at.y, 0.0))
+}
+
+// A foot can push off harder than it can absorb a running stride.
+priv fn Manner.resistance(m: Manner) -> f32 { 1.0 + 0.75 * m.momentum }
+
+/// How much harder a stop bites for the hill.
+priv fn Walker.uphill(w: Walker) -> f32 { (1.0 + w.hill * w.manner.resistance() / w.manner.grip.max(0.001)).max(0.3) }
+
+/// Travel after releasing the stick. Integrate constant braking
+/// down to the speed where the exponential stop takes over, then its tail.
+pub fn Walker.stopping_distance(w: Walker) -> f32 {
+    let speed = level(w.speed).length()
+    let brake = (w.manner.grip / w.manner.resistance() * w.uphill()).max(0.001)
+    let stops = (w.manner.stops * w.uphill()).max(0.001)
+    let tail = speed.min(brake / stops)
+    (speed * speed - tail * tail) / (2.0 * brake) + tail / stops
+}
+
+/// One moment further. `ground` says how high the ground is at x, z.
+pub fn Walker.step(mut w: Walker, wish: Wish, dt: f32, ground: (f32, f32) -> f32) {
+    if dt <= 0.0 { return }
+    if w.recorded && w.seconds == 0.0 {
+        for i in 0u64..2 {
+            let p = w.feet[i].at
+            w.feet[i].at.y = ground(p.x, p.z)
+            w.feet[i].tilt = steep(p, ground)
+            w.feet[i].ankle = w.rolled(i, w.feet[i].at, 0.0, w.feet[i].face)
+        }
+    }
+    w.seconds += dt
+    w.landed += dt
+    w.swings_on(dt)
+    let _ = w.air.to(if w.flies { 1.0 } else { 0.0 }, 16.0, dt)
+    if w.climbs >= 0.0 { return w.clamber(dt, ground) }
+    if w.flies {
+        w.fly(wish, dt, ground)
+        // Fit the ankle on touchdown so the following tick starts in contact.
+        if w.recorded && !w.flies {
+            for i in 0u64..2 {
+                let foot = w.feet[i]
+                if !foot.up { w.feet[i].ankle = w.rolled(i, foot.at, foot.tip, foot.face) }
+            }
+        }
+        return
+    }
+    if w.rolls >= 0.0 { return w.tumble(w.rolls, dt, ground) }
+    let was = w.speed
+    let change = level(wish.go).sub(w.speed)
+    // slowing down is its own weight: a wish against the way they go, or a smaller one
+    let slows = w.speed.dot(change) < 0.0
+    change = change.scale(1.0 - std.f32.exp(-(if slows { w.manner.stops * w.uphill() } else { w.manner.quick }) * dt))
+    // Braking and lateral force share one traction budget. Only the forward
+    // component can use full drive. A diagonal cut must pay for both.
+    let along = change.dot(w.speed.normalize_or_zero()).max(0.0)
+    let across = (change.dot(change) - along * along).max(0.0)
+    let cost = if w.speed.length() < 0.001 { 1.0f32 } else { w.manner.resistance() }
+    let effort = (along * along + across * cost * cost).sqrt()
+    let most = w.manner.grip * (if slows { w.uphill() } else { 1.0 }) * dt
+    if effort > most { change = change.scale(most / effort) }
+    w.speed = w.speed.add(change)
+    let wants = level(wish.go).length() > 0.05
+    if wants { w.last_plant = .None }
+    let closing = w.last_plant is .Some(_)
+    w.held = if closing { (w.held + dt / 0.12).min(1.0) } else { (w.held - dt / 0.12).max(0.0) }
+    if !wants && w.speed.length() < 0.03 { w.speed = math.Vec3.ZERO }
+    w.stopped(ground, dt)
+    w.at = w.at.add(w.speed.scale(dt))
+    // The eyes lead. Let the pelvis finish the incoming stride before a pivot.
+    let heading = wish.face
+    if wants && slows && !w.striking() && w.speed.length() > 1.0 {
+        let travel = std.f32.atan2(w.speed.x, w.speed.z)
+        heading = travel + wrap(wish.face - travel) * (1.0 - w.manner.momentum * soft(1.0, 5.0, w.speed.length()))
+    }
+    let turn_to = w.turning.is + wrap(heading - w.turning.is)
+    w.face = w.turning.to(turn_to, w.manner.turns, dt)
+    let _ = w.glance.to(wrap(wish.face - w.face).max(-1.1).min(1.1) * w.manner.looks, 16.0, dt)
+    let g = w.gait()
+
+    // who lifts
+    let moves = wants || w.speed.length() > 0.25
+    if moves && w.still {
+        w.still = false
+        // the foot that is further behind goes first
+        let ahead = if wants { level(wish.go).normalize_or_zero() } else { w.speed.normalize_or_zero() }
+        let left = w.feet[0].at.sub(w.feet[1].at).dot(ahead) <= 0.0
+        w.round = if left { g.stands } else { std.f32.rem_euclid(g.stands - 0.5, 1.0) }
+        w.feet[0].due = left
+        w.feet[1].due = !left
+        // caught in the middle of a step: the walk goes on from there
+        for i in 0u64..2 { if w.feet[i].up { w.round = std.f32.rem_euclid(g.stands + w.feet[i].s * (1.0 - g.stands) - (if i == 0 { 0.0f32 } else { 0.5f32 }), 1.0) } }
+    }
+    if !moves && !w.still && !w.feet[0].up && !w.feet[1].up { w.still = true }
+    if !w.still { w.round = std.f32.rem_euclid(w.round + dt / g.round, 1.0) }
+    for i in 0u64..2 {
+        w.feet[i].trod = false
+        let p = std.f32.rem_euclid(w.round + (if i == 0 { 0.0f32 } else { 0.5f32 }), 1.0)
+        if w.feet[i].up || closing { continue }
+        if p < g.stands { w.feet[i].due = true }
+        let lifts = if w.still {
+            // standing: a foot that has been left behind catches up, one at a time
+            let far = level(w.feet[i].at.sub(w.home(i))).length()
+            let other = level(w.feet[1 - i].at.sub(w.home(1 - i))).length()
+            let askew = wrap(w.feet[i].face - w.face - w.out(i)).abs()
+            !w.feet[1 - i].up && (far > 0.07 * w.frame.leg || askew > 0.42) && far >= other * 0.999
+        } else { p >= g.stands && w.feet[i].due && (g.runs > 0.2 || !w.feet[1 - i].up) }
+        // A sudden change from run to walk lengthens the stance phase.
+        // Release the trailing foot before it drags the hips down behind it.
+        if w.recorded && !w.still && level(w.at.sub(w.feet[i].at)).length() > 0.61 * w.frame.leg { lifts = true }
+        if lifts {
+            let f = w.feet[i]
+            w.feet[i] = Foot { up: true, due: false, s: 0.0, from: f.ankle, from_speed: f.speed, from_face: f.face, from_tip: f.tip, takes: if w.still { 0.36 * (w.frame.leg / 0.83).sqrt() * std.f32.pow(6.0 / w.manner.stops.max(1.0), 0.35) } else { (1.0 - p) * g.round }, ..f }
+        }
+    }
+
+    // the feet on their way
+    for i in 0u64..2 {
+        let f = w.feet[i]
+        if f.up {
+            // it comes down on the beat, also when they speed up on the way
+            let p = std.f32.rem_euclid(w.round + (if i == 0 { 0.0f32 } else { 0.5f32 }), 1.0)
+            let left = if w.still || closing { (1.0 - f.s) * f.takes.max(0.08) } else if p < (if w.recorded { 0.05f32 } else { g.stands * 0.5 }) { 0.0f32 } else { (1.0 - p) * g.round }
+            let s = if left < dt * 0.5 { 1.0f32 } else { (f.s + (1.0 - f.s) * dt / (left + dt)).min(1.0) }
+            let soon = if w.still { math.Vec3.ZERO } else { w.speed.lerp(level(wish.go), 0.35) }
+            // The last step reaches just past the projected centre of mass.
+            if !wants && !w.still && w.recorded && w.manner.momentum > 0.0 {
+                let time = left + g.ahead
+                let reach = w.stopping_distance() + 0.14 * w.frame.leg * g.goes
+                let plant = w.speed.normalize_or_zero().scale((w.speed.length() * time).min(reach) / time.max(0.001))
+                soon = soon.lerp(plant, w.manner.momentum)
+            }
+            let side = (if i == 0 { 1.0f32 } else { -1.0f32 }) * w.apart(g)
+            let face = w.face + wrap(heading - w.face) * (1.0 - std.f32.exp(-5.0 * left))
+            let spot = level(w.at).add(soon.scale(left + g.ahead)).add(turned(face).mul_vec3(math.Vec3.new(side, 0.0, if w.still { side.signum() * -0.02 * w.frame.leg } else { 0.0 })))
+            // a change of mind bends the step, it doesn't break it
+            if f.s > 0.0 { spot = f.at.lerp(spot, 1.0 - std.f32.exp(-dt * 14.0)) }
+            if w.last_plant is .Some(last) { spot = last }
+            // no foot goes up a wall: it comes down beside the other
+            if ground(spot.x, spot.z) > w.at.y + 0.56 * w.frame.leg { spot = level(w.at).add(turned(face).mul_vec3(math.Vec3.new(side, 0.0, 0.0))) }
+            // off an edge the foot doesn't dive ahead: the body falls first
+            spot.y = ground(spot.x, spot.z).max(w.at.y - 0.45 * w.frame.leg)
+            w.feet[i].tilt = f.tilt.lerp(steep(spot, ground), 1.0 - std.f32.exp(-dt * 16.0)).normalize_or_zero()
+            w.feet[i].at = spot
+            w.feet[i].face = f.from_face + wrap(face + w.out(i) - f.from_face) * soft(0.0, 0.9, s)
+            w.feet[i].s = s
+            if s >= 1.0 {
+                if w.recorded { w.feet[i].tilt = steep(spot, ground) }
+                w.feet[i].up = false
+                w.feet[i].trod = true
+                // the hips give as it lands
+                w.low.fast += w.frame.leg * mix(0.10, 0.45, g.runs) * g.goes * w.manner.bounce
+            }
+        }
+        let (ankle, tip) = w.ankle(i, g, dt)
+        w.feet[i].speed = ankle.sub(f.ankle).scale(1.0 / dt)
+        w.feet[i].ankle = ankle
+        w.feet[i].tip = tip
+    }
+
+    let under = (w.feet[0].at.y + w.feet[1].at.y) * 0.5
+    let below = ground(w.at.x, w.at.z)
+    // A long recorded stride can put both landing spots metres ahead on a hill.
+    // Follow the ground under the body there, or a downhill sprint becomes a fall.
+    if w.recorded {
+        w.at.y = w.ground.to(below, 32.0, dt)
+    } else {
+        w.at.y = w.ground.to(under.min(w.feet[0].at.y.min(w.feet[1].at.y) + 0.25 * w.frame.leg).max(below - 0.12 * w.frame.leg), 9.0, dt)
+    }
+    // nothing left to stand on
+    if below < w.at.y - 0.6 * w.frame.leg { w.leap(0.0) }
+    w.settle(was, g, dt)
+}
+
+/// The body over its feet: lean, sway, arms, and how the knees give.
+pub fn Walker.settle(mut w: Walker, was: math.Vec3, g: Gait, dt: f32) {
+    let push = turned(-w.face).mul_vec3(w.speed.sub(was).scale(1.0 / dt))
+    let ahead = turned(-w.face).mul_vec3(w.speed)
+    let slow = 1.0 / w.frame.leg.max(0.1).sqrt()
+    let loose = w.manner.loose
+    let leans = w.manner.leans
+    if w.recorded {
+        // The clips already contain the gait. Add only changes in velocity.
+        let load = if w.flies || w.rolls >= 0.0 || w.climbs >= 0.0 { math.Vec3.ZERO } else { push.scale(1.0 / PULL) }
+        let _ = w.lean.swing((load.z * 0.065 * leans).max(-0.24).min(0.25), 20.0 * slow, loose, dt)
+        let _ = w.nod.swing(w.lean.is, 24.0 * slow, loose, dt)
+        let _ = w.bank.swing((-load.x * 0.10 * leans).max(-0.32).min(0.32), 16.0 * slow, loose, dt)
+        let hold = (-load.z).max(0.0).min(2.0)
+        let _ = w.give.swing(hold * 0.032 * w.frame.leg * w.manner.bounce, 19.0 * slow, loose, dt)
+        return
+    }
+    let _ = w.lean.swing((push.z / PULL * 0.42 * leans).max(-0.22 * leans.max(1.0)).min(0.30 * leans.max(1.0)) + mix(0.035, 0.17, g.runs) * (ahead.z / (0.5 * (PULL * w.frame.leg).sqrt())).max(-1.0).min(1.0), 6.5 * slow, loose, dt)
+    let _ = w.nod.swing(w.lean.is, 11.0 * slow, loose, dt)
+    // the knees take what the feet hold back
+    let holds = (-push.z / PULL).max(0.0).min(2.0)
+    let _ = w.give.swing(holds * 0.045 * w.frame.leg * w.manner.bounce * loose, 13.0 * slow, loose, dt)
+    let _ = w.bank.swing((-(push.x) / PULL * 0.55 * leans).max(-0.3).min(0.3), 6.5 * slow, loose, dt)
+    let tau = std.f32.TAU
+    let mid = std.f32.cos((w.round - g.stands * 0.5) * tau)
+    let strike = std.f32.cos(w.round * tau)
+    // over the foot that carries: most when slow
+    let leg = w.frame.leg
+    let half = w.frame.at[w.frame.thigh[0]].x
+    let over = if w.feet[0].up && !w.feet[1].up { -1.0f32 } else if w.feet[1].up && !w.feet[0].up { 1.0f32 } else { 0.0f32 }
+    let _ = w.side.to(mix(over * half * 0.55, mid * half * mix(0.34, 0.10, g.runs), g.goes) * w.manner.sway, 16.0 * slow, dt)
+    let _ = w.twist.to(-strike * mix(5.0, 8.0, g.runs) * DEG * g.goes, 30.0 * slow, dt)
+    let _ = w.list.to((mid * mix(3.5, 4.0, g.runs) * g.goes + over * 1.5 * (1.0 - g.goes)) * DEG * w.manner.sway, 28.0 * slow, dt)
+    // the shoulders turn against the hips, and later
+    let _ = w.chest.swing(strike * mix(6.0, 13.0, g.runs) * DEG * g.goes * w.manner.arms, 20.0 * slow, loose * 0.6, dt)
+    let reach = leg * 0.992
+    let a = (g.ahead * w.speed.length()).min(reach * 0.75)
+    let deep = leg - (reach * reach - a * a).sqrt()
+    let beat = std.f32.cos((w.round - g.stands * 0.5) * 2.0 * tau)
+    let vault = mix(0.012 * leg, mix(deep, 0.014 * leg, 0.5 + 0.5 * beat), g.goes)
+    let spring = 0.075 * leg + 0.036 * leg * beat * w.manner.bounce
+    let _ = w.low.to(mix(vault, spring, g.runs), 34.0 * slow, dt)
+    for i in 0u64..2 {
+        let back = if i == 0 { strike } else { -strike }
+        let _ = w.swing[i].swing((back * mix(19.0, 42.0, g.runs) - mix(3.0, -6.0, g.runs)) * DEG * mix(0.0, 1.0, (g.fast * 2.2).min(1.0)) * w.manner.arms, 22.0 * slow, loose * 0.6, dt)
+        let _ = w.elbow[i].to((mix(mix(9.0, 17.0, g.goes), 82.0, g.runs) - back * mix(9.0, 18.0, g.runs) * g.goes) * DEG, 18.0 * slow, dt)
+    }
+}
+
+/// The ankle of a foot now, in the world, and how the foot is tipped.
+priv fn Walker.ankle(w: Walker, i: u64, g: Gait, dt: f32) -> (math.Vec3, f32) {
+    let f = w.feet[i]
+    let flat = w.still || w.last_plant is .Some(_)
+    let strikes = mix(mix(4.0, 17.0, g.goes), 6.0, g.runs) * (if flat { 0.0f32 } else { w.manner.foot_roll }) * DEG
+    if f.up {
+        let end = w.rolled(i, f.at, strikes, f.face)
+        let s = f.s
+        let (s2, s3) = (s * s, s * s * s)
+        // leaves as fast as it was going, comes down at rest
+        let p = f.from.scale(2.0 * s3 - 3.0 * s2 + 1.0).add(f.from_speed.scale((s3 - 2.0 * s2 + s) * f.takes)).add(end.scale(3.0 * s2 - 2.0 * s3))
+        let rise = (end.y - f.from.y).max(0.0)
+        p.y += w.frame.leg * mix(mix(0.035, 0.05, g.goes), mix(0.20, 0.34, soft(0.9, 2.2, g.fast)), g.runs) * 6.75 * s * (1.0 - s) * (1.0 - s) + rise * 2.0 * s * (1.0 - s)
+        let tip = mix(f.from_tip, strikes, soft(0.0, 0.92, s)) - g.runs * 0.5 * 6.75 * s * (1.0 - s) * (1.0 - s)
+        return (p, tip)
+    }
+    // on the ground: down from the heel, flat, then up over the ball
+    let p = std.f32.rem_euclid(w.round + (if i == 0 { 0.0f32 } else { 0.5f32 }), 1.0)
+    // A touchdown rounded to this tick can precede the phase wrap by half a tick.
+    let u = if w.still { 0.4f32 } else if f.trod && p > g.stands { 0.0f32 } else { (p / g.stands).min(1.0) }
+    let wanted = if flat { 0.0f32 } else { strikes * (1.0 - soft(0.0, 0.16, u)) - mix(38.0, 46.0, g.runs) * DEG * std.f32.pow(soft(mix(0.52, 0.42, g.runs), 1.12, u), 1.15) / 0.94 * g.goes * w.manner.foot_roll }
+    // Both feet start flat after a climb. Ease into the first heel strike with the walk.
+    if w.recorded { wanted *= g.goes }
+    // a foot just come down or just stopped finds its way there and doesn't jump
+    let tip = f.tip + (wanted - f.tip) * (1.0 - std.f32.exp(-dt * (if w.still { 12.0f32 } else if w.last_plant is .Some(_) && f.tip < 0.0 { 18.0f32 } else { 80.0f32 })))
+    (w.rolled(i, f.at, tip, f.face), tip)
+}
+
+/// The ankle of a foot that stands at `at` and is tipped: over the heel if the toes are up, over the ball if they are down.
+priv fn Walker.rolled(w: Walker, i: u64, at: math.Vec3, tip: f32, face: f32) -> math.Vec3 {
+    let foot = w.frame.at[w.frame.foot[i]]
+    let ball = w.frame.at[w.frame.toes[i]].sub(foot)
+    let pivot = if tip > 0.0 { math.Vec3.new(0.0, -foot.y, -ball.z * 0.38) } else { math.Vec3.new(0.0, -foot.y, ball.z) }
+    let moved = pivot.sub(math.Quat.from_rotation_x(-tip).mul_vec3(pivot))
+    at.add(math.Quat.from_rotation_arc(math.Vec3.Y, w.feet[i].tilt).mul_vec3(math.Vec3.new(0.0, foot.y, 0.0).add(turned(face).mul_vec3(moved))))
+}
+
+/// Every bone's own turn and place, for `model.stand` and the renderer. The body stands at `world()`.
+pub fn Walker.pose(w: Walker, mut now: Vec<model.Stand>) {
+    let f: view Frame = w.frame
+    let g = w.gait()
+    let stoop = w.manner.stoop * DEG
+    let breath = std.f32.sin(w.seconds * 1.55) * (1.0 - g.goes * 0.6)
+    let lean = w.lean.is
+    let hips = turned(w.twist.is).mul(math.Quat.from_rotation_z(w.list.is + w.bank.is * 0.8)).mul(math.Quat.from_rotation_x(lean * 0.65))
+    let nod = if w.manner.loose > 0.0 { w.nod.is } else { lean }
+    let chest = turned(w.chest.is + w.glance.is * 0.35).mul(math.Quat.from_rotation_z(-w.list.is * 0.35 + w.bank.is)).mul(math.Quat.from_rotation_x(nod * 1.15 + stoop + breath * 0.012))
+    let (curl, over, down) = w.curl()
+    let holds = w.holds()
+    // chest over the edge as they pull, upright again as the feet come over
+    let heaves = holds * soft(0.22, 0.48, w.climbs)
+    let folds = w.give.is.max(0.0) / f.leg
+    chest = chest.mul(math.Quat.from_rotation_x(curl * 1.15 + folds * 1.5 + w.air.is * 0.10 + heaves * 0.62))
+    hips = hips.mul(math.Quat.from_rotation_x(curl * 0.25 + folds * 0.6 + heaves * 0.42))
+    let (blow, struck) = w.blow_now()
+    if struck > 0.0 {
+        // the shoulders wind the blow up and throw it, the hips go half the way
+        chest = turned(blow.yaw * struck).mul(chest).mul(math.Quat.from_rotation_x(blow.lean * struck))
+        hips = turned(blow.yaw * 0.40 * struck).mul(hips).mul(math.Quat.from_rotation_x(blow.lean * 0.35 * struck))
+    }
+    let head = turned(w.chest.is * 0.15 + w.glance.is).mul(math.Quat.from_rotation_z(w.bank.is * 0.4)).mul(math.Quat.from_rotation_x(lean * 0.35 + stoop * 0.35 - breath * 0.006 + curl * 1.9))
+    let neck = chest.slerp(head, 0.5)
+    let spine = hips.slerp(chest, 0.45)
+
+    // turns of each bone against its rest, seen in the body's own space; what isn't named goes along with what it hangs from
+    let turn = [math.Quat.IDENTITY; 96]
+    let named = [false; 96]
+    turn[f.hips] = hips
+    named[f.hips] = true
+    turn[f.spine] = spine
+    named[f.spine] = true
+    turn[f.chest] = chest
+    named[f.chest] = true
+    turn[f.neck] = neck
+    named[f.neck] = true
+    turn[f.head] = head
+    named[f.head] = true
+
+    // the hips: over the feet, and never higher than the legs reach
+    let back = turned(-w.face)
+    let feet = [back.mul_vec3(w.feet[0].ankle.sub(w.at)), back.mul_vec3(w.feet[1].ankle.sub(w.at))]
+    let middle = f.at[f.hips].add(math.Vec3.new(w.side.is, -w.low.is - w.give.is * (1.0 - curl), -std.f32.sin(lean) * 0.10 * f.leg))
+    let reach = f.leg * 0.998
+    for i in 0u64..2 {
+        let hip = middle.add(hips.mul_vec3(f.at[f.thigh[i]].sub(f.at[f.hips])))
+        let d = level(feet[i].sub(hip)).length().min(reach * 0.95)
+        let top = feet[i].y + (reach * reach - d * d).sqrt()
+        let counts = if w.feet[i].up { (1.0 - soft(0.0, 0.4, w.feet[i].s)).max(soft(0.55, 1.0, w.feet[i].s)) } else { 1.0f32 }
+        if w.flies || curl > 0.0 || w.climbs >= 0.0 { counts = 0.0 }
+        if hip.y > top { middle.y -= (hip.y - top) * counts }
+    }
+    for i in 0u64..2 {
+        let hip = middle.add(hips.mul_vec3(f.at[f.thigh[i]].sub(f.at[f.hips])))
+        let rest_hip = f.at[f.thigh[i]]
+        let rest_knee = f.at[f.shin[i]]
+        let rest_foot = f.at[f.foot[i]]
+        let points = turned(wrap(w.feet[i].face - w.face))
+        let ahead = hips.slerp(points, 0.6).mul_vec3(math.Vec3.Z)
+        let knee = bend(hip, feet[i], rest_knee.distance(rest_hip), rest_foot.distance(rest_knee), ahead)
+        turn[f.thigh[i]] = aim(rest_knee.sub(rest_hip), math.Vec3.Z, knee.sub(hip), ahead)
+        named[f.thigh[i]] = true
+        turn[f.shin[i]] = aim(rest_foot.sub(rest_knee), math.Vec3.Z, feet[i].sub(knee), ahead)
+        named[f.shin[i]] = true
+        let tip = w.feet[i].tip
+        let sole = math.Quat.from_rotation_arc(math.Vec3.Y, back.mul_vec3(w.feet[i].tilt)).mul(points)
+        turn[f.foot[i]] = sole.mul(math.Quat.from_rotation_x(-tip))
+        named[f.foot[i]] = true
+        // the toes stay down while the heel rises
+        turn[f.toes[i]] = sole.mul(math.Quat.from_rotation_x(-tip * (if tip > 0.0 { 1.0f32 } else if w.feet[i].up { 0.15 + 0.85 * soft(0.0, 0.35, w.feet[i].s) } else { 0.15f32 })))
+        named[f.toes[i]] = true
+
+        // the arms hang from the shoulders and swing against the legs
+        let side = if i == 0 { 1.0f32 } else { -1.0f32 }
+        let swings = mix(w.swing[i].is, 1.0, curl) + folds * 0.9
+        let bends = mix(w.elbow[i].is, 1.9, curl) + 0.45 * w.air.is
+        let hangs = math.Vec3.new(side * std.f32.sin((8.0 + 7.0 * g.runs + 34.0 * w.air.is) * DEG), -1.0, 0.0)
+        let carried = chest.slerp(math.Quat.IDENTITY, 0.35)
+        let upper = carried.mul(math.Quat.from_rotation_x(swings)).mul_vec3(hangs)
+        let inward = math.Quat.from_rotation_y(-side * (0.18 + 0.30 * g.runs))
+        let ahead_of = carried.mul(math.Quat.from_rotation_x(swings)).mul(inward).mul_vec3(math.Vec3.Z)
+        let axis = upper.normalize_or_zero().cross(ahead_of).normalize_or_zero()
+        let lower = math.Quat.from_axis_angle(axis, bends).mul_vec3(upper)
+        let front = math.Quat.from_axis_angle(axis, bends).mul_vec3(ahead_of)
+        if holds > 0.0 {
+            // hands on the edge, elbows out and down
+            let (from, elbow_rest, hand_rest) = (f.at[f.arm[i]], f.at[f.fore[i]], f.at[f.hand[i]])
+            let shoulder = middle.add(hips.mul_vec3(f.at[f.spine].sub(f.at[f.hips]))).add(spine.mul_vec3(f.at[f.chest].sub(f.at[f.spine]))).add(chest.mul_vec3(from.sub(f.at[f.chest])))
+            let grip = w.grip(i)
+            let elbow = bend(shoulder, grip, elbow_rest.distance(from), hand_rest.distance(elbow_rest), math.Vec3.new(side * 0.55, -0.5, -0.75))
+            upper = upper.normalize_or_zero().lerp(elbow.sub(shoulder).normalize_or_zero(), holds)
+            lower = lower.normalize_or_zero().lerp(grip.sub(elbow).normalize_or_zero(), holds)
+            ahead_of = ahead_of.lerp(math.Vec3.new(0.0, 0.3, 1.0), holds)
+            front = front.lerp(math.Vec3.new(0.0, 1.0, 0.4), holds)
+        }
+        let hand = math.Quat.from_axis_angle(axis, 0.12)
+        let grips = math.Quat.IDENTITY
+        let armed = if i == 1 { struck } else { 0.0f32 }
+        if armed > 0.0 {
+            let (from, elbow_rest, hand_rest) = (f.at[f.arm[i]], f.at[f.fore[i]], f.at[f.hand[i]])
+            let shoulder = middle.add(hips.mul_vec3(f.at[f.spine].sub(f.at[f.hips]))).add(spine.mul_vec3(f.at[f.chest].sub(f.at[f.spine]))).add(chest.mul_vec3(from.sub(f.at[f.chest])))
+            let long = elbow_rest.distance(from) + hand_rest.distance(elbow_rest)
+            let wrist = shoulder.add(blow.hand.scale(long * 0.94))
+            let elbow = bend(shoulder, wrist, elbow_rest.distance(from), hand_rest.distance(elbow_rest), math.Vec3.new(-0.65, -0.65, -0.35))
+            let (_, blade, edge) = grip_of(f)
+            let held = wrist.sub(elbow).normalize_or_zero()
+            upper = round_to(upper, elbow.sub(shoulder), armed)
+            lower = round_to(lower, held, armed)
+            ahead_of = ahead_of.normalize_or_zero().lerp(blow.edge, armed)
+            front = front.normalize_or_zero().lerp(blow.blade, armed)
+            grips = aim(blade, edge, blow.blade, blow.edge.add(held.scale(0.5)))
+        }
+        turn[f.arm[i]] = aim(f.at[f.fore[i]].sub(f.at[f.arm[i]]), math.Vec3.Z, upper, ahead_of)
+        named[f.arm[i]] = true
+        let fore = aim(f.at[f.hand[i]].sub(f.at[f.fore[i]]), math.Vec3.Z, lower, front)
+        turn[f.fore[i]] = fore
+        named[f.fore[i]] = true
+        turn[f.hand[i]] = hand.mul(fore).slerp(grips, armed)
+        named[f.hand[i]] = true
+    }
+
+    // a roll is the curled body turned over as one, lying on the ground with whatever is lowest
+    let round = math.Quat.from_rotation_x(over)
+    if curl > 0.0 || over > 0.0 {
+        let centre = middle.add(math.Vec3.new(0.0, 0.10 * f.leg, 0.16 * f.leg * curl))
+        middle = centre.add(round.mul_vec3(middle.sub(centre)))
+        for i in 0..f.bones { turn[i] = round.mul(turn[i]) }
+    }
+    now.clear()
+    let places = [math.Vec3.ZERO; 96]
+    let lowest = 1.0e9f32
+    let whole = [math.Quat.IDENTITY; 96]
+    let all = [math.Quat.IDENTITY; 96]
+    for i in 0..f.bones {
+        let u = f.up[i]
+        let alone = u == i
+        let mine = if named[i] { turn[i] } else if alone { math.Quat.IDENTITY } else { whole[u] }
+        whole[i] = mine
+        all[i] = mine.mul(f.turn[i])
+        let (hangs, from) = if alone { (math.Quat.IDENTITY, math.Vec3.ZERO) } else { (all[u], f.at[u]) }
+        let at = if i == f.hips { hangs.conjugate().mul_vec3(middle.sub(from)) } else { f.rest[i] }
+        let here = if i == f.hips { middle } else if alone { at } else { places[u].add(all[u].mul_vec3(f.rest[i])) }
+        places[i] = here
+        let thick = if i == f.head { 0.17f32 } else if i == f.chest || i == f.hips || i == f.spine { 0.15f32 } else { 0.07f32 }
+        lowest = lowest.min(here.y - thick * f.leg / 0.83)
+        now.push(model.Stand { turn: hangs.conjugate().mul(all[i]).normalize_or_identity(), at })
+    }
+    if down > 0.0 {
+        let hangs = if f.up[f.hips] == f.hips { math.Quat.IDENTITY } else { all[f.up[f.hips]] }
+        now[f.hips].at = now[f.hips].at.add(hangs.conjugate().mul_vec3(math.Vec3.new(0.0, -lowest * down, 0.0)))
+    }
+}

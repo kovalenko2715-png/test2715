@@ -1,0 +1,154 @@
+/// The body as cloth and hair feel it: round every bone, how far its skin is on each side. Measured from the model itself, so nothing has to be made for it.
+namespace cloth
+
+const SLICES: u64 = 8
+const SIDES: u64 = 12
+
+/// The skin round one bone, in the pose of rest: along `way` from `low` to `high`, and the distance to the skin in SLICES times SIDES directions.
+/// arm: it belongs to an arm, from the shoulder on.
+struct Form { bone: u64, arm: bool, from: math.Vec3, way: math.Vec3, u: math.Vec3, v: math.Vec3, low: f32, high: f32, skin: Vec<f32>, reach: f32, mid: f32 }
+/// The same where the bone is now.
+@derive(Copy)
+struct Placed { from: math.Vec3, way: math.Vec3, u: math.Vec3, v: math.Vec3 }
+
+fn f32_of(b: [u8], at: u64) -> f32 { std.f32.from_bits(std.bytes.load_u32_le(b, at)) }
+fn vec_of(b: [u8], at: u64) -> math.Vec3 { math.Vec3.new(f32_of(b, at), f32_of(b, at + 4), f32_of(b, at + 8)) }
+
+/// Any two ways across this one.
+priv fn across(way: math.Vec3) -> (math.Vec3, math.Vec3) {
+    let u = (if way.y.abs() < 0.8 { math.Vec3.Y } else { math.Vec3.Z }).cross(way).normalize_or_zero()
+    (u, way.cross(u))
+}
+priv fn finger(m: model.Model, bone: u64) -> bool {
+    let i = bone
+    loop {
+        let .Some(u) = m.bones[i].up else { return false }
+        if m.bones[u].name.starts_with("hand") { return true }
+        i = u
+    }
+}
+
+fn arm_bone(name: str) -> bool { name.starts_with("upperarm") || name.starts_with("lowerarm") || name.starts_with("hand") }
+
+/// The bones of both arms in the pose of rest, from joint to joint, down to the knuckles.
+fn arms(m: model.Model) -> Vec<(math.Vec3, math.Vec3)> {
+    let home: Vec<math.Vec3> = [(b.undo.try_inverse() ?? math.Mat4.IDENTITY).transform_point3(math.Vec3.ZERO) for b in m.bones]
+    let out: Vec<(math.Vec3, math.Vec3)> = []
+    for b in 0..m.bones.len() {
+        let .Some(u) = m.bones[b].up else { continue }
+        if arm_bone(m.bones[u].name) && (arm_bone(m.bones[b].name) || m.bones[b].name.starts_with("middle_01")) { out.push((home[u], home[b])) }
+    }
+    out
+}
+
+fn forms(m: model.Model) -> Vec<Form> {
+    let own: Vec<Vec<math.Vec3>> = [[] for _ in 0..m.bones.len()]
+    for p in m.parts {
+        if !p.bends { continue }
+        for i in 0..p.points.len() / model.POINT {
+            let k = i * model.POINT
+            let e = 0u64
+            for h in 1u64..4 { if p.points[k + 36 + h] > p.points[k + 36 + e] { e = h } }
+            own[p.points[k + 32 + e].to_u64()].push(vec_of(p.points, k))
+        }
+    }
+    let out: Vec<Form> = []
+    for b in 0..m.bones.len() {
+        if own[b].len() < 24 || finger(m, b) { continue }
+        let rest = m.bones[b].undo.try_inverse() ?? math.Mat4.IDENTITY
+        let from = rest.transform_point3(math.Vec3.ZERO)
+        // along the bone: to the farthest that hangs from it, or to the middle of its own skin
+        let to = math.Vec3.ZERO
+        for q in own[b] { to = to.add(q.scale(1.0 / own[b].len().to_f32())) }
+        if m.bones[b].name != "Head" && m.bones[b].name != "head" {
+            let far = 0.03f32
+            for c in 0..m.bones.len() {
+                if m.bones[c].up != .Some(b) { continue }
+                let q = (m.bones[c].undo.try_inverse() ?? math.Mat4.IDENTITY).transform_point3(math.Vec3.ZERO)
+                if q.distance(from) > far { far = q.distance(from); to = q }
+            }
+        } else { from = to.sub(math.Vec3.Y.scale(0.1)); to = to.add(math.Vec3.Y.scale(0.1)) }
+        let way = to.sub(from).normalize_or_zero()
+        if way.length() < 0.5 { continue }
+        // round the middle of the skin: the joint often lies near the back
+        let mid = math.Vec3.ZERO
+        for q in own[b] { mid = mid.add(q.scale(1.0 / own[b].len().to_f32())) }
+        from = mid.sub(way.scale(mid.sub(from).dot(way)))
+        let (u, v) = across(way)
+        let (low, high) = (1.0e9f32, -1.0e9f32)
+        for q in own[b] { let t = q.sub(from).dot(way); low = low.min(t); high = high.max(t) }
+        let long = (high - low).max(0.001)
+        let skin = Vec.filled(SLICES * SIDES, 0.0f32)
+        let reach = 0.0f32
+        for q in own[b] {
+            let d = q.sub(from)
+            let (x, y, t) = (d.dot(u), d.dot(v), d.dot(way))
+            let s = ((t - low) / long * SLICES.to_f32()).to_u64()
+            let slice = if s >= SLICES { SLICES - 1 } else { s }
+            let side = (std.f32.rem_euclid(std.f32.atan2(y, x) / std.f32.TAU, 1.0) * SIDES.to_f32()).to_u64() % SIDES
+            let r = std.f32.hypot(x, y)
+            let i = slice * SIDES + side
+            skin[i] = skin[i].max(r)
+            reach = reach.max(std.f32.hypot(r, t - (low + high) * 0.5))
+        }
+        // where no point fell, what lies beside it
+        for _ in 0u64..4 {
+            let was = skin.clone()
+            for s in 0..SLICES { for a in 0..SIDES {
+                if was[s * SIDES + a] > 0.0 { continue }
+                skin[s * SIDES + a] = was[s * SIDES + (a + 1) % SIDES].max(was[s * SIDES + (a + SIDES - 1) % SIDES])
+            } }
+        }
+        out.push(Form { bone: b, arm: arm_bone(m.bones[b].name), from, way, u, v, low, high, skin: move skin, reach: reach + 0.05, mid: (low + high) * 0.5 })
+    }
+    out
+}
+
+fn Form.placed(f: Form, by: math.Mat4) -> Placed { Placed { from: by.transform_point3(f.from), way: by.transform_vector3(f.way), u: by.transform_vector3(f.u), v: by.transform_vector3(f.v) } }
+fn Placed.between(a: Placed, b: Placed, t: f32) -> Placed { Placed { from: a.from.lerp(b.from, t), way: a.way.lerp(b.way, t), u: a.u.lerp(b.u, t), v: a.v.lerp(b.v, t) } }
+
+/// Where a spot has to go to lie `off` over the skin, and where that bit of skin was at the beginning of the step. None: it is outside.
+/// came: where the spot was then. It leaves on the side it came from, or a thin leg would slip through a coat in one stride.
+fn Form.meets(f: Form, now: Placed, was: Placed, p: math.Vec3, came: math.Vec3, off: f32) -> Option<(math.Vec3, math.Vec3, math.Vec3)> {
+    let d = p.sub(now.from)
+    let t = d.dot(now.way)
+    let (x, y) = (d.dot(now.u), d.dot(now.v))
+    let c = came.sub(was.from)
+    let (cx, cy) = (c.dot(was.u), c.dot(was.v))
+    let cr = std.f32.hypot(cx, cy)
+    // it may be past the bone already: then what counts is where it went by closest
+    if cr > 0.01 && cx * x + cy * y < 0.0 {
+        let (gx, gy) = (x - cx, y - cy)
+        let s = (-(cx * gx + cy * gy) / (gx * gx + gy * gy)).max(0.0).min(1.0)
+        let ct = c.dot(was.way)
+        let there = ct + (t - ct) * s
+        if there < f.low || there > f.high || t < f.low - 0.04 || t > f.high + 0.04 { return .None }
+        let skin = f.out(there, cx, cy)
+        if skin <= 0.0 || std.f32.hypot(cx + gx * s, cy + gy * s) >= skin { return .None }
+        return .Some(f.at(now, was, t, cx / cr, cy / cr, skin + off))
+    }
+    if t < f.low || t > f.high { return .None }
+    let r2 = x * x + y * y
+    if r2 > (f.reach + off) * (f.reach + off) { return .None }
+    let r = r2.sqrt().max(1.0e-5)
+    let (ux, uy) = if cr > 0.01 && cx * x + cy * y < 0.5 * cr * r { (cx / cr, cy / cr) } else { (x / r, y / r) }
+    let skin = f.out(t, ux, uy)
+    if skin <= 0.0 || r >= skin + off { return .None }
+    .Some(f.at(now, was, t, ux, uy, skin + off))
+}
+/// The spot `r` from the bone in that direction, where it was a step ago, and the way out.
+priv fn Form.at(f: Form, now: Placed, was: Placed, t: f32, ux: f32, uy: f32, r: f32) -> (math.Vec3, math.Vec3, math.Vec3) {
+    let out = now.u.scale(ux).add(now.v.scale(uy))
+    (now.from.add(now.way.scale(t)).add(out.scale(r)), was.from.add(was.way.scale(t)).add(was.u.scale(ux * r)).add(was.v.scale(uy * r)), out)
+}
+/// How far the skin is from the bone at t along it, in that direction.
+priv fn Form.out(f: Form, t: f32, x: f32, y: f32) -> f32 {
+    let along = ((t - f.low) / (f.high - f.low) * SLICES.to_f32() - 0.5).max(0.0).min(SLICES.to_f32() - 1.001)
+    let around = std.f32.rem_euclid(std.f32.atan2(y, x) / std.f32.TAU, 1.0) * SIDES.to_f32() + SIDES.to_f32() - 0.5
+    let (s, a) = (along.to_u64(), around.to_u64())
+    let (ds, da) = (along - s.to_f32(), around - a.to_f32())
+    let (a0, a1) = (a % SIDES, (a + 1) % SIDES)
+    let near = f.skin[s * SIDES + a0] * (1.0 - da) + f.skin[s * SIDES + a1] * da
+    let next = f.skin[(s + 1) * SIDES + a0] * (1.0 - da) + f.skin[(s + 1) * SIDES + a1] * da
+    near * (1.0 - ds) + next * ds
+}

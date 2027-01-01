@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Bloodlathe model stage</title>
+<meta name="claude:search" content="A 3D stage for game characters, drawn live in the browser. Pick a model and one of its moves, turn it with a finger, slow it down. Or hit it with a fireball, a meteor, lightning, ice, a tornado or a boulder: it is thrown over, falls with loose joints and gets up again.">
+<style>
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{margin:0;height:100%;background:#101214;color:#ecebe5;font:16px/1.4 system-ui,sans-serif;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab;outline:0}
+#desk{position:fixed;left:50%;translate:-50%;bottom:calc(10px + env(safe-area-inset-bottom));width:min(760px,calc(100vw - 20px));max-height:calc(100dvh - 20px);overflow-y:auto;touch-action:pan-y;padding:10px;display:grid;gap:8px;background:#14171ae6;border-radius:12px;color-scheme:dark}
+.line{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.line>label{flex:1 1 150px;min-width:0}
+button,select{min-height:36px;padding:0 12px;font:inherit;font-size:14px;color:#ecebe5;background:#2a3036;border:0;border-radius:8px;touch-action:manipulation}select{width:100%;text-overflow:ellipsis}
+button.on{background:#efbb61;color:#14171a;font-weight:600}:is(button,select,input):focus-visible{outline:2px solid #efbb61;outline-offset:1px}
+input[type=range]{flex:1 1 110px;min-width:0;height:36px;margin:0;accent-color:#efbb61;touch-action:none}#go{width:60px}
+#sides button{flex:1 0 auto;padding:0 8px;background:#7c3f22}#sides button:active{background:#c4632c}
+#hits{display:flex;gap:6px}#hits button{flex:1 1 0;min-width:0;min-height:48px;padding:0;display:grid;place-content:center;background:#7c3f22}#hits button:hover{background:#96502d}#hits button:active{background:#d9753a}#hits button.calm{background:#2a3036}#hits svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#rest{display:grid;gap:8px}#push{display:grid;gap:8px;font-size:14px}
+@media(pointer:coarse){button,select,input[type=range]{min-height:44px}select{font-size:16px}}
+#state{position:fixed;left:16px;right:16px;top:calc(16px + env(safe-area-inset-top));margin:0;text-align:center;font-weight:600;text-shadow:0 1px 6px #000b;pointer-events:none}
+#wait{position:fixed;inset:0;display:grid;place-content:center;gap:14px;text-align:center;padding:24px;background:#101214;z-index:2}#wait progress{width:min(70vw,320px);height:8px;accent-color:#efbb61}#wait p{margin:0;max-width:34ch}
+#note{position:fixed;left:16px;right:16px;top:calc(44px + env(safe-area-inset-top));margin:0;color:#ff9d86;z-index:3}#note:empty{display:none}
+</style>
+<canvas tabindex="0" aria-label="The creature. Drag to turn, pinch or wheel to go nearer."></canvas>
+<p id="state" role="status"></p>
+<div id="desk">
+<div class="line"><label><select id="who" aria-label="Model"></select></label><label id="acts"><select id="moves" aria-label="Move"></select></label></div>
+<div class="line" id="time"><button id="go">Stop</button><input id="at" type="range" min="0" max="1" step=".001" value="0" aria-label="Moment of the move"><button id="slow">Slow</button><button id="also" aria-expanded="false" aria-controls="rest">More</button></div>
+<div id="rest" hidden><div class="line" id="more"></div>
+<div id="push"><label><select id="behind" aria-label="What stands behind it"></select></label><div class="line">Gentle<input id="hard" type="range" min=".3" max="5" step=".05" value="1.2" aria-label="How hard">Hard</div><div class="line" id="sides"><span>Push from</span></div></div></div>
+<div id="hits" role="group" aria-label="Hit it with"></div>
+</div>
+<div id="wait" role="status"><p id="word">Opening</p><progress id="bar" max="1" value="0"></progress></div>
+<script type="module">
+// Our models and their moves, one at a time, for a finger or a mouse. What one sees is the stage's own program (studio/stage/page); share.sh puts the files side by side.
+// models.json beside it: [{ name, file, kilos }], as share.sh writes it. Inside this repository it takes everybody in creatures.json instead. An address that ends in #big-goblin opens the one called Big goblin.
+const home = location.pathname.includes('/studio/stage/show/') ? '/' : './';
+const $ = id => document.getElementById(id), canvas = document.querySelector('canvas'), touch = matchMedia('(pointer:coarse)').matches;
+canvas.dataset.lines = touch ? 900 : 1440; if (touch) canvas.dataset.samples = 1;
+
+// A white sun, dimmed until skin and cloth look as in their drawings: the drawings hold some light already, and full morning sun bleached them.
+const LIGHT = [['sunRed', .88], ['sunGreen', .98], ['sunBlue', 1.25], ['exposure', .36]];
+
+// ---- fingers. Before the engine listens: Safari doesn't say how far a finger moved, and two fingers go nearer
+const fingers = new Map(), apart = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y) };
+addEventListener('pointerdown', e => { if (e.pointerType == 'touch' && e.target == canvas) fingers.set(e.pointerId, { x: e.clientX, y: e.clientY }) }, true);
+for (const w of ['pointerup', 'pointercancel']) addEventListener(w, e => { fingers.delete(e.pointerId); if (w == 'pointercancel') canvas.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })) }, true);
+addEventListener('pointermove', e => {
+  const f = fingers.get(e.pointerId); if (!f || !e.isTrusted) return; e.stopImmediatePropagation();
+  const before = fingers.size > 1 ? apart() : 0, dx = e.clientX - f.x, dy = e.clientY - f.y; f.x = e.clientX; f.y = e.clientY;
+  if (before) canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -833 * Math.log(apart() / before), cancelable: true }));
+  else canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: e.clientX, clientY: e.clientY, movementX: dx, movementY: dy }));
+}, true);
+
+// ---- the program behind it: words go in as orders, `there` comes back. As in studio/stage/page/desk.blood
+const orders = [], send = (...w) => orders.push(w.join('\t')), NUMBERS = 37;
+let order, last = performance.now(), opened, there, moment = 0, hold = false, given = 0, seen = [];
+const ready = new Promise(r => opened = r), told = words => { const [what, , ...more] = words.split('\t'); if (what == 'open') opened(); else if (what == 'there' && !there?.waits) learnt(more); else if (what == 'there') { there.waits = false; there.yes(more) } else if (what == 'falls') { $('state').textContent = more[0]; if (!falls) { falls = true; asked = false; send('teach', him(), Object.keys(LEARNS).join()); draw() } } else if (what == 'bad' && asked) { asked = false; console.log(words) } else if (what == 'bad') { there?.no(Error(more.join(' '))); console.error(words) } };
+const desk = m => ({
+  stage_next() { if (!orders.length) return 0; order = new TextEncoder().encode(orders.shift()); return order.length },
+  stage_take(at, n) { m.bytes(at, n).set(order) },
+  stage_passed() { const now = performance.now(), dt = Math.min(.05, (now - last) / 1000); last = now; if (!hold) return dt; const g = given; given = 0; return g },
+  stage_tell(at, n) { told(m.text(at, n)) },
+  stage_now(at, n) { if (n > NUMBERS) moment = m.f32(at, n)[NUMBERS]; if (now && document.activeElement != $('at')) $('at').value = moment / now.long; const s = seen; seen = []; s.forEach(f => f()) },
+});
+
+// ---- a model comes in: its bytes are counted, and its height is read from its own list of parts
+// share.sh packs the models, for a public link hands out no .glb: whole.mjs unpacks them
+if (home != '/') await (await import(home + 'engine/web/whole.mjs')).few();
+const kept = new Map(), real = window.fetch.bind(window);
+window.fetch = async at => { const b = kept.get(String(at).replace(/^(\.?\/)+/, '')); return b ? new Response(b) : real(at) };
+async function bring(file) {
+  if (kept.has(file)) return kept.get(file); const r = await real(home + file); if (!r.ok) throw Error(`${file} isn't there`);
+  const all = +r.headers.get('content-length') || 0, bits = []; let n = 0;
+  for (const from = r.body.getReader(); ;) { const { done, value } = await from.read(); if (done) break; bits.push(value); n += value.length; if (all > n) $('bar').value = n / all; else $('bar').removeAttribute('value'); $('word').textContent = `Bringing in ${now0} (${(n / 1e6).toFixed(0)} MB)` }
+  const b = new Uint8Array(await new Blob(bits).arrayBuffer()); kept.clear(); kept.set(file, b); return b;
+}
+const loose = b => JSON.parse(new TextDecoder().decode(b.subarray(20, 20 + new DataView(b.buffer).getUint32(12, true)))).meshes?.some(m => /^(cloth|hair)-/.test(m.name));
+// how tall somebody is, with what he carries: a piece hung on a bone lies in that bone's own measure
+const height = b => { const j = JSON.parse(new TextDecoder().decode(b.subarray(20, 20 + new DataView(b.buffer).getUint32(12, true)))), up = []; (j.nodes ?? []).forEach((n, i) => n.children?.forEach(c => up[c] = i)); let h = 0;
+  const from = (i, p) => { for (; i != null; i = up[i]) { const { scale: s = [1, 1, 1], rotation: [x, y, z, w] = [0, 0, 0, 1], translation: t = [0, 0, 0] } = j.nodes[i], [a, b, c] = p.map((v, k) => v * s[k]), u = 2 * (y * c - z * b), v = 2 * (z * a - x * c), q = 2 * (x * b - y * a); p = [a + w * u + y * q - z * v + t[0], b + w * v + z * u - x * q + t[1], c + w * q + x * v - y * u + t[2]] } return p[1] };
+  (j.nodes ?? []).forEach((n, i) => { if (n.mesh == null || ['bag', 'bands', 'rope'].includes(j.meshes[n.mesh].name)) return; for (const p of j.meshes[n.mesh].primitives) { const { max, min } = j.accessors[p.attributes.POSITION]; for (let k = 0; k < 8; k++) h = Math.max(h, n.skin != null ? max[1] : from(i, [k & 1 ? max[0] : min[0], k & 2 ? max[1] : min[1], k & 4 ? max[2] : min[2]])) } });
+  return h > .2 && h < 30 ? h : 2 };
+
+// ---- what is chosen
+let models = [], now = null, now0 = '', tall = 2, count = 0, runs = true, speed = 1, turns = false, grey = false, falls = false, asked = false, behind = 0;
+const button = (words, on, go) => { const b = document.createElement('button'); b.textContent = words; b.className = on ? 'on' : ''; if (on !== undefined) b.setAttribute('aria-pressed', !!on); b.onclick = () => { go(); draw(); b.blur() }; return b };
+// what hits it: blasts.blood says how each flies. A boulder is a real one, the rest are spells
+const HITS = [['Fireball', 'fireball'], ['Meteor', 'meteor'], ['Lightning', 'lightning'], ['Shockwave', 'shockwave'], ['Ice', 'ice'], ['Tornado', 'tornado'], ['Boulder', '']];
+// what anybody on the human skeleton learns here, all of it from the free edition of Quaternius's library, with the names people read
+const LEARNS = { Walk_Loop: 'Walk on', Jog_Fwd_Loop: 'Jog', Sprint_Loop: 'Sprint', Crouch_Fwd_Loop: 'Sneak', Roll: 'Roll', Slide_Start: 'Slide', NinjaJump_Start: 'Leap', ClimbUp_1m: 'Climb', Dance_Loop: 'Dance', Punch_Jab: 'Jab', Punch_Cross: 'Cross', Melee_Hook: 'Hook', Sword_Regular_Combo: 'Sword combo', Sword_Heavy_Combo: 'Heavy combo', Spell_Simple_Shoot: 'Cast a spell', OverhandThrow: 'Throw', Shield_Dash: 'Shoulder charge', Zombie_Walk_Fwd_Loop: 'Zombie walk', Zombie_Scratch: 'Zombie scratch', Swim_Fwd_Loop: 'Swim', Sitting_Idle_Loop: 'Sit', TreeChopping_Loop: 'Chop', Push_Loop: 'Push', PickUp_Table: 'Pick up', Consume: 'Drink', Yes: 'Nod', Idle_No_Loop: 'Shake head', Hit_Chest: 'Take a hit', Death01: 'Die' };
+const plain = s => LEARNS[s] ?? s.replace(/_Loop$/, '').replace(/_/g, ' ').replace(/^Show$/, 'Whole scene');
+/// Far enough for the whole of it, its arms and a fall, whichever way the phone is held, and above the bar. In the scene from its side, so that the bag is in sight.
+function frame() { const t = Math.tan(34 * Math.PI / 360), scene = now?.name == 'Show', far = Math.max(tall * .85 / t, tall * (scene ? .64 : .55) / t / (innerWidth / innerHeight)); send('look', (scene ? -60 : 35) * Math.PI / 180, -.08, far, tall * .5 - far * t * Math.min(.5, $('desk').offsetHeight / innerHeight)) }
+const him = () => `t${count}`, hit = side => { run(true); send('push', him(), side, $('hard').value); draw() }, WINDS = [['Still air', 0], ['Breeze', 3], ['Storm', 11]]; let wind = 1, hangs = false;
+/// He gets up for it, if he lies.
+function play(m) { send('behind', him(), behind); $('state').textContent = ''; const side = now?.name == 'Show'; const first = !now || side != (m.name == 'Show'); now = m; send('play', now.id, m.n); run(true); if (first) frame() }
+const run = on => { runs = on; send('runs', on ? 1 : 0) };
+let moves = [];
+const told_moves = (id, words) => Array.from({ length: words.length / 2 }, (_, n) => ({ id, n, name: words[n * 2], long: +words[n * 2 + 1] || 1 }));
+/// He has learnt more. What he was doing goes on.
+function learnt(words) { const n = now?.n ?? 0; moves = told_moves(him(), words); now = moves[n]; if (now) send('play', now.id, now.n); draw() }
+function strike(what) { run(true); if (what) send('hit', him(), what); else send('throw', him(), 0, 17); draw() }
+async function choose(model) {
+  now0 = model.name; $('bar').value = 0; $('word').textContent = `Opening ${model.name}`; $('wait').hidden = false; const was = count ? `t${count}` : '', id = `t${++count}`;
+  try {
+    const b = await bring(model.file); tall = height(b); hangs = loose(b); $('word').textContent = `Dressing ${model.name}`; if (was) send('drop', was);
+    const words = await new Promise((yes, no) => { there = { yes, no, waits: true }; send('put', id, model.file, 0) });
+    moves = told_moves(id, words); now = null; falls = false; models.forEach(m => m.on = m == model); asked = true; send('falls', id, model.kilos ?? 0); if (model.pieces) send('bits', id, model.pieces); if (moves.length) play(moves[0]); else frame(); $('wait').hidden = true; document.title = model.name;
+  } catch (e) { $('word').textContent = `${model.name}: ${e.message}` } draw();
+}
+const ICONS = {
+  Fireball: 'M12 21c-4 0-6.5-2.7-6.5-6.2 0-4.300 4-6 4.500-11.800 4 2 4.500 5 4 7.500 1.200-.4 1.800-1.300 2-2.500 1.800 1.800 2.500 4 2.500 6.500C18.500 18.300 16 21 12 21z',
+  Meteor: 'M21 3 13 9M21 9l-5 4M15 3l-5 4M13.500 15.500a5 5 0 1 1-10 0 5 5 0 0 1 10 0M7 14h.01M10 17h.01', Lightning: 'M13 2 5 14h6l-1 8 9-13h-6z',
+  Shockwave: 'M4 9v6M8 6.500c2.700 3.500 2.700 7.500 0 11M12.500 4.500c4.300 5 4.300 10 0 15M17 2.500c5.700 6.500 5.700 12.500 0 19', Ice: 'M12 2v20M3.300 7l17.400 10M20.700 7 3.300 17M9 3.500l3 3 3-3M9 20.500l3-3 3 3',
+  Tornado: 'M3 4h18M5 8h14M8 12h10M10 16h6M12 20h2', Boulder: 'M7 19 3 13l3-7 7-3 7 4 1 8-5 5zM6 6l5 4 9-3M11 10l-1 9', 'Stand up': 'M12 20V5M5.500 11.500 12 5l6.500 6.500' };
+const icon = (name, go) => { const b = button('', undefined, go); b.title = name; b.setAttribute('aria-label', name); if (name == 'Stand up') b.className = 'calm'; b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`; return b };
+/// Fills a drop-down only when its list has changed, so that one which stands open stays so.
+function fill(at, list, on) { const key = list.join('\n'); if (at.dataset.list != key) { at.dataset.list = key; at.replaceChildren(...list.map((n, k) => new Option(n, k))) } at.value = on }
+function draw() {
+  fill($('who'), models.map(m => m.name), models.findIndex(m => m.on)); fill($('moves'), moves.map(m => plain(m.name)), moves.indexOf(now)); fill($('behind'), ['Nothing behind it', 'A log behind it', 'A crate behind it', 'A wall behind it'], behind);
+  $('acts').hidden = $('go').hidden = $('at').hidden = !moves.length; $('push').hidden = !falls; $('go').textContent = runs ? 'Stop' : 'Go'; $('slow').className = speed < 1 ? 'on' : ''; $('slow').setAttribute('aria-pressed', speed < 1);
+  $('hits').replaceChildren(...HITS.filter(h => h[1] || falls).map(([n, k]) => icon(n, () => strike(k))), icon('Stand up', () => send('up', him())));
+  $('more').replaceChildren(button('Turn', turns, () => { turns = !turns; send('turns', turns ? .5 : 0) }), button('Grey', grey, () => { grey = !grey; send('grey', grey ? 1 : 0) }), ...hangs ? [button(WINDS[wind][0], undefined, () => { wind = (wind + 1) % 3; send('set', 'windX', WINDS[wind][1]) }), button('Gust', undefined, () => { run(true); send('blast', him(), 0, 22) })] : []);
+}
+const picks = (id, go) => $(id).onchange = () => { go(+$(id).value); $(id).blur(); draw() };
+picks('who', n => { if (!models[n].on) choose(models[n]) }); picks('moves', n => play(moves[n])); picks('behind', n => { behind = n; send('behind', him(), n) });
+$('also').onclick = () => { const on = $('rest').hidden; $('rest').hidden = !on; $('also').className = on ? 'on' : ''; $('also').setAttribute('aria-expanded', on) };
+$('slow').onclick = () => { speed = speed < 1 ? 1 : .25; send('speed', speed); draw() };
+$('sides').append(...[['The front', 0], ['Its left', 2], ['Its right', 3], ['Behind', 1]].map(([n, k]) => button(n, undefined, () => hit(k))));
+$('go').onclick = () => { run(!runs); draw() }; $('at').oninput = () => { if (!now) return; run(false); send('at', now.id, $('at').value * now.long * .9999); draw() }; $('at').onchange = () => $('at').blur();
+addEventListener('keydown', e => { if (e.code == 'Space' && !/SELECT|BUTTON/.test(e.target.tagName)) { e.preventDefault(); run(!runs); draw() } }); let shape = innerWidth < innerHeight; addEventListener('resize', () => { if (shape != innerWidth < innerHeight) { shape = !shape; frame() } });
+
+/// For pictures and films: the clock in our hands, one picture `seconds` later.
+window.show = { get moves() { return moves }, get now() { return now }, play: n => play(moves[n]), send, hit, strike, hold: on => hold = on, picture: async s => { for (let i = 0; i < 2; i++) { if (!i) given = s; await new Promise(r => seen.push(r)) } } };
+models = home == '/' ? (await (await real('./creatures.json')).json()).map(m => ({ ...m, file: m.path })) : await (await real('./models.json')).json(); draw();
+const { start } = await import(home + 'engine/web/page.mjs'); start('stage', home, desk);
+if (WebAssembly.Suspending && navigator.gpu) { await ready; send('sky', 'fair'); send('blasts'); for (const w of LIGHT) send('set', ...w); await choose(models.find(m => m.name.toLowerCase().replace(/\W+/g, '-') == location.hash.slice(1)) ?? models[0]); window.ready = true } else { $('note').textContent = ''; $('bar').hidden = true; $('word').textContent = 'This needs a newer browser. On an iPhone: iOS 27 or later. On a computer: a current Chrome, Edge or Safari.' }
+</script>
+</html>

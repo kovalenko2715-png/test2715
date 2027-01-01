@@ -1,0 +1,79 @@
+/// A field answers one question for any spot in space: how far is the surface, minus when inside.
+/// Everything else (mesh, thinning, painting) is worked out from that one answer.
+namespace shapes
+
+pub trait Field {
+    /// The true surface, with every scratch.
+    fn dist(f: Self, p: math.Vec3) -> f32
+    /// The same without what is only skin deep. The mesh is made of this one; the rest comes back as paint.
+    fn form(f: Self, p: math.Vec3) -> f32
+    fn paint(f: Self, p: math.Vec3, n: math.Vec3) -> Paint
+}
+
+/// What the surface looks like at one spot. Colours are sRGB, 0 to 1.
+@derive(Copy)
+pub struct Paint { pub c: math.Vec3, pub rough: f32 = 0.9, pub metal: f32 = 0.0 }
+
+pub fn v3(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+
+/// Which way the plain form looks.
+pub fn lean<F: Field>(f: F, p: math.Vec3, e: f32) -> math.Vec3 {
+    let a = f.form(v3(p.x + e, p.y - e, p.z - e))
+    let b = f.form(v3(p.x - e, p.y - e, p.z + e))
+    let c = f.form(v3(p.x - e, p.y + e, p.z - e))
+    let d = f.form(v3(p.x + e, p.y + e, p.z + e))
+    v3(a - b - c + d, c + d - a - b, b + d - a - c).normalize_or_zero()
+}
+
+/// The smaller of two distances, melted together over the width k.
+@inline
+pub fn melt(a: f32, b: f32, k: f32) -> f32 {
+    let h = std.f32.max(k - std.f32.abs(a - b), 0.0) / k
+    std.f32.min(a, b) - h * h * k * 0.25
+}
+
+/// Cuts b out of a, with a soft edge of width k.
+@inline
+pub fn carve(a: f32, b: f32, k: f32) -> f32 { -melt(-a, b, k) }
+
+@inline
+pub fn both(a: f32, b: f32, k: f32) -> f32 { -melt(-a, -b, k) }
+
+@inline
+pub fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+@inline
+pub fn ramp(lo: f32, hi: f32, x: f32) -> f32 {
+    let t = std.f32.min(std.f32.max((x - lo) / (hi - lo), 0.0), 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+pub fn box2(x: f32, y: f32, hx: f32, hy: f32) -> f32 {
+    let dx = std.f32.abs(x) - hx
+    let dy = std.f32.abs(y) - hy
+    let ox = std.f32.max(dx, 0.0)
+    let oy = std.f32.max(dy, 0.0)
+    std.f32.sqrt(ox * ox + oy * oy) + std.f32.min(std.f32.max(dx, dy), 0.0)
+}
+
+/// A limb: a tube from a to b that goes from radius ra to rb.
+pub fn limb(p: math.Vec3, a: math.Vec3, b: math.Vec3, ra: f32, rb: f32) -> f32 {
+    let pa = p.sub(a)
+    let ba = b.sub(a)
+    let t = std.f32.min(std.f32.max(pa.dot(ba) / std.f32.max(ba.dot(ba), 0.0000001), 0.0), 1.0)
+    pa.sub(ba.scale(t)).length() - mix(ra, rb, t)
+}
+
+pub fn fbm(seed: u32, p: math.Vec3, size: f32, octaves: u32) -> f32 {
+    let n = noise.Noise { seed: seed }
+    n.fractal3(p.x / size, p.y / size, p.z / size, noise.Fractal { octaves: octaves }).value
+}
+
+/// Which way the surface looks: the direction in which the distance grows fastest.
+pub fn slope<F: Field>(f: F, p: math.Vec3, e: f32) -> math.Vec3 {
+    let a = f.dist(v3(p.x + e, p.y - e, p.z - e))
+    let b = f.dist(v3(p.x - e, p.y - e, p.z + e))
+    let c = f.dist(v3(p.x - e, p.y + e, p.z - e))
+    let d = f.dist(v3(p.x + e, p.y + e, p.z + e))
+    v3(a - b - c + d, c + d - a - b, b + d - a - c).normalize_or_zero()
+}

@@ -1,0 +1,219 @@
+/// A ball with a bump: the thin one keeps the size, and its pictures know the bump and the colour.
+namespace light
+
+/// A ball of rings, radius 1 m, red above and blue below; `lift` adds fine waves.
+priv fn ball(n: u64, r: f32, lift: f32, laid: bool) -> Heavy {
+    let h = Heavy.new()
+    for j in 0..n + 1 {
+        for i in 0..n * 2 {
+            let a = i.to_f32() / n.to_f32() * std.f32.PI
+            let b = j.to_f32() / n.to_f32() * std.f32.PI
+            let d = shapes.v3(std.f32.sin(b) * std.f32.cos(a), std.f32.cos(b), std.f32.sin(b) * std.f32.sin(a))
+            h.at.push(d.scale(r + lift * std.f32.sin(b * 40.0)))
+            h.up.push(d)
+            h.colour.push(if d.y > 0.0 { math.Vec3.X } else { math.Vec3.Z })
+        }
+    }
+    for j in 0..n {
+        for i in 0..n * 2 {
+            let k = (i + 1) % (n * 2)
+            let q: [u64; 4] = [j * n * 2 + i, j * n * 2 + k, (j + 1) * n * 2 + i, (j + 1) * n * 2 + k]
+            for e in [q[0], q[1], q[2], q[1], q[3], q[2]] { h.tri.push(e.to_u32()) }
+            for _t in 0..2 {
+                h.laid.push(laid)
+                h.stuff.push(math.Vec2.new(0.5, 0.0))
+            }
+        }
+    }
+    h
+}
+
+test "a spot finds the surface it lies on, its colour and its direction" {
+    let h = ball(60, 1.0, 0.0, false)
+    let g = Cells.of(h, 0.05)
+    for d in [shapes.v3(0.6, 0.64, 0.48), shapes.v3(-0.6, -0.64, 0.48), shapes.v3(0.0, 0.6, -0.8)] {
+        let s = g.seen(h, d.scale(1.03), d, 0.06)
+        assert s.on
+        assert std.f32.abs(s.away + 0.03) < 0.004
+        assert s.up.dot(d) > 0.999
+        assert (s.colour.x > 0.9) == (d.y > 0.0)
+        assert !g.seen(h, d.scale(1.2), d, 0.06).on
+    }
+}
+
+test "what is laid on hides the skin under it" {
+    let h = ball(60, 1.0, 0.0, false)
+    let over = ball(60, 1.02, 0.0, true)
+    let from = h.at.len().to_u32()
+    for p in over.at { h.at.push(p) }
+    for p in over.up { h.up.push(p) }
+    for _c in over.colour { h.colour.push(math.Vec3.Y) }
+    for t in over.tri { h.tri.push(t + from) }
+    for l in over.laid { h.laid.push(l) }
+    for s in over.stuff { h.stuff.push(s) }
+    let s = Cells.of(h, 0.05).seen(h, shapes.v3(0.0, 0.6, 0.8), shapes.v3(0.0, 0.6, 0.8), 0.06)
+    assert s.colour.y > 0.9
+}
+
+test "open ground sees the whole sky, a spot inside a ball sees none" {
+    let h = ball(40, 1.0, 0.0, false)
+    let g = Cells.of(h, 0.1)
+    assert g.sky(h, shapes.v3(0.0, 1.01, 0.0), math.Vec3.Y, 0.5, 48) > 0.95
+    assert g.sky(h, math.Vec3.ZERO, math.Vec3.Y, 3.0, 48) < 0.05
+}
+
+test "a wish names its pieces, its size and its reach" {
+    let w = wish_of("body:skin", "skin,claw+fur:30000:2048:15")?
+    assert w.own.len() == 2 && w.laid.len() == 1 && w.most == 30000 && w.side == 2048
+    assert std.f32.abs(w.reach - 0.015) < 0.00001 && w.name == "body" && w.made_of == "skin" && !w.strips
+    assert wish_of("mane:fur", "hair:900:512:strips")?.strips
+    let rope = wish_of("rope:leather", "rope:900:512:loose")?
+    assert rope.loose && !rope.strips && !rope.shell && rope.reach > 0.01 && !w.loose
+}
+
+test "a thin ball draws the heavy one's colours" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let h = ball(50, 0.5, 0.0, false)
+        let (t, _from) = shapes.Mesh { at: h.at.clone(), tri: h.tri.clone() }.thinned_with(600, [])
+        assert t.tri.len() / 3 <= 700
+        let all = Heavy.new()
+        for p in t.at { all.at.push(p) }
+        for i in t.tri { all.tri.push(i) }
+        let (m, missed) = drawn(h, Cells.of(h, 0.03), all, Cells.of(all, 0.1), t, [], 256, 0.05, 0.1, 0.0)
+        assert missed * 100 < 256 * 256
+        assert m.tri.len() == t.tri.len()
+        assert m.colour.len() == 256 * 256 * 4
+    }
+}
+
+test "care may ask for more of the sheet than of the shape" {
+    let cares: Vec<Care> = [Care { at: math.Vec3.ZERO, r: 1.0, times: 8.0, sheet: 3.0 }]
+    let at: Vec<math.Vec3> = [shapes.v3(0.5, 0.0, 0.0), shapes.v3(2.0, 0.0, 0.0)]
+    let (shape, sheet) = (cared(at, cares, false), cared(at, cares, true))
+    assert shape[0] == 8.0 && shape[1] == 1.0
+    assert sheet[0] == 3.0 && sheet[1] == 1.0
+}
+
+test "skin under care gets more dots for the same stretch, and no patch lies on another" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let h = ball(50, 0.5, 0.0, false)
+        let (t, _from) = shapes.Mesh { at: h.at.clone(), tri: h.tri.clone() }.thinned_with(600, [])
+        let all = Heavy.new()
+        for p in t.at { all.at.push(p) }
+        for i in t.tri { all.tri.push(i) }
+        let fine: Vec<f32> = [if p.y > 0.3 { 2.0 } else { 1.0 } for p in t.at]
+        let (m, missed) = drawn(h, Cells.of(h, 0.03), all, Cells.of(all, 0.1), t, fine, 256, 0.05, 0.1, 0.0)
+        assert missed * 100 < 256 * 256
+        // dots for each metre along the edges, above and below
+        let long: [f32; 2] = [0.0, 0.0]
+        let many: [f32; 2] = [0.0, 0.0]
+        for k in 0..m.tri.len() / 3 {
+            let (a, b, c) = (m.tri[k * 3].to_u64(), m.tri[k * 3 + 1].to_u64(), m.tri[k * 3 + 2].to_u64())
+            let low = std.f32.min(m.at[a].y, std.f32.min(m.at[b].y, m.at[c].y))
+            let high = std.f32.max(m.at[a].y, std.f32.max(m.at[b].y, m.at[c].y))
+            if low < 0.3 && high > 0.3 { continue }
+            let i: u64 = if low > 0.3 { 0 } else { 1 }
+            let (u, v) = (m.uv[b].sub(m.uv[a]), m.uv[c].sub(m.uv[a]))
+            many[i] += std.f32.abs(u.x * v.y - u.y * v.x)
+            long[i] += m.at[b].sub(m.at[a]).cross(m.at[c].sub(m.at[a])).length()
+        }
+        let more = std.f32.sqrt(many[0] / long[0] * long[1] / many[1])
+        assert more > 1.8 && more < 2.2
+        // no patch lies on another: together they cover as many dots as each covers alone
+        let alone: f32 = 0.0
+        for k in 0..m.tri.len() / 3 {
+            let (a, b, c) = (m.uv[m.tri[k * 3].to_u64()], m.uv[m.tri[k * 3 + 1].to_u64()], m.uv[m.tri[k * 3 + 2].to_u64()])
+            alone += 0.5 * std.f32.abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x))
+        }
+        assert m.filled > 0.4 && m.filled > alone * 0.97
+    }
+}
+
+test "a lock becomes ribbons that run from its thick end to its tip" {
+    let h = Heavy.new()
+    for k in 0..21u64 {
+        let t = k.to_f32() / 20.0
+        for e in 0..8u64 {
+            let g = e.to_f32() / 8.0 * 2.0 * std.f32.PI
+            let r = 0.03 * (1.0 - t * 0.95)
+            h.at.push(shapes.v3(r * std.f32.cos(g), 1.0 - t * 0.4, r * 0.3 * std.f32.sin(g)))
+            h.up.push(math.Vec3.X)
+            h.colour.push(shapes.v3(0.3, 0.2, 0.1))
+        }
+    }
+    for k in 0..20u64 { for e in 0..8u64 {
+        let a = k * 8 + e
+        let b = k * 8 + (e + 1) % 8
+        for i in [a, b, a + 8, b, b + 8, a + 8] { h.tri.push(i.to_u32()) }
+    } }
+    assert h.lumps().len() == 1
+    let l = h.lock(h.lumps()[0])
+    assert l.mid[0].y > 0.95 && l.mid[6].y < 0.65
+    assert std.f32.abs(l.side.x) > 0.98
+    assert l.wide[1] > l.wide[5]
+    let e = strips(h, "mane", "fur", 72, 64, h, Cells.of(h, 0.05), 0.1)
+    assert e.tri.len() / 3 == 72
+    assert e.at.len() == e.uv.len()
+}
+
+test "a sheet of tufts is full at the roots and open at the tips" {
+    let p = tufts(256)
+    let root: u64 = 0
+    let tip: u64 = 0
+    for x in 0..256u64 {
+        if p.dots[(8 * 256 + x) * 4 + 3] == 255 { root += 1 }
+        if p.dots[(248 * 256 + x) * 4 + 3] == 255 { tip += 1 }
+    }
+    assert root > 150
+    assert tip < 100
+}
+
+test "strands that lie close get one closed shell round them" {
+    let h = Heavy.new()
+    for x in 0..12u64 { for z in 0..12u64 { for y in 0..40u64 {
+        h.at.push(shapes.v3(x.to_f32() * 0.004, y.to_f32() * 0.001, z.to_f32() * 0.004))
+    } } }
+    provide { std.tasks.PoolTasks } {
+        let m = shell(h, 0.0025)
+        assert m.tri.len() > 300
+        let lo = math.Vec3.splat(1.0)
+        let hi = math.Vec3.splat(-1.0)
+        for p in m.at {
+            lo = lo.min(p)
+            hi = hi.max(p)
+        }
+        assert lo.x < 0.0 && lo.x > -0.006
+        assert hi.x > 0.044 && hi.x < 0.05
+    }
+}
+
+/// `n` points in a row along x from `from`, a centimetre apart, all on bone `bone`.
+priv fn row(name: str, from: f32, n: u64, bone: u8, bends: bool) -> model.Part {
+    let points: Vec<u8> = Vec.filled(n * model.POINT, 0)
+    for i in 0..n {
+        let x = std.f32.to_bits(from + i.to_f32() * 0.01)
+        for b in 0u32..4 { points[i * model.POINT + b.to_u64()] = ((x >> (b * 8)) & 255).to_u8() }
+        points[i * model.POINT + 32] = bone
+        points[i * model.POINT + 36] = 255
+    }
+    model.Part { name: name.clone(), points: points, order: [], count: 0, material: 0, bends: bends, on: .None, lies: math.Mat4.IDENTITY, low: math.Vec3.ZERO, high: math.Vec3.ZERO }
+}
+priv fn made(move parts: Vec<model.Part>) -> model.Model { model.Model { bones: [], parts: move parts, materials: [], pictures: [], moves: [] } }
+
+test "a light model takes the bones, skin and moves of the pieces it was made of" {
+    let heavy = made([row("arm", 0.0, 60, 1, true), row("hand", 0.6, 60, 2, true), row("glove", 0.6, 60, 0, true)])
+    for name in ["body", "arm", "hand"] { heavy.bones.push(model.Bone { name: name.clone(), up: .None, rest: model.Stand {}, undo: math.Mat4.IDENTITY }) }
+    heavy.moves.push(model.Move { name: "Wave", seconds: 1.0, loops: false, hit: -1.0, tracks: [] })
+    let thin = made([row("skin", 0.0, 120, 0, false)])
+    let off = rigged(mut thin, heavy, [["arm", "hand"]])?
+    assert off < 0.001
+    assert thin.bones.len() == 3 && thin.moves[0].name == "Wave" && thin.parts[0].bends
+    for i in 0u64..120 {
+        assert thin.parts[0].points[i * model.POINT + 32] == (if i < 60 { 1u8 } else { 2 })
+        assert thin.parts[0].points[i * model.POINT + 36] == 255
+    }
+    // a point far outside still finds its nearest
+    let far = made([row("skin", 9.0, 1, 0, false)])
+    assert rigged(mut far, heavy, [["arm", "hand"]])? > 7.0
+    assert far.parts[0].points[32] == 2
+}

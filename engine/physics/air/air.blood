@@ -1,0 +1,78 @@
+/// The air over a scene: the weather's wind with its eddies, and what every blast throws outwards. One for the whole page, so that a robe, a tree and a cloud of smoke
+/// bend the same way at the same moment.
+///     let a = air.Air {}
+///     a.tick(now.wind, dt)           once a picture; the wind is draw.Now's, never one of your own
+///     a.blast(at, 22.0, 1.6)         whenever something goes off
+///     a.at(place)                    how fast the air moves there, metres a second
+/// It knows no walls: behind a house it blows as in front of it.
+namespace air
+
+/// How soon a blast's wind dies down: after so many seconds a third of it is left.
+priv const FADES: f32 = 0.16
+/// After so many seconds nothing is left of it that could be felt.
+priv const OVER: f32 = 0.8
+/// More at a time are not kept: in a battle with sixty a second only the strongest are felt.
+pub const MOST: u64 = 16
+
+/// fast: metres a second at its middle; half of that `wide` metres off, a fifth at twice as far.
+@derive(Copy)
+pub struct Blast { pub at: math.Vec3, pub fast: f32, pub wide: f32, pub age: f32 = 0.0 }
+
+pub struct Air {
+    /// Level, metres a second, with the weather's gusts in it.
+    pub wind: math.Vec3 = math.Vec3.ZERO
+    pub blasts: Vec<Blast> = []
+    clock: f32 = 0.0
+}
+
+/// So many seconds have passed, and this wind blows now.
+pub fn Air.tick(mut a: Air, wind: math.Vec3, dt: f32) {
+    a.wind = wind
+    a.clock = (a.clock + dt.max(0.0)) % 1000.0
+    for b in mut a.blasts { b.age += dt.max(0.0) }
+    a.blasts = a.blasts.filter { b => b.age < OVER }
+}
+
+/// How much of it is left, as a number to compare: speed times the ground it covers.
+priv fn Blast.might(b: Blast) -> f32 { b.fast * b.wide * b.wide * std.f32.exp(-b.age / FADES) }
+
+/// at: anywhere in the scene's own metres. If there are MOST already, the weakest gives way.
+pub fn Air.blast(mut a: Air, at: math.Vec3, fast: f32, wide: f32) {
+    let b = Blast { at, fast, wide: wide.max(0.1) }
+    if a.blasts.len() < MOST { a.blasts.push(b); return }
+    let least = 0u64
+    for i in 1..a.blasts.len() { if a.blasts[i].might() < a.blasts[least].might() { least = i } }
+    if a.blasts[least].might() < b.might() { a.blasts[least] = b }
+}
+
+/// The strongest few as they are now, for a shader that bends trees, grass or smoke: `fast` has faded already, so there
+/// push = fast / (1 + (distance / wide)^2), outwards from `at`.
+pub fn Air.strongest(a: Air, few: u64) -> Vec<Blast> {
+    let out = a.blasts.clone()
+    out.sort_by({ p, q => if p.might() > q.might() { .Less } else if p.might() < q.might() { .Greater } else { .Equal } })
+    [Blast { at: b.at, fast: b.fast * std.f32.exp(-b.age / FADES), wide: b.wide } for b in out[0..std.num.min(few, out.len())]]
+}
+
+/// How fast the air moves at a place, metres a second.
+pub fn Air.at(a: Air, p: math.Vec3) -> math.Vec3 { a.soon(p, 0.0) }
+
+/// The same so many seconds later, for whoever takes several steps in one picture.
+pub fn Air.soon(a: Air, p: math.Vec3, later: f32) -> math.Vec3 {
+    let out = a.wind
+    let much = a.wind.length()
+    if much > 0.0 {
+        // eddies, a few metres long, that the wind carries along
+        let t = a.clock + later
+        let u = (p.x * 1.9 + p.z * 1.3 - t * (1.5 + much * 1.1)).sin()
+        let v = (p.z * 2.3 - p.x * 0.9 + p.y * 1.7 + t * (1.1 + much * 0.9)).sin()
+        out = a.wind.scale(1.0 + 0.35 * u + 0.2 * v).add(math.Vec3.new(-a.wind.z * 0.25 * v, much * 0.12 * u, a.wind.x * 0.25 * v))
+    }
+    for b in a.blasts {
+        let d = p.sub(b.at)
+        // too far off to be felt, and most of a battle is
+        if d.length_sq() > b.wide * b.wide * 400.0 { continue }
+        let k = d.length() / b.wide
+        out = out.add(d.normalize_or_zero().scale(b.fast * std.f32.exp(-(b.age + later) / FADES) / (1.0 + k * k)))
+    }
+    out
+}

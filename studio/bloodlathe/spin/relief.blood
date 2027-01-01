@@ -1,0 +1,136 @@
+/// The light and dark of the drawing as shape: a dark spot between brighter ones lies deep, a bright one stands out.
+/// Outlines can't show a chest muscle or an eye socket. This can, though how deep it goes is a guess.
+namespace spin
+
+/// A bell-shaped blur that only knows the figure: the backdrop doesn't leak in over the outline.
+priv fn soft(v: View, wide: f32) -> Vec<f32> {
+    let in_it: Vec<f32> = []
+    for d in v.d { in_it.push(if d < -0.8 { 1.0 } else { 0.0 }) }
+    soft_of(v.light, in_it, v.w, v.h, wide)
+}
+
+/// The same for any map: only dots where `counts` is above 0 take part and get a value.
+pub fn soft_of(f: Vec<f32>, counts: Vec<f32>, w: u64, h: u64, wide: f32) -> Vec<f32> {
+    let bell: Vec<f32> = []
+    for t in 0..(wide * 2.5).to_u64() + 2 {
+        let x = t.to_f32() / wide
+        bell.push(std.f32.exp(-0.5 * x * x))
+    }
+    let sum: Vec<f32> = Vec.filled(f.len(), 0.0)
+    let many: Vec<f32> = Vec.filled(f.len(), 0.0)
+    for i in 0..f.len() {
+        if counts[i] > 0.0 {
+            sum[i] = f[i]
+            many[i] = 1.0
+        }
+    }
+    sum = along(along(sum, w, h, bell), h, w, bell)
+    many = along(along(many, w, h, bell), h, w, bell)
+    for i in 0..sum.len() { sum[i] = if counts[i] > 0.0 && many[i] > 0.0001 { sum[i] / many[i] } else { 0.0 } }
+    sum
+}
+
+/// Blurs each row and lays it down as a column.
+pub fn along(f: Vec<f32>, w: u64, h: u64, bell: Vec<f32>) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(f.len(), 0.0)
+    for y in 0..h {
+        for x in 0..w {
+            let s = f[y * w + x] * bell[0]
+            for t in 1..bell.len() {
+                if x >= t { s += f[y * w + x - t] * bell[t] }
+                if x + t < w { s += f[y * w + x + t] * bell[t] }
+            }
+            out[x * h + y] = s
+        }
+    }
+    out
+}
+
+/// The drawing without the light that the round body gives by itself: a round thing is dark towards its rim, and
+/// that is no hollow. How bright each slant is on average is read off the drawing.
+priv fn left_over(v: View, s: Shot) -> View {
+    let sum: Vec<f32> = Vec.filled(17, 0.0)
+    let many: Vec<f32> = Vec.filled(17, 0.001)
+    let whole: f32 = 0.0
+    let all: f32 = 0.001
+    for i in 0..v.d.len() {
+        if v.d[i] > -0.8 || s.near[i] <= EMPTY { continue }
+        let b = (std.f32.min(std.f32.max(s.face[i].normalize_or_zero().z, 0.0), 1.0) * 15.99).to_u64()
+        sum[b] += v.light[i]
+        many[b] += 1.0
+        whole += v.light[i]
+        all += 1.0
+    }
+    let mean = whole / all
+    for b in 0..17 { sum[b] = (sum[b] + mean * 50.0) / (many[b] + 50.0) }
+    sum[16] = sum[15]
+    let light: Vec<f32> = Vec.with_capacity(v.d.len())
+    for i in 0..v.d.len() {
+        if v.d[i] > -0.8 || s.near[i] <= EMPTY {
+            light.push(0.0)
+            continue
+        }
+        let x = std.f32.min(std.f32.max(s.face[i].normalize_or_zero().z, 0.0), 1.0) * 15.99
+        let b = x.to_u64()
+        light.push(v.light[i] - shapes.mix(sum[b], sum[b + 1], x - b.to_f32()))
+    }
+    View { w: v.w, h: v.h, d: v.d.clone(), light: move light }
+}
+
+/// For each side, how far each dot stands out from what is round it, in dots. size: dots of the figure's height
+/// for each one of a figure 400 high.
+pub fn reliefs(views: Vec<View>, seen: Vec<Shot>, strong: f32, size: f32) -> Vec<Vec<f32>> needs { std.tasks.Tasks } {
+    let all: Vec<Vec<f32>> = []
+    for _v in views { all.push([]) }
+    std.tasks.par_for_chunks_mut(mut all.view_of_mut(), 1, { (k: u64, mut out: [Vec<f32>]) -> () =>
+        let v = left_over(views[k], seen[k])
+        let fine = soft(v, 0.8)
+        let mid = soft(v, 3.0 * size)
+        let wide = soft(v, 9.0 * size)
+        let broad = soft(v, 20.0 * size)
+        let r: Vec<f32> = Vec.with_capacity(fine.len())
+        for i in 0..fine.len() {
+            let a = ((fine[i] - mid[i]) * 9.0 + (mid[i] - wide[i]) * 16.0 + (wide[i] - broad[i]) * 22.0) * size
+            // nothing right at the outline: there the outline itself gives the shape
+            let edge = shapes.ramp(0.5, 3.5 * size, -v.d[i])
+            r.push(std.f32.min(std.f32.max(a * strong, -5.0 * size), 3.5 * size) * edge)
+        }
+        out[0] = move r
+    })
+    all
+}
+
+/// Presses the relief of all drawings into the skin. Each spot listens to the one drawing that owns it.
+pub fn carved(m: shapes.Mesh, views: Vec<View>, cams: Vec<Cam>, strong: f32, size: f32) -> Vec<math.Vec3> needs { std.tasks.Tasks } {
+    let ups = m.ups()
+    let seen = shots(m, ups, cams, views[0].w, views[0].h)
+    let maps = reliefs(views, seen, strong, size)
+    let out = m.at.clone()
+    std.tasks.par_for_chunks_mut(mut out.view_of_mut(), 4096, { (c: u64, mut some: [math.Vec3]) -> () =>
+        for e in 0..some.len() {
+            let i = c * 4096 + e
+            let n = ups[i]
+            let sum: f32 = 0.0
+            let many: f32 = 0.0
+            let best: f32 = 0.0
+            for k in 0..cams.len() {
+                let (sn, cs) = std.f32.sin_cos(cams[k].yaw)
+                let face = sn * n.x + cs * n.z
+                if face < 0.2 { continue }
+                let v: view View = views[k]
+                let q = cams[k].see(some[e])
+                if q.x < 1.0 || q.y < 1.0 || q.x > v.w.to_f32() - 2.0 || q.y > v.h.to_f32() - 2.0 { continue }
+                let front = seen[k].near[(q.y + 0.5).to_u64() * v.w + (q.x + 0.5).to_u64()]
+                if front > EMPTY && front - q.z > 3.0 * size { continue }
+                if v.quiet.len() > 0 && v.quiet[(q.y + 0.5).to_u64() * v.w + (q.x + 0.5).to_u64()] { continue }
+                let claim = face * rank(cams[k])
+                if claim <= best { continue }
+                best = claim
+                many = std.f32.pow(face, 6.0)
+                sum = many * at(maps[k], v.w, v.h, q.x, q.y)
+            }
+            if many > 0.0 { some[e] = some[e].add(n.scale(sum / many * std.f32.min(many * 8.0, 1.0))) }
+        }
+    })
+    out
+}

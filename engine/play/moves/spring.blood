@@ -1,0 +1,39 @@
+/// Follows a goal like a weight on a spring that never swings past it. Exact for any length of step.
+namespace moves
+
+@repr(C)
+@derive(Copy)
+pub struct Spring { pub is: f32 = 0.0, pub fast: f32 = 0.0 }
+
+/// quick: how eagerly, per second. About 4 / quick seconds until it is nearly there.
+pub fn Spring.to(mut s: Spring, goal: f32, quick: f32, dt: f32) -> f32 {
+    let off = s.is - goal
+    let push = (s.fast + off * quick) * dt
+    let left = std.f32.exp(-quick * dt)
+    s.is = goal + (off + push) * left
+    s.fast = (s.fast - push * quick) * left
+    s.is
+}
+
+/// The same, but loose: 0 never swings past the goal, 1 swings past it by about a quarter and comes back. Exact for any step.
+pub fn Spring.swing(mut s: Spring, goal: f32, quick: f32, loose: f32, dt: f32) -> f32 {
+    let z = 1.0 - 0.6 * loose.max(0.0).min(1.0)
+    if z > 0.995 { return s.to(goal, quick, dt) }
+    let w = quick * (1.0 - z * z).sqrt()
+    let (si, co) = std.f32.sin_cos(w * dt)
+    let left = std.f32.exp(-z * quick * dt)
+    let off = s.is - goal
+    let b = (s.fast + z * quick * off) / w
+    s.is = goal + left * (off * co + b * si)
+    s.fast = left * (s.fast * co - (z * quick * b + w * off) * si)
+    s.is
+}
+
+/// 0 below `a`, 1 above `b`, and soft between.
+pub fn soft(a: f32, b: f32, x: f32) -> f32 {
+    let u = ((x - a) / (b - a)).max(0.0).min(1.0)
+    u * u * (3.0 - 2.0 * u)
+}
+priv fn mix(a: f32, b: f32, u: f32) -> f32 { a + (b - a) * u }
+/// An angle between -half a turn and half a turn.
+priv fn wrap(a: f32) -> f32 { std.f32.rem_euclid(a + std.f32.PI, std.f32.TAU) - std.f32.PI }

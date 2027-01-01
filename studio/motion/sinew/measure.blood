@@ -1,0 +1,96 @@
+/// What can be measured of a finished move. Numbers find a fault; whether it looks heavy only eyes can say.
+namespace sinew
+
+/// slip: the farthest a standing sole wanders in one stand, in metres. sink: the deepest any sole goes below the ground. law: how much of the body's weight comes from nowhere, at most.
+/// lift: how much more than its weight the ground ever carries. hard: the largest share of its strength any joint uses, and which. sway, bob: how far its balance point goes sideways and up.
+pub struct Found { pub slip: f64, pub sink: f64, pub law: f64, pub most: f64, pub least: f64, pub hard: f64, pub which: str, pub frame: u64, pub mean: f64, pub sway: f64, pub bob: f64, pub bent: f64, pub swift: f64, pub swift_part: str, pub swift_frame: u64 }
+
+pub fn Solver.found(k: Solver, w: Score, x: Take) -> Found needs { std.tasks.Tasks } {
+    let b = k.b
+    let tau: Vec<f64> = []
+    let _ = k.cost(w, x, mut tau)
+    let np = b.parts.len()
+    let ns = b.soles.len()
+    let nh = b.hinges.len()
+    let st: Vec<Stand> = Vec.filled(np, Stand {})
+    let ax: Vec<V> = Vec.filled(k.nq, V {})
+    let r = Found { slip: 0.0, sink: 0.0, law: 0.0, most: 0.0, least: 9.0, hard: 0.0, which: "", frame: 0, mean: 0.0, sway: 0.0, bob: 0.0, bent: 0.0, swift: 0.0, swift_part: "", swift_frame: 0 }
+    let from: Vec<V> = Vec.filled(ns, V {})
+    let com: Vec<V> = []
+    let was: Vec<V> = Vec.filled(np, V {})
+    let n = 0.0f64
+    for t in 0..w.frames {
+        b.stand(x.q[t * k.nq..(t + 1) * k.nq], mut st.view_of_mut(), mut ax.view_of_mut())
+        let c = V {}
+        for i in 0..np { c = c.add(st[i].c.scale(b.parts[i].mass / b.mass)) }
+        com.push(c)
+        for i in 0..np {
+            let fast = st[i].c.sub(was[i]).long() / w.step
+            if t > 0 && b.parts[i].mass > 0.0 && fast > r.swift {
+                r.swift = fast
+                r.swift_part = b.parts[i].name.clone()
+                r.swift_frame = t
+            }
+            was[i] = st[i].c
+        }
+        let up = 0.0f64
+        for i in 0..ns {
+            let o = b.soles[i]
+            let p = st[o.part].p.add(st[o.part].r.of(o.at))
+            let d = w.treads[t * ns + i]
+            if -p.y > r.sink { r.sink = -p.y }
+            if d.down {
+                if !d.kept || t == 0 { from[i] = p }
+                let far = v(p.x - from[i].x, 0.0, p.z - from[i].z).long()
+                if far > r.slip { r.slip = far }
+            }
+            up += x.f[t * k.nf + i * 3 + 1]
+        }
+        if t > 0 && t + 1 < w.frames {
+            if up > r.most { r.most = up }
+            if up < r.least { r.least = up }
+        }
+        for j in 0..nh {
+            let g = b.hinges[j]
+            let s = std.f64.abs(tau[t * nh + j]) / (g.strong * w.power[t])
+            r.mean += s
+            n += 1.0
+            if s > r.hard {
+                r.hard = s
+                r.which = b.parts[g.part].name.clone()
+                r.frame = t
+            }
+            let q = x.q[t * k.nq + 6 + j]
+            let past = if q > g.high { q - g.high } else if q < g.low { g.low - q } else { 0.0 }
+            if past > r.bent { r.bent = past }
+        }
+    }
+    r.mean /= n
+    let lo = com[0]
+    let hi = com[0]
+    for c in com {
+        if c.x < lo.x { lo.x = c.x }
+        if c.y < lo.y { lo.y = c.y }
+        if c.x > hi.x { hi.x = c.x }
+        if c.y > hi.y { hi.y = c.y }
+    }
+    r.sway = hi.x - lo.x
+    r.bob = hi.y - lo.y
+    // Newton asked again, by the balance point alone
+    let h2 = w.step * w.step
+    for t in 1..w.frames - 1 {
+        let a = com[t + 1].add(com[t - 1]).sub(com[t].scale(2.0)).scale(1.0 / h2)
+        let f = V {}
+        for i in 0..ns { f = f.add(v(x.f[t * k.nf + i * 3], x.f[t * k.nf + i * 3 + 1], x.f[t * k.nf + i * 3 + 2])) }
+        let e = v(a.x / G - f.x, a.y / G + 1.0 - f.y, a.z / G - f.z)
+        for p in w.pushes { if p.frame == t { e = e.sub(p.force.scale(1.0 / (b.mass * G))) } }
+        if e.long() > r.law { r.law = e.long() }
+    }
+    move r
+}
+
+fn mm(x: f64) -> str { "${(x * 10000.0).round() / 10.0} mm" }
+fn pc(x: f64) -> str { "${(x * 1000.0).round() / 10.0} %" }
+pub fn Found.told(f: Found) -> str {
+    "slip ${mm(f.slip)}, sink ${mm(f.sink)}, force from nowhere ${pc(f.law)} of its weight, the ground carries ${pc(f.least)} to ${pc(f.most)}, hardest joint ${f.which} ${pc(f.hard)} of its strength in frame ${f.frame}, on average ${pc(f.mean)}, balance point sways ${mm(f.sway)} and bobs ${mm(f.bob)}, bent too far by ${(f.bent * 57.3 * 10.0).round() / 10.0} degrees, fastest ${f.swift_part} at ${(f.swift * 10.0).round() / 10.0} m/s in frame ${f.swift_frame}"
+}

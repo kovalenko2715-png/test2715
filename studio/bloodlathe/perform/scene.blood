@@ -1,0 +1,210 @@
+/// Plays the steps of a move and writes every bone down.
+namespace perform
+
+/// Pictures a second, and steps of the sums in each.
+priv const HZ: u64 = 60
+priv const TICKS: u64 = 4
+/// A loop's end is led into its beginning over this long, in seconds.
+priv const MEETS: f32 = 0.3
+/// Seconds of walking before a round is written down.
+priv const WARMS: f32 = 8.0
+priv const STEADY: f32 = 0.2
+
+/// A move and what was seen while it was worked out. speed: metres a second, for whoever carries a walk through the world.
+pub struct Played { pub made: model.Move, pub fell: Option<f32>, pub speed: f32, pub steps: u64, pub blows: Vec<Blow>, pub bag: f32 }
+/// The hardest touch of one act: when, how hard in newtons, with what, how far above the bag's middle, and how fast the bag left.
+@derive(Copy)
+pub struct Blow { pub when: f32 = 0.0, pub hard: f32 = 0.0, pub with: u64 = 0, pub high: f32 = 0.0, pub leaves: f32 = 0.0 }
+
+pub fn Sheet.play(sheet: Sheet, m: model.Model, scene: Scene, heavier: f32) -> Played fails { moves.Bad } {
+    let a = sheet.actor(m, heavier)?
+    if scene.loops { return a.round(sheet, m, scene)? }
+    let has = scene.bag is .Some(_)
+    let sack = (scene.bag ?? Bag {}).hung()?
+    let hung = sack.at
+    let dt = 1.0 / HZ.to_f32()
+    let frames: Vec<Vec<model.Stand>> = []
+    let out = Played { made: model.Move { name: scene.name.clone(), seconds: 0.0, loops: false, hit: -1.0, tracks: [] }, fell: .None, speed: 0.0, steps: 0, blows: [], bag: 0.0 }
+    let t = 0.0f32
+    let fastest = 0.0f32
+    let face = 0.0f32
+    for step in scene.steps {
+        let act: Option<Act> = .None
+        let long = step.stand ?? step.seconds
+        if step.act is .Some(name) {
+            let i = sheet.acts.find_index({ x => x.name == name }) ?? fail moves.Bad { why: "${scene.name} wants the act $name, and the sheet has none of that name" }
+            act = .Some(sheet.acts[i].clone())
+            long = 0.0
+            for b in sheet.acts[i].beats { long += b.lasts }
+        } else if step.walk is .None && step.stand is .None { fail moves.Bad { why: "a step of ${scene.name} should say stand, walk or act" } }
+        if step.starts is .Some(s) { a.s.tramp.starts = s }
+        let since = 0.0f32
+        let blow = Blow {}
+        while true {
+            if step.until is .Some(near) {
+                if !has { fail moves.Bad { why: "${scene.name} walks until the bag, and has none" } }
+                if hung.sub(a.s.body.limbs[0].at).mul(math.Vec3.new(1.0, 0.0, 1.0)).length() <= near || since > 60.0 { break }
+            } else if since >= long && (!step.steady || a.s.body.speed.length() < STEADY || since > long + 5.0) { break }
+            // it walks up to its bag and turns to it while it draws back, wherever the last blow left it; then it is committed
+            let to = hung.sub(a.s.body.limbs[0].at)
+            let there = has && sack.hook.y <= hung.y + ROPE + 0.01
+            let draws = if act is .Some(x) { since < x.beats[0].lasts } else { false }
+            if there && (step.until is .Some(_) || draws) { face = std.f32.atan2(to.x, to.z) }
+            let ahead = math.Quat.from_rotation_y(face).mul_vec3(math.Vec3.Z)
+            a.s.wish = moves.Wish { go: ahead.scale(step.walk ?? 0.0), face }
+            a.rest(t)
+            if act is .Some(x) {
+                let ends = 0.0f32
+                for b in x.beats {
+                    // the first picture of a beat is its beginning
+                    let into = since - ends
+                    ends += b.lasts
+                    if since < ends {
+                        let hips = a.s.body.limbs[0].at
+                        // pulled away, it is struck at where it hung
+                        let goal = if has { if there { sack.at } else { hung } } else { math.Vec3.new(hips.x, 0.0, hips.z).add(math.Quat.from_rotation_y(a.s.facing()).mul_vec3(three(x.at, "what ${x.name} strikes at")?)) }
+                        a.beat(b, if into < dt { 0.0 } else { into }, goal)?
+                        break
+                    }
+                }
+                a.s.wish = moves.Wish { go: ahead.scale(along_rows(step.go, since)?), face }
+            } else { a.slack(sheet) }
+            a.minds()
+            for _ in 0..TICKS {
+                if has {
+                    let (hit, with, high) = sack.tick(mut a.s.body, moves.STRIDE_TICK)
+                    if hit > 0.0 && out.made.hit < 0.0 { out.made.hit = t }
+                    if hit > blow.hard { blow.hard = hit; blow.with = a.s.body.limbs[with].bone; blow.high = high; blow.when = t }
+                    if blow.hard > 0.0 { blow.leaves = blow.leaves.max(sack.speed.length()) }
+                    out.bag = out.bag.max(sack.speed.length())
+                }
+                a.tick()
+            }
+            if step.lifts is .Some(when) {
+                if since >= when { sack.hook.y = (sack.hook.y + 3.2 * dt).min(6.5) }
+            }
+            // without a bag the blow is where the hand is fastest
+            if act is .Some(_) && !has {
+                for h in a.held {
+                    if !h.name.starts_with("hand") { continue }
+                    let fast = a.s.body.limbs[h.link].speed.length()
+                    if fast > fastest { fastest = fast; out.made.hit = t }
+                }
+            }
+            let now: Vec<model.Stand> = []
+            a.pose(mut now)
+            if has {
+                // told from the root too, which walks
+                let root = now[a.s.frame.up[a.s.frame.hips]]
+                let back = root.turn.conjugate()
+                let hangs = math.Quat.from_rotation_arc(math.Vec3.Y, sack.hook.sub(sack.at).normalize_or_zero())
+                now.push(model.Stand { turn: back.mul(hangs), at: back.mul_vec3(sack.at.sub(root.at)) })
+            }
+            frames.push(move now)
+            t += dt
+            since += dt
+            if a.s.fallen { out.fell = .Some(t); break }
+        }
+        if act is .Some(_) && has { out.blows.push(blow) }
+        if a.s.fallen { break }
+    }
+    if frames.len() < 2 { fail moves.Bad { why: "${scene.name} is over before it begins" } }
+    out.steps = a.s.steps
+    out.made.tracks = tracks(frames, [i.to_f32() * dt for i in 0..frames.len()])
+    out.made.seconds = (frames.len() - 1).to_f32() * dt
+    move out
+}
+
+/// Between the rows of a moment and a number; nothing before the first and after the last.
+priv fn along_rows(rows: Vec<Vec<f32>>, t: f32) -> f32 fails { moves.Bad } {
+    for i in 0..rows.len() {
+        if rows[i].len() != 2 { fail moves.Bad { why: "a row of go is a moment and a speed" } }
+        if t >= rows[i][0] && i + 1 < rows.len() && t < rows[i + 1][0] {
+            return rows[i][1] + (rows[i + 1][1] - rows[i][1]) * (t - rows[i][0]) / (rows[i + 1][0] - rows[i][0])
+        }
+    }
+    0.0
+}
+
+/// One round on the spot, its end led into its beginning. A walk is one step of each foot, the rest one round of its longest sway.
+pub fn Actor.round(mut a: Actor, sheet: Sheet, m: model.Model, scene: Scene) -> Played fails { moves.Bad } {
+    if scene.steps.len() != 1 { fail moves.Bad { why: "${scene.name} loops, so it has one step: walk or stand" } }
+    let step = scene.steps[0]
+    let go = step.walk ?? 0.0
+    a.s.wish = moves.Wish { go: math.Vec3.Z.scale(go) }
+    // a pose for each step of the sums, the one of its landing among them
+    let all: Vec<Vec<model.Stand>> = []
+    let lands: Vec<u64> = []
+    let long = if step.stand is .Some(s) { (s / moves.STRIDE_TICK).round().to_u64() } else { 0u64 }
+    let first = (WARMS / moves.STRIDE_TICK).to_u64()
+    let lead = (MEETS / moves.STRIDE_TICK).to_u64()
+    let n = 0u64
+    while true {
+        if n % TICKS == 0 { a.rest(n.to_f32() * moves.STRIDE_TICK); a.slack(sheet); a.minds() }
+        let was = a.s.stands(0) is .Some(_)
+        a.tick()
+        let down = a.s.stands(0) is .Some(_)
+        n += 1
+        if a.s.fallen { break }
+        if n + lead < first { continue }
+        let now: Vec<model.Stand> = []
+        a.pose(mut now)
+        all.push(move now)
+        if go > 0.0 && n >= first && down && !was { lands.push(all.len() - 1) }
+        if lands.len() == 2 || (go == 0.0 && all.len() > lead + long) || n > first + 6000 { break }
+    }
+    let (from, to) = if go > 0.0 { if lands.len() < 2 { (0u64, 0u64) } else { (lands[0], lands[1]) } } else { (lead, lead + long) }
+    let fell: Option<f32> = if a.s.fallen { .Some(n.to_f32() * moves.STRIDE_TICK) } else { .None }
+    if to <= from || to >= all.len() || from < lead { fail moves.Bad { why: "${scene.name}: it never found its rhythm${if fell is .Some(t) { ", and fell after $t s" } else { "" }}" } }
+    let root = a.s.frame.up[a.s.frame.hips]
+    let round_ = (to - from).to_f32()
+    let way = all[to][root].at.sub(all[from][root].at)
+    let frames: Vec<Vec<model.Stand>> = []
+    let times: Vec<f32> = []
+    let k = 0u64
+    while from + k <= to {
+        // nearer to the end, more and more of the round before
+        let u = k.to_f32() / round_
+        let much = moves.soft((to - from - lead).to_f32(), (to - from).to_f32(), k.to_f32())
+        let now: Vec<model.Stand> = []
+        for b in 0..all[from].len() {
+            let x = all[from + k][b]
+            if b == root { x.at = x.at.sub(all[from][root].at).sub(way.scale(u)) }
+            if much > 0.0 {
+                let y = all[from + k - (to - from)][b]
+                if b == root { y.at = y.at.sub(all[from][root].at).add(way.scale(1.0 - u)) }
+                x = model.Stand { turn: x.turn.slerp(y.turn, much), at: x.at.lerp(y.at, much) }
+            }
+            now.push(x)
+        }
+        frames.push(move now)
+        times.push(k.to_f32() * moves.STRIDE_TICK)
+        if from + k == to { break }
+        k = if from + k + TICKS > to { to - from } else { k + TICKS }
+    }
+    let speed = way.z / (round_ * moves.STRIDE_TICK)
+    let seconds = round_ * moves.STRIDE_TICK
+    Played { made: model.Move { name: scene.name.clone(), seconds, loops: true, hit: 0.0, tracks: tracks(frames, times) }, fell, speed, steps: a.s.steps, blows: [], bag: 0.0 }
+}
+
+priv fn tracks(frames: [Vec<model.Stand>], times: [f32]) -> Vec<model.Track> {
+    let out: Vec<model.Track> = []
+    for k in 0..frames[0].len() {
+        let turns: Vec<math.Quat> = []
+        let places: Vec<math.Vec3> = []
+        let moved = false
+        let turned = false
+        for i in 0..frames.len() {
+            let q = frames[i][k].turn
+            if i > 0 && q.dot(turns[i - 1]) < 0.0 { q = q.neg() }
+            turns.push(q)
+            places.push(frames[i][k].at)
+            if places[i].distance(places[0]) > 0.00001 { moved = true }
+            if q.dot(turns[0]) < 0.99999999 { turned = true }
+        }
+        // what stays as it is needs one key
+        if turned { out.push(model.Track { bone: k, turns, places: [], times: times.to_vec() }) } else { out.push(model.Track { bone: k, turns: [turns[0]], places: [], times: [0.0] }) }
+        if moved { out.push(model.Track { bone: k, turns: [], places, times: times.to_vec() }) } else { out.push(model.Track { bone: k, turns: [], places: [places[0]], times: [0.0] }) }
+    }
+    out
+}

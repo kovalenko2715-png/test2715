@@ -1,0 +1,103 @@
+/// The free dinosaurs (library/parts/dinosaurs), on four legs or on two, on a skeleton with the names of the free animals (library/parts/animals), so that everything that knows those knows them too:
+/// stood_four.blood here, engine/play/moves/fours.blood, testing/limbs/walker.
+///   weigh dinosaur library/parts/dinosaurs/triceratops/triceratops.glb library/parts/animals/triceratops/triceratops.glb
+/// Every new bone goes with one of theirs. Where the animals have more joints, one more lies on the line between two of theirs.
+namespace weight
+
+/// name, what it hangs on, whose way it goes, and where it lies: at the joint `at`, or so far from there towards `to`.
+priv struct Knuckle { name: str, up: str, with: str, at: str, to: str = "", far: f32 = 0.0 }
+priv fn joint(name: str, up: str, with: str, at: str) -> Knuckle { Knuckle { name: name.clone(), up: up.clone(), with: with.clone(), at: at.clone() } }
+priv fn between(name: str, up: str, with: str, at: str, to: str, far: f32) -> Knuckle { Knuckle { name: name.clone(), up: up.clone(), with: with.clone(), at: at.clone(), to: to.clone(), far } }
+priv fn plan() -> Vec<Knuckle> {
+    let out: Vec<Knuckle> = [joint("Body", "", "Body", "Body"), joint("Back", "Body", "Hips", "Back"), joint("Torso", "Back", "Hips", "Hips"), joint("Torso2", "Torso", "Torso", "Torso"), joint("Torso3", "Torso2", "Shoulders", "Shoulders"),
+        joint("Neck1", "Torso3", "Neck", "Neck"), between("Neck2", "Neck1", "Neck", "Neck", "Head", 0.35), between("Neck3", "Neck2", "Neck", "Neck", "Head", 0.7), joint("Head", "Neck3", "Head", "Head")]
+    for s in ["L", "R"] {
+        out.push(joint("FrontShoulder.$s", "Torso2", "FrontLeg.$s", "FrontLeg.$s"))
+        out.push(joint("FrontUpperLeg.$s", "FrontShoulder.$s", "FrontUpLeg.$s", "FrontUpLeg.$s"))
+        out.push(joint("FrontLowerLeg.$s", "FrontUpperLeg.$s", "FrontLowLeg.$s", "FrontLowLeg.$s"))
+    }
+    for s in ["L", "R"] {
+        out.push(joint("BackShoulder.$s", "Back", "BackLeg.$s", "BackLeg.$s"))
+        out.push(joint("BackLeg.$s", "BackShoulder.$s", "BackUpLeg.$s", "BackUpLeg.$s"))
+        out.push(joint("BackUpperLeg.$s", "BackLeg.$s", "BackLowLeg.$s", "BackLowLeg.$s"))
+        out.push(between("BackLowerLeg.$s", "BackUpperLeg.$s", "BackLowLeg.$s", "BackLowLeg.$s", "BackFoot.$s", 0.5))
+    }
+    for i in 1u64..=5 { out.push(joint("Tail$i", if i == 1 { "Back" } else { "Tail${i - 1}" }, "Tail$i", "Tail$i")) }
+    // the feet hang from nothing, as with the animals
+    for s in ["L", "R"] { for (end, toe) in [("Back", "FFB"), ("Front", "FF")] {
+        out.push(joint("IK${end}Leg.$s", "", "${end}Foot.$s", "${end}Foot.$s"))
+        out.push(joint("$toe.$s", "IK${end}Leg.$s", "${end}Foot.$s", "${end}Foot.$s"))
+    } }
+    out
+}
+/// How a bone stands: its joint, and how it is turned.
+priv fn stands_in(m: model.Model, now: Vec<model.Stand>) -> Vec<model.Stand> {
+    let out: Vec<model.Stand> = []
+    for i in 0..m.bones.len() {
+        out.push(match m.bones[i].up { .Some(u) => model.Stand { at: out[u].at.add(out[u].turn.mul_vec3(now[i].at)), turn: out[u].turn.mul(now[i].turn).normalize_or_identity() }, .None => now[i] })
+    }
+    out
+}
+
+/// All of it, wherever theirs stand: each from the bone it hangs on.
+priv struct Renamed { with: Vec<u64>, up: Vec<Option<u64>>, rest: Vec<math.Vec3>, was: Vec<model.Stand> }
+priv fn Renamed.of(t: Renamed, now: Vec<model.Stand>) -> Vec<model.Stand> {
+    let whole: Vec<model.Stand> = []
+    for i in 0..t.with.len() {
+        let (n, w) = (now[t.with[i]], t.was[t.with[i]])
+        whole.push(model.Stand { at: n.at.add(n.turn.mul(w.turn.conjugate()).mul_vec3(t.rest[i].sub(w.at))), turn: n.turn })
+    }
+    [match t.up[i] { .Some(u) => model.Stand { at: whole[u].turn.conjugate().mul_vec3(whole[i].at.sub(whole[u].at)), turn: whole[u].turn.conjugate().mul(whole[i].turn).normalize_or_identity() }, .None => whole[i] } for i in 0..t.with.len()]
+}
+
+pub fn dinosaur(old: model.Model) -> model.Model fails { Unknown } {
+    let all = plan()
+    let was = stands_in(old, [b.rest for b in old.bones])
+    let (with, up, rest): (Vec<u64>, Vec<Option<u64>>, Vec<math.Vec3>) = ([], [], [])
+    let hip = was[known(old, "BackUpLeg.L")?].at.y
+    for j in all {
+        with.push(known(old, j.with)?)
+        up.push(if j.up == "" { .None } else { all.find_index { o => o.name == j.up } })
+        let at = was[known(old, j.at)?].at
+        if j.to != "" { at = at.lerp(was[known(old, j.to)?].at, j.far) }
+        if j.name.starts_with("FF") { at = math.Vec3.new(at.x, if at.y > hip * 0.3 { at.y - hip * 0.04 } else { at.y * 0.4 }, at.z + hip * 0.08) }
+        rest.push(at)
+    }
+    let count = all.len()
+    let how = Renamed { with: with.clone(), up: up.clone(), rest: rest.clone(), was: was.clone() }
+    let still = how.of(was)
+    let bones: Vec<model.Bone> = [model.Bone { name: all[i].name.clone(), up: up[i], rest: still[i], undo: math.Mat4.from_rotation_translation(was[with[i]].turn, rest[i]).try_inverse() ?? math.Mat4.IDENTITY } for i in 0..count]
+    // the skin of theirs hangs on the first that goes with it
+    let on: Vec<u64> = [with.find_index { w => w == b } ?? 0 for b in 0..old.bones.len()]
+    let hind = known(old, "Back")?
+    let back = all.find_index { j => j.name == "Back" } ?? 0
+    let parts: Vec<model.Part> = []
+    for p in old.parts {
+        let q = p.clone()
+        if q.bends { for i in 0..q.points.len() / model.POINT { for k in 0u64..4 {
+            let o = i * model.POINT + 32 + k
+            let b = q.points[o].to_u64()
+            q.points[o] = (if b == hind { back } else { on[b] }).to_u8()
+        } } }
+        parts.push(q)
+    }
+    let moves: Vec<model.Move> = []
+    for n in 0..old.moves.len() {
+        let mv = old.moves[n].clone()
+        let steps = std.num.max((mv.seconds * RATE).round().to_u64(), 1)
+        let times: Vec<f32> = [mv.seconds * i.to_f32() / steps.to_f32() for i in 0..steps + 1]
+        let seen: Vec<Vec<model.Stand>> = []
+        let flat = mv.clone()
+        flat.loops = false
+        for t in times { let now = [b.rest for b in old.bones]; flat.pose(t, mut now); seen.push(how.of(stands_in(old, now))) }
+        let tracks: Vec<model.Track> = []
+        for i in 0..count {
+            let (turns, shifts) = (false, false)
+            for s in seen { if s[i].turn.dot(still[i].turn).abs() < 0.999999 { turns = true }; if s[i].at.distance(still[i].at) > hip * 0.0005 { shifts = true } }
+            if turns { tracks.push(model.Track { bone: i, turns: [s[i].turn for s in seen], places: [], times: times.clone() }) }
+            if shifts { tracks.push(model.Track { bone: i, turns: [], places: [s[i].at for s in seen], times: times.clone() }) }
+        }
+        moves.push(model.Move { name: if mv.name == "Run" { "Gallop" } else { mv.name.clone() }, seconds: mv.seconds, loops: mv.loops, hit: mv.hit, tracks })
+    }
+    model.Model { bones, parts, materials: old.materials.clone(), pictures: old.pictures.clone(), moves }
+}

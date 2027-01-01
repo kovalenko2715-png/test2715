@@ -1,0 +1,339 @@
+/// Makes a small drawing finer without drawing it again. A body drawn from eight sides has under 2 dots to the centimetre, its head on a sheet of its own 5 times as many.
+/// For every spot of the small one it looks for the place in the finer ones that would look the same if it were drawn as small, and takes the fine detail from there: grain, scratches, sharp rims.
+/// After "Image Analogies" (Hertzmann and others, 2001) and "PatchMatch" (Barnes and others, 2009). Nothing moves, and no colour changes at large.
+namespace spin
+
+/// A finer drawing to go by. inside: where it shows something to learn from. times: how much larger it is drawn than the small one.
+pub struct Example { pub p: image.Image, pub inside: Vec<bool>, pub times: f32 }
+
+/// How much finer a drawing gets. What is asked for two halvings.
+pub const GROWN: u64 = 4
+priv const STEPS: u64 = 3
+/// Half of a patch. It is 7 dots wide.
+priv const REACH: u64 = 3
+
+/// How much worse the piece next to it may fit and still be taken.
+priv const WHOLE: f32 = 1.6
+
+/// One picture at one size: its colours, how bright each dot is beside what lies round it, coarse and fine, and what the fine one has over the coarse one.
+priv struct Plane { w: u64, h: u64, on: Vec<f32>, hue: Vec<math.Vec3>, low: Vec<f32>, high: Vec<f32>, more: Vec<math.Vec3> }
+
+/// Which spot of which example a dot goes by, and how far the two are apart.
+@derive(Copy)
+priv struct Like { k: u64, x: u64, y: u64, off: f32 }
+
+priv fn bright(c: math.Vec3) -> f32 { c.x * 0.3 + c.y * 0.55 + c.z * 0.15 }
+
+priv fn dot_of(p: image.Image, x: u64, y: u64) -> math.Vec3 {
+    let k = (std.num.min(y, p.h.to_u64() - 1) * p.w.to_u64() + std.num.min(x, p.w.to_u64() - 1)) * 4
+    math.Vec3.new(p.pixels[k].to_f32(), p.pixels[k + 1].to_f32(), p.pixels[k + 2].to_f32())
+}
+
+priv fn bell(t: f32) -> [f32; 4] {
+    let (a, b) = (t * t, t * t * t)
+    [-0.5 * t + a - 0.5 * b, 1.0 - 2.5 * a + 1.5 * b, 0.5 * t + 2.0 * a - 1.5 * b, -0.5 * a + 0.5 * b]
+}
+
+/// Between dots, as a smooth curve through them.
+priv fn smooth(c: Vec<math.Vec3>, w: u64, h: u64, x: f32, y: f32) -> math.Vec3 {
+    let u = std.f32.clamp(x, 0.0, (w - 1).to_f32())
+    let v = std.f32.clamp(y, 0.0, (h - 1).to_f32())
+    let (i, j) = (u.to_u64(), v.to_u64())
+    let (a, b) = (bell(u - i.to_f32()), bell(v - j.to_f32()))
+    let sum = math.Vec3.ZERO
+    for q in 0..4u64 {
+        let row = (if j + q < 1 { 0 } else { std.num.min(j + q - 1, h - 1) }) * w
+        for s in 0..4u64 { sum = sum.add(c[row + (if i + s < 1 { 0 } else { std.num.min(i + s - 1, w - 1) })].scale(a[s] * b[q])) }
+    }
+    sum
+}
+
+/// It lies down as a column, so that twice gives it back upright.
+priv fn fewer_in(from: Vec<math.Vec3>, wide: u64, high: u64, n: u64) -> Vec<math.Vec3> {
+    let some = (wide + n - 1) / n
+    let out: Vec<math.Vec3> = Vec.filled(some * high, math.Vec3.ZERO)
+    for y in 0..high { for x in 0..some {
+        let (sum, all) = (math.Vec3.ZERO, 0.0f32)
+        for q in 0..n + 1 {
+            let at = x * n + q
+            if at < n / 2 || at - n / 2 >= wide { continue }
+            let much: f32 = if q == 0 || q == n { 0.5 } else { 1.0 }
+            sum = sum.add(from[y * wide + at - n / 2].scale(much))
+            all += much
+        }
+        out[x * high + y] = sum.scale(1.0 / all)
+    } }
+    out
+}
+
+/// Every `n`th dot, each the middle of what lies round it.
+priv fn fewer(c: Vec<math.Vec3>, w: u64, h: u64, n: u64) -> (Vec<math.Vec3>, u64, u64) {
+    let (a, b) = ((w + n - 1) / n, (h + n - 1) / n)
+    (fewer_in(fewer_in(c, w, h, n), h, a, n), a, b)
+}
+
+priv fn larger(c: Vec<math.Vec3>, w: u64, h: u64, wide: u64, high: u64, n: u64) -> Vec<math.Vec3> needs { std.tasks.Tasks } {
+    let out: Vec<math.Vec3> = Vec.filled(wide * high, math.Vec3.ZERO)
+    std.tasks.par_for_chunks_mut(mut out.view_of_mut(), wide, { (y: u64, mut row: [math.Vec3]) -> () => for x in 0..row.len() { row[x] = smooth(c, w, h, x.to_f32() / n.to_f32(), y.to_f32() / n.to_f32()) } })
+    out
+}
+
+/// The sum of each row's neighbourhood, laid down as a column.
+priv fn run(f: Vec<f32>, wide: u64, high: u64, far: u64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(f.len(), 0.0)
+    for y in 0..high {
+        let sum: f32 = 0.0
+        for x in 0..std.num.min(far, wide) { sum += f[y * wide + x] }
+        for x in 0..wide {
+            if x + far < wide { sum += f[y * wide + x + far] }
+            if x > far { sum -= f[y * wide + x - far - 1] }
+            out[x * high + y] = sum
+        }
+    }
+    out
+}
+
+/// How bright each dot is beside the mean of what lies within `far` of it, counting only what is on.
+priv fn beside(c: Vec<math.Vec3>, on: Vec<f32>, w: u64, h: u64, far: u64) -> Vec<f32> {
+    let light = [bright(c[i]) * on[i] for i in 0..c.len()]
+    let (sum, many) = (light.clone(), on.clone())
+    for _go in 0..2 { sum = run(run(sum, w, h, far), h, w, far); many = run(run(many, w, h, far), h, w, far) }
+    [if on[i] > 0.0 { bright(c[i]) - sum[i] / many[i].max(1.0) } else { 0.0 } for i in 0..c.len()]
+}
+
+/// coarse and fine: the same picture twice, equally large. One plane for each size, the smallest first.
+priv fn planes(move coarse: Vec<math.Vec3>, move fine: Vec<math.Vec3>, move on: Vec<math.Vec3>, w: u64, h: u64) -> Vec<Plane> {
+    let out: Vec<Plane> = []
+    let (a, b, c, wide, high) = (move coarse, move fine, move on, w, h)
+    for s in 0..STEPS {
+        let far = std.num.max(24u64 >> s, 4)
+        let there = [if q.x > 0.99 { 1.0f32 } else { 0.0 } for q in c]
+        let low = beside(a, there, wide, high, far)
+        let high_of = beside(b, there, wide, high, far)
+        // what the fine one has more, without its own broad colours
+        let more = [b[i].sub(a[i]).add(math.Vec3.splat(high_of[i] - low[i] - bright(b[i]) + bright(a[i]))).scale(there[i]) for i in 0..a.len()]
+        out.push(Plane { w: wide, h: high, on: move there, hue: a.clone(), low: move low, high: move high_of, more: move more })
+        if s + 1 == STEPS { break }
+        let (x, p, q) = fewer(a, wide, high, 2)
+        let (y, _p, _q) = fewer(b, wide, high, 2)
+        let (z, _r, _s) = fewer(c, wide, high, 2)
+        a = move x
+        b = move y
+        c = move z
+        wide = p
+        high = q
+    }
+    out.reverse()
+    out
+}
+
+priv fn Example.planes(e: Example, times: u64) -> Vec<Plane> needs { std.tasks.Tasks } {
+    let (pw, ph) = (e.p.w.to_u64(), e.p.h.to_u64())
+    let size = times.to_f32() / e.times
+    let (w, h) = ((pw.to_f32() * size).to_u64(), (ph.to_f32() * size).to_u64())
+    let own = [dot_of(e.p, i % pw, i / pw) for i in 0..pw * ph]
+    let fine: Vec<math.Vec3> = Vec.filled(w * h, math.Vec3.ZERO)
+    std.tasks.par_for_chunks_mut(mut fine.view_of_mut(), w, { (y: u64, mut row: [math.Vec3]) -> () => for x in 0..row.len() { row[x] = smooth(own, pw, ph, x.to_f32() / size, y.to_f32() / size) } })
+    let on: Vec<math.Vec3> = [if e.inside[std.num.min(((i / w).to_f32() / size).to_u64(), ph - 1) * pw + std.num.min(((i % w).to_f32() / size).to_u64(), pw - 1)] { math.Vec3.splat(1.0) } else { math.Vec3.ZERO } for i in 0..w * h]
+    let (few, a, b) = fewer(fine, w, h, times)
+    planes(larger(few, a, b, w, h, times), move fine, move on, w, h)
+}
+
+priv fn Plane.whole(p: Plane, x: u64, y: u64) -> bool {
+    let r = REACH
+    if x < r || y < r || x + r >= p.w || y + r >= p.h { return false }
+    let i = y * p.w + x
+    p.on[i] > 0.0 && p.on[i - r * p.w - r] > 0.0 && p.on[i - r * p.w + r] > 0.0 && p.on[i + r * p.w - r] > 0.0 && p.on[i + r * p.w + r] > 0.0
+}
+
+/// How far a patch round dot i of `b` is from one round dot j of `a`. Gives up beyond `most`.
+priv fn apart_of(b: Plane, now: Vec<f32>, i: u64, a: Plane, j: u64, most: f32) -> f32 {
+    let hue = b.hue[i].sub(a.hue[j])
+    let sum = hue.dot(hue) * 10.0
+    for q in 0..REACH * 2 + 1 {
+        if sum >= most { return sum }
+        let (m, n) = (i + q * b.w - REACH * b.w - REACH, j + q * a.w - REACH * a.w - REACH)
+        for s in 0..REACH * 2 + 1 {
+            let x = b.low[m + s] - a.low[n + s]
+            let y = now[m + s] - a.high[n + s]
+            sum += b.on[m + s] * (x * x + y * y * 0.5)
+        }
+    }
+    sum
+}
+
+priv fn next(mut s: u64, n: u64) -> u64 { s = (s * 1103515245 + 12345) % 2147483648; (s >> 8) % n }
+
+/// The fine detail for a picture, coarse to fine.
+priv fn learned(own: Vec<Plane>, all: Vec<Vec<Plane>>) -> Vec<math.Vec3> needs { std.tasks.Tasks } {
+    let like: Vec<Like> = []
+    let more: Vec<math.Vec3> = []
+    for s in 0..STEPS {
+        let b: view Plane = own[s]
+        let (w, h) = (b.w, b.h)
+        let (old, before, ow, oh) = (move like, more.clone(), if s > 0 { own[s - 1].w } else { 1 }, if s > 0 { own[s - 1].h } else { 1 })
+        // it goes on from what the smaller size found
+        let now: Vec<f32> = b.low.clone()
+        if s > 0 {
+            let up = larger(before, ow, oh, w, h, 2)
+            for i in 0..now.len() { now[i] += bright(up[i]) * b.on[i] }
+        }
+        like = Vec.filled(w * h, Like { k: 0, x: 0, y: 0, off: -1.0 })
+        std.tasks.par_for_chunks_mut(mut like.view_of_mut(), w, { (y: u64, mut row: [Like]) -> () =>
+            let seed = y * 7919 + s * 31 + 1
+            for x in 0..w {
+                if b.on[y * w + x] <= 0.0 { continue }
+                if s > 0 {
+                    let o = old[std.num.min(y / 2, oh - 1) * ow + std.num.min(x / 2, ow - 1)]
+                    if o.off >= 0.0 && all[o.k][s].whole(o.x * 2 + x % 2, o.y * 2 + y % 2) { row[x] = Like { k: o.k, x: o.x * 2 + x % 2, y: o.y * 2 + y % 2, off: 0.0 } }
+                }
+                for _try in 0..600 {
+                    if row[x].off >= 0.0 { break }
+                    let k = next(mut seed, all.len())
+                    let (p, q) = (next(mut seed, all[k][s].w), next(mut seed, all[k][s].h))
+                    if all[k][s].whole(p, q) { row[x] = Like { k: k, x: p, y: q, off: 0.0 } }
+                }
+            }
+        })
+        let rounds: u64 = 2
+        for round in 0..rounds {
+            for go in 0..(if s == 0 { 6u64 } else { 3 }) {
+                let was = like.clone()
+                std.tasks.par_for_chunks_mut(mut like.view_of_mut(), w, { (y: u64, mut row: [Like]) -> () =>
+                    let seed = y * 104729 + go * 31 + round * 7 + s + 1
+                    for e in 0..w {
+                        let x = if go % 2 == 0 { e } else { w - 1 - e }
+                        let i = y * w + x
+                        if b.on[i] <= 0.0 || row[x].off < 0.0 { continue }
+                        let best = row[x]
+                        if go == 0 { best.off = apart_of(b, now, i, all[best.k][s], best.y * all[best.k][s].w + best.x, 1.0e30) }
+                        // what suits the neighbour suits this one, one dot on
+                        for q in 0..6u64 {
+                            let t = best
+                            if q < 2 {
+                                let far = q * 3 + 1
+                                if go % 2 == 0 { if x < far || row[x - far].off < 0.0 { continue }; t = row[x - far]; t.x += far } else { if x + far >= w || row[x + far].off < 0.0 || row[x + far].x < far { continue }; t = row[x + far]; t.x -= far }
+                            } else {
+                                let far = (q / 2 - 1) * 3 + 1
+                                if q % 2 == 0 { if y < far || was[i - far * w].off < 0.0 { continue }; t = was[i - far * w]; t.y += far } else { if y + far >= h || was[i + far * w].off < 0.0 || was[i + far * w].y < far { continue }; t = was[i + far * w]; t.y -= far }
+                            }
+                            let a: view Plane = all[t.k][s]
+                            if (t.k == best.k && t.x == best.x && t.y == best.y) || !a.whole(t.x, t.y) { continue }
+                            // a whole piece of the example is worth more than the best dot each time: pieced together from single dots grain turns into brush strokes
+                            let even = if s > 0 && q % 2 == 0 && q < 4 { WHOLE } else { 1.0 }
+                            t.off = apart_of(b, now, i, a, t.y * a.w + t.x, best.off * even) / even
+                            if t.off < best.off { best = t }
+                        }
+                        // and somewhere else, ever nearer to the best
+                        let k = next(mut seed, all.len())
+                        let r = std.num.max(all[k][s].w, all[k][s].h)
+                        let wild = true
+                        while r > 1 {
+                            let t = best
+                            if wild { t.k = k; t.x = next(mut seed, all[k][s].w); t.y = next(mut seed, all[k][s].h); wild = false } else {
+                                t.x = t.x + next(mut seed, 2 * r + 1)
+                                t.y = t.y + next(mut seed, 2 * r + 1)
+                                r = r / 3
+                                if t.x < r * 3 || t.y < r * 3 { continue }
+                                t.x -= r * 3
+                                t.y -= r * 3
+                            }
+                            let a: view Plane = all[t.k][s]
+                            if !a.whole(t.x, t.y) { continue }
+                            t.off = apart_of(b, now, i, a, t.y * a.w + t.x, best.off)
+                            if t.off < best.off { best = t }
+                        }
+                        row[x] = best
+                    }
+                })
+            }
+            // each dot asks the patches it lies in. The last time hardly any but its own: a mean of many is blurred again
+            let last = s + 1 == STEPS && round + 1 == rounds
+            let r: u64 = if last { 1 } else { 2 }
+            let narrow: f32 = if last { 2.0 } else { 0.25 }
+            more = Vec.filled(w * h, math.Vec3.ZERO)
+            std.tasks.par_for_chunks_mut(mut more.view_of_mut(), w, { (y: u64, mut row: [math.Vec3]) -> () =>
+                for x in 0..w {
+                    if b.on[y * w + x] <= 0.0 || x < r || y < r || x + r >= w || y + r >= h { continue }
+                    let (sum, much) = (math.Vec3.ZERO, 0.0f32)
+                    for q in 0..(r * 2 + 1) * (r * 2 + 1) {
+                        let (dx, dy) = (q % (r * 2 + 1), q / (r * 2 + 1))
+                        let l = like[(y + dy - r) * w + x + dx - r]
+                        if l.off < 0.0 { continue }
+                        let a: view Plane = all[l.k][s]
+                        let (ex, ey) = (dx.to_f32() - r.to_f32(), dy.to_f32() - r.to_f32())
+                        let g = std.f32.exp(-(ex * ex + ey * ey) * narrow) / (200.0 + l.off)
+                        // where nothing is much alike it takes less
+                        let alike = 1.0 / (1.0 + l.off / 49.0 / 900.0)
+                        sum = sum.add(a.more[(l.y + r - dy) * a.w + l.x + r - dx].scale(g * alike))
+                        much += g
+                    }
+                    if much > 0.0 { row[x] = sum.scale(1.0 / much) }
+                }
+            })
+            for i in 0..now.len() { now[i] = b.low[i] + bright(more[i]) * b.on[i] }
+        }
+    }
+    more
+}
+
+/// The eight or four drawn sides of a sheet, GROWN times as fine. Each cell of the result is exactly GROWN times as wide as its view.
+/// Examples that are hardly finer than the sheet teach nothing and are left out. Without any other the sheet comes back as it is.
+pub fn grown(p: image.Image, views: Vec<View>, like: Vec<Example>) -> image.Image needs { std.tasks.Tasks } {
+    let all: Vec<Vec<Plane>> = []
+    for e in like { if e.times > 2.5 { all.push(e.planes(GROWN)) } }
+    if all.len() == 0 || views.len() == 0 { return p.clone() }
+    let across: u64 = if views.len() > 4 { 4 } else { 2 }
+    let (w, h) = (views[0].w, views[0].h)
+    let (fx, fy) = (p.w.to_f32() / (w * across).to_f32(), p.h.to_f32() / (h * 2).to_f32())
+    let wide = w * across * GROWN
+    let out = image.Image { w: wide.to_u32(), h: (h * 2 * GROWN).to_u32(), pixels: Vec.filled(wide * h * 2 * GROWN * 4, 255) }
+    let pw = p.w.to_u64()
+    let from = [dot_of(p, i % pw, i / pw) for i in 0..pw * p.h.to_u64()]
+    for k in 0..views.len() {
+        let v: view View = views[k]
+        let (cw, ch) = (w * GROWN, h * GROWN)
+        let cell: Vec<math.Vec3> = Vec.filled(cw * ch, math.Vec3.ZERO)
+        std.tasks.par_for_chunks_mut(mut cell.view_of_mut(), cw, { (y: u64, mut row: [math.Vec3]) -> () =>
+            for x in 0..row.len() { row[x] = smooth(from, pw, p.h.to_u64(), ((k % across * w).to_f32() + x.to_f32() / GROWN.to_f32()) * fx, ((k / across * h).to_f32() + y.to_f32() / GROWN.to_f32()) * fy) }
+        })
+        let (lx, ly, hx, hy) = (w, h, 0u64, 0u64)
+        for i in 0..w * h { if v.d[i] < 0.0 { lx = std.num.min(lx, i % w); hx = std.num.max(hx, i % w + 1); ly = std.num.min(ly, i / w); hy = std.num.max(hy, i / w + 1) } }
+        if hx > lx {
+            // only the figure and a rim round it: most of a cell is backdrop
+            let (x0, y0) = ((if lx > 6 { lx - 6 } else { 0 }) * GROWN, (if ly > 6 { ly - 6 } else { 0 }) * GROWN)
+            let (pw, ph) = (std.num.min(hx + 6, w) * GROWN - x0, std.num.min(hy + 6, h) * GROWN - y0)
+            let crop = [cell[(y0 + i / pw) * cw + x0 + i % pw] for i in 0..pw * ph]
+            let on: Vec<math.Vec3> = Vec.filled(pw * ph, math.Vec3.ZERO)
+            for i in 0..on.len() {
+                let (x, y) = (x0 + i % pw, y0 + i / pw)
+                // the patches round a dot have to stay inside the crop
+                if at(v.d, w, h, x.to_f32() / GROWN.to_f32(), y.to_f32() / GROWN.to_f32()) < -0.5 && i % pw >= 16 && i / pw >= 16 && i % pw + 16 < pw && i / pw + 16 < ph { on[i] = math.Vec3.splat(1.0) }
+            }
+            let more = learned(planes(crop.clone(), move crop, move on, pw, ph), all)
+            for i in 0..more.len() { cell[(y0 + i / pw) * cw + x0 + i % pw] = cell[(y0 + i / pw) * cw + x0 + i % pw].add(more[i]) }
+        }
+        for i in 0..cw * ch {
+            let o = ((k / across * ch + i / cw) * wide + k % across * cw + i % cw) * 4
+            let c = cell[i]
+            out.pixels[o] = std.f32.clamp(c.x + 0.5, 0.0, 255.0).to_u8()
+            out.pixels[o + 1] = std.f32.clamp(c.y + 0.5, 0.0, 255.0).to_u8()
+            out.pixels[o + 2] = std.f32.clamp(c.z + 0.5, 0.0, 255.0).to_u8()
+        }
+    }
+    out
+}
+
+/// What of a drawn sheet can be learned from: the figure without its rim, and nothing that was healed or cut.
+pub fn shown_in(p: image.Image, views: Vec<View>) -> Vec<bool> {
+    // a picture that isn't a sheet: all of it
+    if views.len() == 0 { return Vec.filled(p.w.to_u64() * p.h.to_u64(), true) }
+    let across: u64 = if views.len() > 4 { 4 } else { 2 }
+    let (w, h, pw, ph) = (views[0].w, views[0].h, p.w.to_u64(), p.h.to_u64())
+    [{
+        let (x, y) = (i % pw * w * across / pw, i / pw * h * 2 / ph)
+        let v: view View = views[std.num.min(y / h * across + x / w, views.len() - 1)]
+        let j = y % h * w + x % w
+        v.d[j] < -2.0 && !(v.quiet.len() > 0 && v.quiet[j]) && !(v.bare.len() > 0 && v.bare[j])
+    } for i in 0..pw * ph]
+}

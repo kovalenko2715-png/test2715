@@ -1,0 +1,29 @@
+namespace thin
+
+/// A triangle as text, from its lowest corner on, so that it is the same whatever it begins with.
+priv fn named(l: Lighter, t: u64) -> str {
+    let c: Vec<str> = []
+    for e in 0u64..3 { let at = whole(l.order, t * 12 + e * 4).to_u64() * POINT; let s = ""; for i in 0..POINT { s = "$s${l.points[at + i]}," }; c.push(move s) }
+    let low = 0u64
+    for e in 1u64..3 { if c[e] < c[low] { low = e } }
+    "${c[low]}|${c[(low + 1) % 3]}|${c[(low + 2) % 3]}"
+}
+test "in another order it is the same body, and asks for far fewer points" {
+    let (points, order) = turned(false, 40, 50)
+    // as bad as it gets: every triangle far from the one before
+    let mixed: Vec<u8> = []
+    let n = order.len() / 12
+    for k in 0..n { let t = k * 1237 % n; for b in order[t * 12..(t + 1) * 12] { mixed.push(b) } }
+    let was = Lighter { points, order: move mixed }
+    let now = was.ordered()
+    assert now.order.len() == was.order.len()
+    assert was.asked(16) > 2.5
+    assert now.asked(16) < 0.80
+    let have: Map<str, u64> = Map.new()
+    for t in 0..n { let k = named(was, t); have.insert(k.clone(), (have.lookup(k) ?? 0) + 1) }
+    for t in 0..n { let k = named(now, t); let m = have.lookup(k) ?? 0; assert m > 0; have.insert(k.clone(), m - 1) }
+}
+test "nothing stays nothing" {
+    let none = Lighter { points: [], order: [] }
+    assert none.ordered().order.len() == 0
+}

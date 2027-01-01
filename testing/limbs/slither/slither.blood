@@ -1,0 +1,167 @@
+/// Any snake of studio/bloodlathe/snake.sh on the crawler of testing/limbs/snake.blood: nobody has animated it. A wave runs down its body, and its belly slides more easily ahead than sideways.
+///
+///     let s = slither.goer(slither.body(m)?)
+///     s.put(at, face, ground)
+///     s.go = way.scale(1.5)                      // where to, metres a second; Goer.fastest is as fast as it gets
+///     s.step(dt, ground)
+///     let how = s.stands(gape)                   // the bones for the picture; the file's own middle lies at s.at()
+/// The bones are those of studio/bloodlathe/kit/snake.blood: Neck1_0 up to Head1 with Jaw1, and from the same joint back Tail0 onwards.
+namespace slither
+
+fn v(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+/// A body that can't slither, and why.
+pub struct Bad { pub why: str }
+
+/// The snake all numbers of testing/limbs/snake.blood were found on is so long, in metres. Others are worked out at its size and drawn at their own.
+pub const LONG: f32 = 7.65
+
+/// long: from snout to tail. wide: half as thick as it is where it is thickest. along: the bones of its spine from the head back, and how far behind the snout each has its joint. turn: how every bone of the file is turned at rest. shut: how the jaw turns to close the mouth, which is drawn open.
+pub struct Body { pub long: f32, pub wide: f32, pub along: Vec<(u64, f32)>, pub jaw: Option<u64>, pub turn: Vec<math.Quat>, ups: Vec<Option<u64>>, at: Vec<math.Vec3>, shut: math.Quat = math.Quat.IDENTITY }
+
+pub fn body(m: model.Model) -> Body fails { Bad } {
+    let (turn, spot): (Vec<math.Quat>, Vec<math.Vec3>) = ([], [])
+    for b in m.bones {
+        if b.up is .Some(u) { spot.push(spot[u].add(turn[u].mul_vec3(b.rest.at))); turn.push(turn[u].mul(b.rest.turn).normalize_or_identity()) } else { spot.push(b.rest.at); turn.push(b.rest.turn) }
+    }
+    let head = m.bone("Head1") ?? fail Bad { why: "there is no bone Head1" }
+    let necks = 0u64
+    while m.bone("Neck1_$necks") is .Some(_) { necks += 1 }
+    let tails = 0u64
+    while m.bone("Tail$tails") is .Some(_) { tails += 1 }
+    if necks < 3 || tails < 3 || m.bone("Hips") is .Some(_) { fail Bad { why: "it has no spine from Neck1_0 to Head1 and from Tail0 on, or it has legs" } }
+    let (low, high) = (v(1.0e9, 1.0e9, 1.0e9), v(-1.0e9, -1.0e9, -1.0e9))
+    for p in m.parts { if p.bends { low = low.min(p.low); high = high.max(p.high) } }
+    let wide = 0.0f32
+    for p in m.parts { if p.name == "Hide" { wide = p.high.x } }
+    if !(high.z - low.z > 0.01) || !(wide > 0.0) { fail Bad { why: "it has no skin called Hide along z" } }
+    let along: Vec<(u64, f32)> = [(head, high.z - spot[head].z)]
+    for k in 0..necks { let i = m.bone("Neck1_${necks - 1 - k}") ?? 0; along.push((i, high.z - spot[i].z)) }
+    for k in 0..tails { let i = m.bone("Tail$k") ?? 0; along.push((i, high.z - spot[i].z)) }
+    // as it crawls, it has its mouth closed
+    let jaw = m.bone("Jaw1")
+    let shut = math.Quat.IDENTITY
+    if m.move_named("Walk") is .Some(w) { if jaw is .Some(j) {
+        let now = [b.rest for b in m.bones]
+        m.pose(w, 0.0, mut now)
+        shut = m.bones[j].rest.turn.conjugate().mul(now[j].turn).normalize_or_identity()
+    } }
+    Body { long: high.z - low.z, wide, along: move along, jaw, shut, turn: move turn, ups: [b.up for b in m.bones], at: [b.rest.at for b in m.bones] }
+}
+
+/// The body and the crawler that moves it. size: how much larger it is than the one the crawler was made on.
+/// rears: how far its front third stands up in an S to strike, 0 to 1. lunges: how far it has shot out of it.
+pub struct Goer { pub is: Body, pub snake: limbs.Snake, pub size: f32, pub go: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, pub rears: f32 = 0.0, pub lunges: f32 = 0.0 }
+
+pub fn goer(move b: Body) -> Goer {
+    let size = b.long / LONG
+    Goer { snake: limbs.serpent(LONG, b.wide / size), size, is: move b }
+}
+/// As fast as its muscles take it, metres a second.
+pub fn Goer.fastest(g: Goer) -> f32 { g.snake.each * (g.snake.at.len() - 1).to_f32() * 0.62 / g.snake.waves * g.snake.quick * g.size.sqrt() }
+/// Its own middle lies here: the joint of its head.
+pub fn Goer.at(g: Goer) -> math.Vec3 { g.snake.at[0].scale(g.size) }
+pub fn Goer.middle(g: Goer) -> math.Vec3 { g.snake.middle().scale(g.size) }
+pub fn Goer.put(mut g: Goer, at: math.Vec3, face: f32, ground: (f32, f32) -> f32) {
+    let s = g.size
+    g.snake.put(at.scale(1.0 / s), face, { x, z => ground(x * s, z * s) / s })
+    g.go = math.Vec3.ZERO
+}
+/// What is larger moves more slowly for its size, as everything that weighs something does.
+pub fn Goer.step(mut g: Goer, dt: f32, ground: (f32, f32) -> f32) {
+    let s = g.size
+    g.snake.go = g.go.scale(1.0 / s.sqrt())
+    g.snake.step(dt / s.sqrt(), { x, z => ground(x * s, z * s) / s })
+}
+/// Shoved at a spot, metres a second.
+pub fn Goer.push(mut g: Goer, at: math.Vec3, how: math.Vec3) { g.snake.push(at.scale(1.0 / g.size), how.scale(1.0 / g.size.sqrt())) }
+
+/// A spot of its spine, so many metres behind the snout.
+pub fn Goer.spot(g: Goer, along: f32) -> math.Vec3 {
+    let s: view limbs.Snake = g.snake
+    let x = (along / g.size / s.each).max(0.0).min((s.at.len() - 1).to_f32() - 0.001)
+    let i = x.to_u64()
+    let t = x - i.to_f32()
+    let (b, c) = (s.at[i], s.at[i + 1])
+    let a = if i > 0 { s.at[i - 1] } else { b.scale(2.0).sub(c) }
+    let d = if i + 2 < s.at.len() { s.at[i + 2] } else { c.scale(2.0).sub(b) }
+    b.add(c.sub(a).add(a.scale(2.0).sub(b.scale(5.0)).add(c.scale(4.0)).sub(d).add(b.sub(c).scale(3.0).add(d).sub(a).scale(t)).scale(t)).scale(0.5 * t)).scale(g.size)
+}
+/// How much of it stands up to strike.
+const FRONT: f32 = 0.34
+const BITS: u64 = 40
+priv fn over(a: f32, b: f32, x: f32) -> f32 { let t = ((x - a) / (b - a)).max(0.0).min(1.0); t * t * (3.0 - 2.0 * t) }
+/// A strike from 0 to 1: it rears up, its mouth opens, it shoots out, bites, and lies down again. Gives how far the mouth is open, for `stands`.
+pub fn Goer.strikes(mut g: Goer, t: f32) -> f32 {
+    g.rears = over(0.0, 0.42, t) * (1.0 - over(0.68, 1.0, t))
+    g.lunges = over(0.46, 0.56, t) * (1.0 - over(0.72, 1.0, t))
+    0.55 * over(0.25, 0.48, t) * (1.0 - over(0.55, 0.62, t))
+}
+/// Its front from FRONT to the snout, reared up: every bit keeps its length, so that the lunge comes out of the S and not out of the skin.
+priv fn Goer.front(g: Goer) -> Vec<math.Vec3> {
+    let bit = FRONT * g.is.long / BITS.to_f32()
+    let last = g.spot(FRONT * g.is.long)
+    let out = [last]
+    for i in 1u64..=BITS {
+        let on = g.spot(FRONT * g.is.long - bit * i.to_f32())
+        let before = g.spot(FRONT * g.is.long - bit * (i.to_f32() - 1.0))
+        let way = on.sub(before).normalize_or_zero()
+        let t = (i.to_f32() - 0.5) / BITS.to_f32()
+        // up and a little back, then over to the front
+        let high = 2.0 * over(0.0, 0.38, t) * (1.0 - over(0.45, 0.95, t))
+        let long = 0.45 * over(0.0, 0.25, t) * (1.0 - over(0.5, 1.0, t))
+        let lean = g.rears * (high + (long - high) * g.lunges)
+        let flat = v(way.x, 0.0, way.z).normalize_or_zero()
+        let (up, ahead) = std.f32.sin_cos(lean)
+        // how the ground lies matters less the higher it stands
+        let to = flat.scale(ahead).add(v(0.0, up, 0.0)).lerp(way, 1.0 - g.rears).normalize_or_zero()
+        last = last.add(to.scale(bit))
+        out.push(last)
+    }
+    out
+}
+
+/// Turned the way it points, back up.
+pub fn along_way(way: math.Vec3) -> math.Quat { math.Quat.from_rotation_y(std.f32.atan2(way.x, way.z)).mul(math.Quat.from_rotation_x(-std.f32.asin(way.y.max(-1.0).min(1.0)))) }
+
+priv fn Goer.where_(g: Goer, front: Vec<math.Vec3>, along: f32) -> math.Vec3 {
+    let x = (1.0 - along / (FRONT * g.is.long)) * BITS.to_f32()
+    if front.is_empty() || x <= 0.0 { return g.spot(along) }
+    let i = if x.to_u64() < BITS { x.to_u64() } else { BITS - 1 }
+    front[i].lerp(front[i + 1], (x - i.to_f32()).min(1.0))
+}
+/// Where the joint of every bone of the spine lies in the world, and how it is turned: in the order of Body.along.
+pub fn Goer.spine(g: Goer) -> Vec<(math.Vec3, math.Quat)> {
+    let out: Vec<(math.Vec3, math.Quat)> = []
+    let front = if g.rears > 0.001 { g.front() } else { [] }
+    for k in 0..g.is.along.len() {
+        let (bone, a) = g.is.along[k]
+        // a bone holds the skin up to the next joint: towards the head on the neck, towards the tip on the tail
+        let next = if k == 0 { a * 0.3 } else if k + 1 < g.is.along.len() && a >= g.is.along[k - 1].1 && g.is.turn[bone].mul_vec3(math.Vec3.Z).z < 0.0 { g.is.along[k + 1].1 } else if g.is.turn[bone].mul_vec3(math.Vec3.Z).z < 0.0 { g.is.long } else { g.is.along[k - 1].1 }
+        let (from, to) = (g.where_(front, a.max(next)), g.where_(front, a.min(next)))
+        out.push((g.where_(front, a), along_way(to.sub(from).normalize_or_zero()).mul(g.is.turn[bone]).normalize_or_identity()))
+    }
+    out
+}
+/// How every bone stands, each from the one it hangs on, for a spine that lies so; seen from `zero`. gape: how far the mouth is open in radians.
+pub fn Body.hung(b: Body, spine: Vec<(math.Vec3, math.Quat)>, zero: math.Vec3, gape: f32) -> Vec<model.Stand> {
+    let place: Vec<math.Vec3> = Vec.filled(b.at.len(), math.Vec3.ZERO)
+    let turn: Vec<math.Quat> = Vec.filled(b.at.len(), math.Quat.IDENTITY)
+    let set: Vec<bool> = Vec.filled(b.at.len(), false)
+    for k in 0..b.along.len() { let i = b.along[k].0; place[i] = spine[k].0.sub(zero); turn[i] = spine[k].1; set[i] = true }
+    let out: Vec<model.Stand> = []
+    for i in 0..b.at.len() {
+        let hangs = b.ups[i]
+        if hangs is .Some(u) {
+            if !set[i] {
+                let own = turn[u].mul(b.turn[u].conjugate().mul(b.turn[i]))
+                if b.jaw == .Some(i) { own = own.mul(b.shut).mul(math.Quat.from_rotation_x(gape)) }
+                turn[i] = own.normalize_or_identity()
+                place[i] = place[u].add(turn[u].mul_vec3(b.at[i]))
+            }
+            let back = turn[u].conjugate()
+            out.push(model.Stand { at: back.mul_vec3(place[i].sub(place[u])), turn: back.mul(turn[i]).normalize_or_identity() })
+        } else { out.push(model.Stand { at: place[i], turn: turn[i] }) }
+    }
+    out
+}
+pub fn Goer.stands(g: Goer, gape: f32) -> Vec<model.Stand> { g.is.hung(g.spine(), g.at(), gape) }

@@ -1,0 +1,110 @@
+/// What gear.json may say. Everything is in metres on the standing body: x to its left, y up from the soles, z forward.
+namespace loose
+
+/// Where a piece gets its colour. picture: a file beside gear.json, box: left, top, width and height in it. The box lies along the piece `along` times and round it
+/// `round` times, there and back, so that no seam shows. narrow: how much of the box's width is left at the far end. Without a picture, or where the box meets the
+/// blue backdrop, it is `colour`, as light. vivid: 0 as drawn, 1 deeper darks and stronger hues.
+@derive(std.Json)
+pub struct Paint { pub picture: str = "", pub box: Vec<f32> = [], pub along: f32 = 1.0, pub round: f32 = 2.0, pub narrow: f32 = 1.0, pub colour: Vec<f32> = [0.05, 0.055, 0.065], pub vivid: f32 = 0.0 }
+
+/// A knob, screw or catch on a ring. around: 0 in front, 0.25 at its left. size: half as wide, half as high, how far out. square: 2 is round, 8 nearly a box.
+@derive(std.Json)
+pub struct Lump { pub around: f32, pub high: f32 = 0.0, pub size: Vec<f32>, pub square: f32 = 2.0, pub slot: bool = false, pub colour: Vec<f32> = [0.25, 0.165, 0.075] }
+
+/// kind says which of the words below count.
+///   tube    path: rows of x, y, z, half as wide, half as thick. laid: z is how far before the skin its middle lies. side: which way the width lies.
+///           waves: rows of depth, how often along, how often round. rings: how many, how deep. groove: how deep, how wide
+///   ring    at, across, deep, tip: middle, half across, half front to back, degrees its front hangs down. form: the cross-section, rows of out and up. lumps
+///   hat     nothing but its picture, the sheet of eight sides: it measures itself and the skull, and becomes a ring (hat.blood). tip: 0 is the usual 8 degrees back
+///   shards  the same seat, edge: rows of around (0 to 1) and height of the broken edge, thick
+///   box     at, size, bevel, turn (degrees about x)
+///   hair    roots: boxes, six numbers each, low corner first. It grows where the skin there is darker than `darker` and doesn't look forward.
+///           many, long: shortest and longest, lift: how far it stands off, colour
+/// on: the bone it hangs from. bones: 0 rides stiffly, more make a chain NAME_01, NAME_02 ... that can swing.
+/// triangles and dots: of the full model, and the side of its picture. The game model gets a quarter and half of it.
+@derive(std.Json)
+pub struct Told {
+    pub name: str
+    pub kind: str
+    pub on: str
+    pub bones: u64 = 0
+    pub made_of: str = "leather"
+    pub rough: f32 = 0.5
+    pub triangles: u64 = 6000
+    pub dots: u64 = 512
+    pub paint: Paint = Paint {}
+    pub path: Vec<Vec<f32>> = []
+    pub laid: bool = false
+    pub side: Vec<f32> = [1.0, 0.0, 0.0]
+    pub waves: Vec<Vec<f32>> = []
+    pub rings: Vec<f32> = []
+    pub groove: Vec<f32> = []
+    pub at: Vec<f32> = [0.0, 0.0, 0.0]
+    pub across: f32 = 0.0
+    pub deep: f32 = 0.0
+    pub tip: f32 = 0.0
+    pub form: Vec<Vec<f32>> = []
+    pub lumps: Vec<Lump> = []
+    pub edge: Vec<Vec<f32>> = []
+    pub thick: f32 = 0.003
+    pub size: Vec<f32> = []
+    pub bevel: f32 = 0.01
+    pub turn: f32 = 0.0
+    pub roots: Vec<Vec<f32>> = []
+    pub darker: f32 = 0.075
+    pub many: u64 = 300
+    pub long: Vec<f32> = [0.03, 0.07]
+    pub lift: f32 = 0.014
+}
+
+/// Skin that follows these bones in equal shares, wholly inside `inner`, not at all outside `outer`, passing over between: under a pack, behind a steel plate.
+/// piece: a long box that has to follow two bones goes here as well, with its own name; without boxes all of it is meant.
+@derive(std.Json)
+pub struct Stiff { pub bones: Vec<str>, pub piece: str = "body", pub outer: Vec<f32> = [-1.0e3, -1.0e3, -1.0e3, 1.0e3, 1.0e3, 1.0e3], pub inner: Vec<f32> = [-1.0e3, -1.0e3, -1.0e3, 1.0e3, 1.0e3, 1.0e3] }
+
+@derive(std.Json)
+pub struct Gear { pub pieces: Vec<Told>, pub stiff: Vec<Stiff> = [] }
+
+/// What `tie` needs later: the middle line of every chain.
+@derive(std.Json)
+pub struct Line { pub name: str, pub on: str, pub bones: u64, pub at: Vec<Vec<f32>> }
+
+pub struct Wrong { pub why: str }
+
+pub fn v3(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+pub fn three(v: Vec<f32>) -> math.Vec3 { v3(v[0], v[1], v[2]) }
+
+priv fn fits(rows: Vec<Vec<f32>>, wide: u64, least: u64) -> bool { rows.len() >= least && rows.all { r => r.len() == wide } }
+
+/// Says what is missing before anything is built.
+pub fn Gear.checked(g: Gear) fails { Wrong } {
+    let names: Vec<str> = []
+    for p in g.pieces {
+        if names.contains(p.name) || p.name == "body" { fail Wrong { why: "two pieces called ${p.name}" } }
+        names.push(p.name.clone())
+        let ok = match p.kind {
+            "tube" => fits(p.path, 5, 2) && p.side.len() == 3 && fits(p.waves, 3, 0) && (p.rings.is_empty() || p.rings.len() == 2) && (p.groove.is_empty() || p.groove.len() == 2),
+            "ring" => fits(p.form, 2, 3) && p.at.len() == 3 && p.across > 0.0 && p.deep > 0.0 && p.lumps.all { l => l.size.len() == 3 && l.colour.len() == 3 },
+            "hat" => p.paint.picture != "",
+            "shards" => fits(p.edge, 2, 2) && p.at.len() == 3 && p.across > 0.0 && p.deep > 0.0,
+            "box" => p.at.len() == 3 && p.size.len() == 3,
+            "hair" => fits(p.roots, 6, 1) && p.long.len() == 2,
+            _ => false,
+        }
+        if !ok { fail Wrong { why: "${p.name}: \"${p.kind}\" is no kind, or its measures aren't as told.blood says" } }
+        if p.bones > 0 && p.kind != "tube" { fail Wrong { why: "${p.name}: only a tube can be a chain" } }
+        if p.paint.colour.len() != 3 || !p.paint.box.is_empty() && p.paint.box.len() != 4 || p.kind != "hat" && p.paint.picture != "" && p.paint.box.is_empty() { fail Wrong { why: "${p.name}: its paint wants three numbers as colour and four as box" } }
+    }
+    for s in g.stiff { if s.outer.len() != 6 || s.inner.len() != 6 || s.bones.is_empty() || s.bones.len() > 2 { fail Wrong { why: "stiff wants one or two bones and two boxes of six numbers" } } }
+}
+
+/// The words for `light` and for `weigh stand`, so that no build script has to repeat the file.
+pub fn Gear.words(g: Gear, what: str) -> str {
+    let out = ""
+    for p in g.pieces {
+        if what == "stand" { out.push("${p.name}=${p.on} "); continue }
+        let (most, dots) = if what == "game" { (p.triangles / 4, p.dots / 2) } else { (p.triangles, p.dots) }
+        out.push("${p.name}:${p.made_of}=${p.name}:$most:$dots${if p.kind == "hair" { ":strips" } else if p.bones > 0 { ":loose" } else { "" }} ")
+    }
+    out
+}

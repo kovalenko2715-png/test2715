@@ -1,0 +1,239 @@
+/// Which bone moves which bit of skin, and how much: every bone warms the skin it lies under, and the warmth spreads along the skin, never through the air.
+/// (Bone heat, Baran and Popovic 2007.)
+namespace weight
+
+/// A bone as a line in the body. `bone`: its number in the skeleton.
+pub struct Rod { pub bone: u64, pub from: sinew.V, pub to: sinew.V }
+/// For every point of the net four bones and their shares, which add up to 1.
+pub struct Shares { pub bone: Vec<u64>, pub much: Vec<f64> }
+
+priv fn on_rod(r: Rod, p: sinew.V) -> sinew.V {
+    let d = r.to.sub(r.from)
+    r.from.add(d.scale((p.sub(r.from).dot(d) / d.dot(d).max(0.000000000001)).max(0.0).min(1.0)))
+}
+
+pub fn Skin.shares(s: Skin, rods: Vec<Rod>) -> Shares {
+    let n = s.at.len()
+    // the net's own stiffness: how readily warmth passes along each edge
+    let pass: Vec<f64> = Vec.filled(s.next.len(), 0.0)
+    let sum: Vec<f64> = Vec.filled(n, 0.0)
+    let area: Vec<f64> = Vec.filled(n, 0.0)
+    let face: Vec<sinew.V> = Vec.filled(n, sinew.V {})
+    for t in 0..s.tri.len() / 3 {
+        for k in 0u64..3 {
+            let a = s.tri[t * 3 + k].to_u64()
+            let b = s.tri[t * 3 + (k + 1) % 3].to_u64()
+            let c = s.tri[t * 3 + (k + 2) % 3].to_u64()
+            let (u, w) = (s.at[a].sub(s.at[c]), s.at[b].sub(s.at[c]))
+            // outwards
+            let cross = u.cross(w)
+            let twice = cross.long()
+            if k == 0 { face[a] = face[a].add(cross); face[b] = face[b].add(cross); face[c] = face[c].add(cross) }
+            area[c] += twice / 6.0
+            let much = (0.5 * u.dot(w) / twice.max(0.000000000001)).max(0.0).min(20.0)
+            for (i, j) in [(a, b), (b, a)] {
+                sum[i] += much
+                let e = s.first[i]
+                while s.next[e].to_u64() != j { e += 1 }
+                pass[e] += much
+            }
+        }
+    }
+    // the bone right under each point, seen from inside
+    let near: Vec<u64> = Vec.filled(n, 0)
+    let warm: Vec<f64> = Vec.filled(n, 0.0)
+    for i in 0..n {
+        let best = FAR
+        for blind in [false, true] {
+            if best < FAR { break }
+            for r in 0..rods.len() {
+                let d = s.at[i].sub(on_rod(rods[r], s.at[i]))
+                let l = d.long()
+                if l < best && (blind || d.dot(face[i]) > 0.0) { best = l; near[i] = r }
+            }
+        }
+        warm[i] = area[i] / (best * best).max(0.00000001)
+        sum[i] += warm[i]
+    }
+    // the five that warm each point most, the strongest first. Two rods may belong to one bone
+    let whose: Vec<u64> = []
+    for r in rods { if !whose.contains(r.bone) { whose.push(r.bone) } }
+    let five: Vec<u64> = Vec.filled(n * 5, 0)
+    let heat: Vec<f64> = Vec.filled(n * 5, 0.0)
+    for b in whose {
+        let x = s.warmed(pass, sum, [if rods[near[i]].bone == b { warm[i] } else { 0.0 } for i in 0..n])
+        for i in 0..n {
+            let (which, much) = (b, x[i])
+            for k in i * 5..i * 5 + 5 {
+                if much <= heat[k] { continue }
+                let (w, m) = (five[k], heat[k])
+                five[k] = which
+                heat[k] = much
+                which = w
+                much = m
+            }
+        }
+    }
+    let bone: Vec<u64> = Vec.filled(n * 4, 0)
+    let much: Vec<f64> = Vec.filled(n * 4, 0.0)
+    for i in 0..n {
+        // a point holds four bones. Where the fourth gives way to the fifth both must count nothing, or the skin tears along that line
+        let least = heat[i * 5 + 4].max(0.0)
+        let all: f64 = 0.0
+        for k in 0u64..4 {
+            bone[i * 4 + k] = five[i * 5 + k]
+            much[i * 4 + k] = (heat[i * 5 + k] - least).max(0.0)
+            all += much[i * 4 + k]
+        }
+        if all <= 0.000001 { bone[i * 4] = rods[near[i]].bone; much[i * 4] = 1.0; for k in 1u64..4 { much[i * 4 + k] = 0.0 }; continue }
+        for k in 0u64..4 { much[i * 4 + k] /= all }
+    }
+    s.carried(mut bone, mut much)
+    Shares { bone, much }
+}
+
+/// Solves sum x - pass x = heat by conjugate gradients.
+priv fn Skin.warmed(s: Skin, pass: Vec<f64>, sum: Vec<f64>, heat: Vec<f64>) -> Vec<f64> {
+    let n = heat.len()
+    let x: Vec<f64> = Vec.filled(n, 0.0)
+    let r = heat.clone()
+    let z: Vec<f64> = [r[i] / sum[i].max(0.000000000001) for i in 0..n]
+    let p = z.clone()
+    let rz: f64 = 0.0
+    for i in 0..n { rz += r[i] * z[i] }
+    let start = rz
+    let q: Vec<f64> = Vec.filled(n, 0.0)
+    for _k in 0u64..600 {
+        if rz <= start * 0.0000000001 || rz <= 0.0 { break }
+        let pq: f64 = 0.0
+        for i in 0..n {
+            let v = sum[i] * p[i]
+            for e in s.first[i]..s.first[i + 1] { v -= pass[e] * p[s.next[e].to_u64()] }
+            q[i] = v
+            pq += v * p[i]
+        }
+        let a = rz / pq
+        let new: f64 = 0.0
+        for i in 0..n {
+            x[i] += a * p[i]
+            r[i] -= a * q[i]
+            z[i] = r[i] / sum[i].max(0.000000000001)
+            new += r[i] * z[i]
+        }
+        let b = new / rz
+        rz = new
+        for i in 0..n { p[i] = z[i] + b * p[i] }
+    }
+    x
+}
+
+/// What isn't skin. A thing that stands off the skin, a claw, a tuft or a button, goes stiffly with the spot it grows from.
+/// Clothes, straps and beards go point by point as the skin around them does. That depends on the place alone, so layers of cloth in one spot move alike and none comes through another.
+priv fn Skin.carried(s: Skin, mut bone: Vec<u64>, mut much: Vec<f64>) {
+    let n = s.at.len()
+    let shelf = s.shelves()
+    let done = s.main.clone()
+    for i in 0..n {
+        if done[i] { continue }
+        let piece: Vec<u64> = [i]
+        done[i] = true
+        let k = 0u64
+        let mid = sinew.V {}
+        while k < piece.len() {
+            let a = piece[k]
+            mid = mid.add(s.at[a])
+            for e in s.first[a]..s.first[a + 1] {
+                let b = s.next[e].to_u64()
+                if !done[b] { done[b] = true; piece.push(b) }
+            }
+            k += 1
+        }
+        let count = piece.len().to_f64()
+        mid = mid.scale(1.0 / count)
+        let wide: f64 = 0.0
+        let off: f64 = 0.0
+        let least = FAR
+        let root = i
+        let away: Vec<f64> = []
+        for a in piece {
+            let d = s.at[a].sub(s.at[s.under(shelf, s.at[a])]).long()
+            wide = wide.max(s.at[a].sub(mid).long())
+            off += d / count
+            if d < least { least = d; root = a }
+            away.push(d)
+        }
+        if wide < 0.05 || off > 0.35 * wide {
+            s.around(shelf, root, least, mut bone, mut much)
+            for a in piece { for j in 0u64..4 { bone[a * 4 + j] = bone[root * 4 + j]; much[a * 4 + j] = much[root * 4 + j] } }
+            continue
+        }
+        for q in 0..piece.len() { s.around(shelf, piece[q], away[q], mut bone, mut much) }
+    }
+}
+/// Point `a`, `away` from the skin, takes the mean of the skin around it: the further off, the wider around.
+priv fn Skin.around(s: Skin, shelf: Shelves, a: u64, away: f64, mut bone: Vec<u64>, mut much: Vec<f64>) {
+    let p = s.at[a]
+    let wide = 0.02 + 0.5 * away
+    let reach = away + 2.0 * wide
+    let which: Vec<u64> = []
+    let sum: Vec<f64> = []
+    let last = (shelf.rows.len() - 1).to_f64()
+    let from = ((p.y - reach - shelf.low) * 100.0).floor().max(0.0).min(last).to_u64()
+    let to = ((p.y + reach - shelf.low) * 100.0).floor().max(0.0).min(last).to_u64()
+    for row in from..to + 1 {
+        for j in shelf.rows[row] {
+            let d = s.at[j].sub(p).long()
+            if d > reach { continue }
+            // the nearest counts 1
+            let share = ((away * away - d * d) / (2.0 * wide * wide)).exp()
+            for k in 0u64..4 {
+                let w = much[j * 4 + k] * share
+                if w <= 0.0 { continue }
+                let at = which.len()
+                for q in 0..which.len() { if which[q] == bone[j * 4 + k] { at = q } }
+                if at == which.len() { which.push(bone[j * 4 + k]); sum.push(0.0) }
+                sum[at] += w
+            }
+        }
+    }
+    let all: f64 = 0.0
+    for k in 0u64..4 {
+        let best = 0u64
+        for q in 1..sum.len() { if sum[q] > sum[best] { best = q } }
+        bone[a * 4 + k] = which[best]
+        much[a * 4 + k] = sum[best]
+        all += sum[best]
+        sum[best] = 0.0
+    }
+    for k in 0u64..4 { much[a * 4 + k] /= all }
+}
+
+/// The skin's points by height, a centimetre to a shelf.
+priv struct Shelves { low: f64, rows: Vec<Vec<u64>> }
+priv fn Skin.shelves(s: Skin) -> Shelves {
+    let low = FAR
+    let high = -FAR
+    for j in 0..s.at.len() { if s.main[j] { low = low.min(s.at[j].y); high = high.max(s.at[j].y) } }
+    let rows: Vec<Vec<u64>> = [[] for _i in 0..((high - low) * 100.0).to_u64() + 1]
+    for j in 0..s.at.len() { if s.main[j] { rows[((s.at[j].y - low) * 100.0).to_u64()].push(j) } }
+    Shelves { low, rows }
+}
+/// The point of the skin nearest to `p`.
+priv fn Skin.under(s: Skin, shelf: Shelves, p: sinew.V) -> u64 {
+    let best = 0u64
+    let least = FAR
+    let mine = ((p.y - shelf.low) * 100.0).floor()
+    let last = (shelf.rows.len() - 1).to_f64()
+    for k in 0..shelf.rows.len() + mine.abs().to_u64() + 1 {
+        let away = k.to_f64()
+        if (away - 1.0) * 0.01 > least { break }
+        for row in [mine - away, mine + away] {
+            if row < 0.0 || row > last { continue }
+            for j in shelf.rows[row.to_u64()] {
+                let d = s.at[j].sub(p).long()
+                if d < least { least = d; best = j }
+            }
+        }
+    }
+    best
+}

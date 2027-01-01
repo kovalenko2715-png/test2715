@@ -1,0 +1,137 @@
+/// Looks at everything a finished figure carries, on the figure itself, bent as its first move bends it: from eight sides, and drawn into one picture.
+/// A front view hides a lute behind a hip and a hat that came out as a disk; three lanterns on one spot look like one.
+namespace loose
+
+priv const WIDE: u64 = 420
+priv const TALL: u64 = 480
+/// Less of a thing than this in the open, from the side that shows it best, and it counts as hidden.
+priv const OPEN: f32 = 0.25
+/// Thinner than this share of its own middle measure, and somebody should look whether it is meant to be flat.
+priv const FLAT: f32 = 0.05
+
+priv struct Carried { name: str, own: bool, at: Vec<math.Vec3>, tri: Vec<u32> }
+
+/// The parts where they are in this move at its beginning, in metres. own: body, ready-made arms and eyes, not something it carries.
+priv fn standing(m: model.Model) -> Vec<Carried> {
+    let now: Vec<model.Stand> = []
+    let (at, bent): (Vec<math.Mat4>, Vec<math.Mat4>) = ([], [])
+    if m.moves.is_empty() { for b in m.bones { now.push(b.rest) } } else { m.pose(m.move_named("Stand") ?? 0, 0.0, mut now) }
+    m.stand(now, mut at, mut bent)
+    let out: Vec<Carried> = []
+    for p in m.parts {
+        let t = Carried { name: p.name.clone(), own: p.name == "body" || p.name == "arms" || p.name == "claws" || p.name == "feet" || p.name.starts_with("eye"), at: [], tri: [std.bytes.load_u32_le(p.order, i * 4) for i in 0..p.count] }
+        for i in 0..p.points.len() / model.POINT {
+            let k = i * model.POINT
+            let q = lies(p.points, k)
+            let to = math.Vec3.ZERO
+            if p.bends {
+                for e in 0u64..4 { let much = p.points[k + 36 + e].to_f32() / 255.0; if much > 0.0 { to = to.add(bent[p.points[k + 32 + e].to_u64()].transform_point3(q).scale(much)) } }
+            } else {
+                to = p.lies.transform_point3(q)
+                if p.on is .Some(b) { to = at[b].transform_point3(to) }
+            }
+            t.at.push(to)
+        }
+        out.push(move t)
+    }
+    out
+}
+
+/// Its middle, and how far it reaches along its longest way, across that, and through.
+priv fn spans(at: [math.Vec3]) -> (math.Vec3, [f32; 3]) {
+    let mid = math.Vec3.ZERO
+    for p in at { mid = mid.add(p.scale(1.0 / at.len().to_f32())) }
+    let ways: Vec<math.Vec3> = []
+    let out = [0.0f32; 3]
+    for n in 0u64..2 {
+        // the way in which its points lie farthest apart, without the ways found before
+        let way = if n == 0 { math.Vec3.new(0.6, 0.7, 0.4) } else { ways[0].cross(math.Vec3.new(0.3, 0.5, 0.8)) }
+        for _go in 0..60 {
+            let sum = math.Vec3.ZERO
+            for p in at { let q = p.sub(mid); sum = sum.add(q.scale(q.dot(way))) }
+            for w in ways { sum = sum.sub(w.scale(sum.dot(w))) }
+            if sum.length() <= 0.0 { break }
+            way = sum.normalize_or_zero()
+        }
+        ways.push(way)
+    }
+    ways.push(ways[0].cross(ways[1]))
+    for n in 0u64..3 {
+        let (lo, hi) = (1.0e9f32, -1.0e9f32)
+        for p in at { let d = p.sub(mid).dot(ways[n]); lo = lo.min(d); hi = hi.max(d) }
+        out[n] = hi - lo
+    }
+    (mid, out)
+}
+
+priv fn hue(n: u64) -> math.Vec3 {
+    let all = [(0.95f32, 0.55f32, 0.15f32), (0.25, 0.75, 0.95), (0.55, 0.85, 0.3), (0.95, 0.35, 0.5), (0.75, 0.55, 0.95), (0.95, 0.85, 0.3)]
+    let (r, g, b) = all[n % 6]
+    v3(r, g, b)
+}
+
+/// A line for each thing, whether all of it may pass, and the picture: eight sides, the body grey, what it carries in colours.
+pub fn looked_at(m: model.Model) -> (str, bool, spin.Board) {
+    let all = standing(m)
+    let (lo, hi) = (math.Vec3.splat(1.0e9), math.Vec3.splat(-1.0e9))
+    let whole = shapes.Mesh { at: [], tri: [] }
+    let ids: Vec<math.Vec3> = []
+    for n in 0..all.len() {
+        let first = whole.at.len().to_u32()
+        for p in all[n].at { lo = lo.min(p); hi = hi.max(p); whole.at.push(p); ids.push(v3(0.0, n.to_f32(), 0.0)) }
+        for t in all[n].tri { whole.tri.push(first + t) }
+    }
+    let ups = whole.ups()
+    let mid = lo.add(hi).scale(0.5)
+    let far = std.f32.max(std.f32.hypot(hi.x - lo.x, hi.z - lo.z) / WIDE.to_f32(), (hi.y - lo.y) / TALL.to_f32()) * 1.06
+    let board = spin.Board.new(WIDE * 4, TALL * 2)
+    // for each thing: from which side the most of it is seen, and what share of its own outline that is
+    let best: Vec<(f32, u64)> = Vec.filled(all.len(), (0.0f32, 0u64))
+    for k in 0u64..8 {
+        let c = spin.Cam { yaw: k.to_f32() * 45.0 * spin.DEGREE, cx: 0.0, cy: 0.0, s: 1.0 / far }
+        let p = c.see(mid)
+        c.cx = WIDE.to_f32() * 0.5 - p.x
+        c.cy = TALL.to_f32() * 0.5 - p.y
+        let who = spin.shot(whole, ids, c, WIDE, TALL)
+        let lit = spin.shot(whole, ups, c, WIDE, TALL)
+        let seen: Vec<u64> = Vec.filled(all.len(), 0)
+        for i in 0..who.near.len() {
+            if who.near[i] <= spin.EMPTY { continue }
+            let n = who.face[i].y.round().max(0.0).to_u64()
+            seen[n] += 1
+            let bright = 0.35 + 0.65 * lit.face[i].normalize_or_zero().dot(v3(-0.35, 0.5, 0.79)).max(0.0)
+            let h = if all[n].own { math.Vec3.splat(0.62) } else { hue(n) }
+            board.put(k % 4 * WIDE + i % WIDE, k / 4 * TALL + i / WIDE, h.x * bright, h.y * bright, h.z * bright)
+        }
+        for n in 0..all.len() {
+            if all[n].own { continue }
+            let alone = spin.shot(shapes.Mesh { at: all[n].at.clone(), tri: all[n].tri.clone() }, all[n].at, c, WIDE, TALL)
+            let dots = 0u64
+            for z in alone.near { if z > spin.EMPTY { dots += 1 } }
+            let part = seen[n].to_f32() / std.num.max(dots, 1).to_f32()
+            if part > best[n].0 { best[n] = (part, k) }
+        }
+    }
+    let sides = ["the front", "half left", "its left", "behind on the left", "behind", "behind on the right", "its right", "half right"]
+    let told: Vec<(math.Vec3, [f32; 3])> = [spans(t.at) for t in all]
+    let text = ""
+    let good = true
+    for n in 0..all.len() {
+        if all[n].own { continue }
+        let (at, big) = told[n]
+        let faults: Vec<str> = []
+        if best[n].0 < OPEN { faults.push("hidden from every side") }
+        for q in 0..n {
+            if all[q].own { continue }
+            let (there, other) = told[q]
+            // two of a size, one in the other
+            if at.distance(there) < big[0] * 0.15 && (big[0] - other[0]).abs() < big[0] * 0.2 && (big[1] - other[1]).abs() < big[1] * 0.2 { faults.push("on the same spot as ${all[q].name}") }
+        }
+        text.push("${if faults.is_empty() { "good" } else { "WRONG" }}  ${all[n].name}: ${cm(big[0])} x ${cm(big[1])} x ${cm(big[2])} cm, ${(best[n].0 * 100.0).round()} % of it seen from ${sides[best[n].1]}")
+        if big[2] < big[1] * FLAT { text.push(". Flat as a disk: is that meant?") }
+        if !faults.is_empty() { text.push(". But it is ${std.text.join(faults, " and ")}"); good = false }
+        text.push("\n")
+    }
+    (text, good, board)
+}
+priv fn cm(metres: f32) -> f32 { (metres * 1000.0).round() / 10.0 }

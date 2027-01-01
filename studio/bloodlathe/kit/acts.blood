@@ -1,0 +1,302 @@
+/// What it does. Every neck is worked out by the same live physics a game could run (engine/play/moves/necks.blood); here it is only written down, thirty times a second.
+namespace kit
+
+const RATE: u64 = 120
+const KEYS: u64 = 30
+
+/// How the body stands at a moment: moved, tipped (nose up positive), rolled, turned, and where each foot is from its place at rest.
+priv struct Pose { shift: math.Vec3, tip: f32, roll: f32, turn: f32, feet: [math.Vec3; 4], heads: Vec<moves.Aim>, jaws: Vec<f32>, tail: moves.Aim }
+
+fn wave(t: f32) -> f32 { std.f32.sin(2.0 * std.f32.PI * t) }
+/// 0 before a, 1 after b.
+fn on(a: f32, b: f32, t: f32) -> f32 { shapes.ramp(a, b, t) }
+/// Up between a and b, down again between c and d.
+fn hill(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 { on(a, b, t) * (1.0 - on(c, d, t)) }
+
+pub struct Act { pub name: str, pub seconds: f32, pub loops: bool, pub hit: f32 }
+pub fn acts() -> Vec<Act> {
+    [
+        Act { name: "Idle", seconds: 8.0, loops: true, hit: -1.0 },
+        Act { name: "Walk", seconds: 2.4, loops: true, hit: -1.0 },
+        Act { name: "Charge", seconds: 0.8, loops: true, hit: -1.0 },
+        Act { name: "Strike", seconds: 3.2, loops: false, hit: 1.2 },
+        Act { name: "Frenzy", seconds: 5.0, loops: false, hit: 1.2 },
+        Act { name: "Roar", seconds: 4.6, loops: false, hit: -1.0 },
+    ]
+}
+
+/// snout: how far a head reaches past the end of its neck.
+priv struct Cast { p: Plan, reach: f32, snout: f32, homes: Vec<math.Vec3> }
+
+priv fn Cast.of(p: Plan, snout: f32) -> Cast {
+    let c = Cast { p: p.clone(), reach: Plan.stem_long(p.stems[0]), snout: snout, homes: [] }
+    let n = p.stems.len() - 1
+    for k in 0..n {
+        let s: view Stem = p.stems[k]
+        // where its neck lies in an S: out to its own side, the high ones up and back, the low ones forward
+        let u = if n > 1 { k.to_f32() / (n - 1).to_f32() * 2.0 - 1.0 } else { 0.0f32 }
+        let high = s.way.y > 0.6
+        let at = math.Vec3.new(u * c.reach * (if high { 0.42f32 } else { 0.50 }), p.tall * 0.8 + c.reach * (if high { 0.60f32 } else if n > 1 && u == 0.0 { 0.34 } else { 0.30 }), p.hump.z + c.reach * (if high { 0.24f32 } else if u == 0.0 { 0.48 } else { 0.36 }))
+        c.homes.push(at)
+    }
+    move c
+}
+
+/// At rest, with every head on its own slow round. t: 0 to 1 through a loop.
+priv fn Cast.rest(c: Cast, t: f32) -> Pose {
+    let heads: Vec<moves.Aim> = []
+    let jaws: Vec<f32> = []
+    for k in 0..c.homes.len() {
+        let f = k.to_f32()
+        let r = c.reach
+        let at = c.homes[k].add(math.Vec3.new(0.085 * r * wave(t + f * 0.37), 0.06 * r * wave(2.0 * t + f * 0.23), 0.07 * r * wave(t + f * 0.61)))
+        let look = math.Vec3.new(0.30 * wave(t + f * 0.43) - 0.10 * at.x, -0.28 + 0.12 * wave(2.0 * t + f * 0.31), 1.0).normalize_or_zero()
+        heads.push(moves.Aim { place: at, look: look, quick: 2.6 })
+        // now and then one snaps the air
+        jaws.push(0.16 + 0.07 * wave(2.0 * t + f * 0.4) + 0.5 * hill(0.0, 0.04, 0.07, 0.1, std.f32.rem_euclid(t + f * 0.21, 1.0)))
+    }
+    let s: view Stem = c.p.stems[c.p.stems.len() - 1]
+    let long = Plan.stem_long(s)
+    let end = math.Vec3.new(0.42 * long * wave(t), 0.10 * c.p.tall + 0.04 * c.p.tall * wave(2.0 * t + 0.2), s.root.z - 0.82 * long)
+    let breath = wave(2.0 * t)
+    Pose { shift: math.Vec3.new(0.012 * c.p.tall * wave(t), 0.008 * c.p.tall * breath - 0.02 * c.p.tall, 0.0), tip: 0.010 * breath, roll: 0.010 * wave(t), turn: 0.0, feet: [math.Vec3.ZERO; 4], heads: move heads, jaws: move jaws,
+        tail: moves.Aim { place: end, look: math.Vec3.new(0.9 * wave(t + 0.2), 0.0, -1.0).normalize_or_zero(), quick: 3.0 } }
+}
+
+/// One head's strike with its snout at `goal`: drawn back, high and coiled; let go; held on the spot; taken home. from: when it begins, in seconds. It hits 0.75 s later.
+priv fn Cast.bites(c: Cast, mut q: Pose, k: u64, goal: math.Vec3, from: f32, t: f32) {
+    let s = t - from
+    if s < 0.0 || s > 2.0 { return }
+    let home = q.heads[k].place
+    let back = home.sub(goal.sub(home).normalize_or_zero().scale(c.reach * 0.26)).add(math.Vec3.Y.scale(c.reach * 0.12))
+    // never steeper than half a right angle and a bit, or a beak would dig instead of bite
+    let away = goal.sub(back).normalize_or_zero()
+    away = math.Vec3.new(away.x, away.y.max(-0.75), away.z).normalize_or_zero()
+    let at = goal.sub(away.scale(c.snout))
+    if s < 0.55 {
+        q.heads[k] = moves.Aim { place: home.lerp(back, on(0.0, 0.4, s)), look: away, quick: 7.0 }
+        q.jaws[k] = shapes.mix(q.jaws[k], 1.0, on(0.2, 0.5, s))
+    } else if s < 1.0 {
+        q.heads[k] = moves.Aim { place: at, look: away, quick: 17.0 }
+        q.jaws[k] = 1.0 - on(0.17, 0.25, s - 0.55)
+    } else {
+        let u = on(1.0, 1.9, s)
+        q.heads[k] = moves.Aim { place: at.lerp(home, u), look: towards_of(away, q.heads[k].look, u), quick: shapes.mix(8.0, 2.6, u) }
+        q.jaws[k] = shapes.mix(0.0, q.jaws[k], u)
+    }
+}
+priv fn towards_of(a: math.Vec3, b: math.Vec3, t: f32) -> math.Vec3 { a.lerp(b, t).normalize_or_zero() }
+
+/// The body behind a blow: back on its haunches, forward into it, and home. much: 1 for a full one.
+priv fn heave(mut q: Pose, tall: f32, much: f32, from: f32, t: f32) {
+    let s = t - from
+    let back = hill(0.0, 0.45, 0.5, 0.75, s) * much
+    let into = hill(0.52, 0.76, 0.95, 1.9, s) * much
+    q.shift = q.shift.add(math.Vec3.new(0.0, -0.045 * tall * back - 0.03 * tall * into, tall * (0.11 * into - 0.09 * back)))
+    q.tip += 0.09 * back - 0.08 * into
+}
+
+priv fn Cast.pose(c: Cast, name: str, t: f32, seconds: f32) -> Pose {
+    let q = c.rest(t / 8.0)
+    let tall = c.p.tall
+    let floor = 0.22 * c.snout
+    let front = c.p.front
+    if name == "Idle" { return q }
+    if name == "Walk" {
+        let u = t / seconds
+        q = c.rest(u)
+        for k in 0..q.heads.len() {
+            // the necks reach ahead and nod once a step
+            q.heads[k].place = q.heads[k].place.add(math.Vec3.new(0.0, 0.03 * c.reach * wave(2.0 * u + k.to_f32() * 0.17), 0.06 * c.reach))
+            q.heads[k].quick = 4.0
+            q.jaws[k] = 0.14
+        }
+        // a heavy lizard's walk: one foot after the other, back before front on each side
+        for i in 0u64..4 {
+            let v = std.f32.rem_euclid(u + [0.25f32, 0.75, 0.0, 0.5][i], 1.0)
+            let step = tall * 0.40
+            let swing = 0.30f32
+            q.feet[i] = if v < swing {
+                let s = v / swing
+                math.Vec3.new(0.0, tall * 0.13 * std.f32.sin(std.f32.PI * s), step * (shapes.ramp(0.0, 1.0, s) - 0.5))
+            } else { math.Vec3.new(0.0, 0.0, step * (0.5 - (v - swing) / (1.0 - swing))) }
+        }
+        q.shift = math.Vec3.new(0.035 * tall * wave(u + 0.1), tall * (0.012 * wave(2.0 * u + 0.1) - 0.045), 0.0)
+        q.roll = 0.035 * wave(u + 0.12)
+        q.turn = 0.05 * wave(u + 0.3)
+        q.tail.place.x = q.tail.place.x * 1.1
+        return q
+    }
+    if name == "Charge" {
+        // a trot as heavy ones run: two feet at a time across, and between them a moment with none on the ground
+        let u = t / seconds
+        q = c.rest(u)
+        for k in 0..q.heads.len() {
+            let f = k.to_f32()
+            let h = c.homes[k]
+            let high = c.p.stems[k].way.y > 0.6
+            // low and far ahead, each at its own beat, snapping
+            q.heads[k].place = math.Vec3.new(h.x * 0.92 + 0.03 * c.reach * wave(u + f * 0.37), h.y - (if high { 0.13f32 } else { 0.02 }) * c.reach + 0.035 * c.reach * wave(2.0 * u + f * 0.29), h.z + c.reach * ((if high { 0.27f32 } else { 0.22 }) + 0.05 * wave(u + f * 0.41)))
+            q.heads[k].look = math.Vec3.new(-0.05 * h.x, -0.10 + 0.08 * wave(2.0 * u + f * 0.31), 1.0).normalize_or_zero()
+            q.heads[k].quick = 8.0
+            q.jaws[k] = 0.62 + 0.38 * wave(u + f * 0.4)
+        }
+        let swing = 0.60f32
+        for i in 0u64..4 {
+            let v = std.f32.rem_euclid(u + [0.0f32, 0.5, 0.5, 0.0][i], 1.0)
+            let step = tall * 0.50
+            q.feet[i] = if v < swing {
+                let s = v / swing
+                math.Vec3.new(0.0, tall * 0.17 * std.f32.sin(std.f32.PI * s), step * (shapes.ramp(0.0, 1.0, s) - 0.5))
+            } else { math.Vec3.new(0.0, 0.0, step * (0.5 - (v - swing) / (1.0 - swing))) }
+        }
+        // lowest in the middle of a stand, which is at 0.8 and 0.3
+        q.shift = math.Vec3.new(0.0, tall * (-0.085 - 0.022 * wave(2.0 * u - 0.35)), 0.0)
+        q.tip = 0.028 * wave(2.0 * u - 0.1) - 0.02
+        q.roll = 0.03 * wave(u)
+        q.turn = 0.035 * wave(u + 0.2)
+        let s: view Stem = c.p.stems[c.p.stems.len() - 1]
+        let long = Plan.stem_long(s)
+        q.tail = moves.Aim { place: math.Vec3.new(0.22 * long * wave(u + 0.1), 0.62 * tall + 0.05 * tall * wave(2.0 * u), s.root.z - 0.88 * long), look: math.Vec3.new(0.4 * wave(u + 0.3), 0.1, -1.0).normalize_or_zero(), quick: 7.0 }
+        return q
+    }
+    if name == "Strike" {
+        let k = c.homes.len() / 2
+        // the others make room and look on
+        for i in 0..q.heads.len() { if i != k { q.heads[i].place = q.heads[i].place.add(math.Vec3.new(0.05 * q.heads[i].place.x, 0.04 * c.reach, -0.10 * c.reach).scale(hill(0.3, 0.8, 1.4, 2.6, t))); q.heads[i].quick = 4.0 } }
+        c.bites(mut q, k, math.Vec3.new(0.0, floor, front + c.reach * 0.62), 0.45, t)
+        heave(mut q, tall, 1.0, 0.45, t)
+        return q
+    }
+    if name == "Frenzy" {
+        // one after the other, from the middle outwards, each at its own spot on the ground
+        let n = c.homes.len()
+        for i in 0..n {
+            let k = if i % 2 == 0 { n / 2 + i / 2 } else { n / 2 - (i + 1) / 2 }
+            if k >= n { continue }
+            let from = 0.45 + i.to_f32() * 0.55
+            let side = c.homes[k].x
+            c.bites(mut q, k, math.Vec3.new(side * 0.75, floor + (if c.p.stems[k].way.y > 0.6 { 0.12 * c.reach } else { 0.0f32 }), front + c.reach * (if k % 2 == 0 { 0.52f32 } else { 0.40 })), from, t)
+            heave(mut q, tall, 0.55, from, t)
+        }
+        return q
+    }
+    // Roar: down and gathered, then all of them up and apart, wide open, shaking
+    let low = hill(0.0, 0.7, 0.9, 1.3, t)
+    let up = hill(0.9, 1.5, 3.1, 4.3, t)
+    for k in 0..q.heads.len() {
+        let h = c.homes[k]
+        let f = k.to_f32()
+        let gathered = math.Vec3.new(h.x * 0.8, h.y - 0.24 * c.reach, h.z - 0.02 * c.reach)
+        let raised = math.Vec3.new(h.x * 1.22, h.y + 0.17 * c.reach, h.z - 0.02 * c.reach).add(math.Vec3.new(wave(t * 2.1 + f * 0.4), wave(t * 2.7 + f * 0.7), 0.0).scale(0.016 * c.reach))
+        q.heads[k].place = h.lerp(gathered, low).lerp(raised, up)
+        q.heads[k].look = towards_of(q.heads[k].look, math.Vec3.new(h.x * 0.16 + 0.12 * wave(t * 1.3 + f * 0.3), 0.30, 1.0).normalize_or_zero(), up)
+        q.heads[k].quick = 2.6 + 4.5 * low.max(up)
+        q.jaws[k] = shapes.mix(q.jaws[k], 1.0, hill(1.0 + f * 0.05, 1.45 + f * 0.05, 3.2, 3.8, t))
+    }
+    q.shift.y += tall * (0.05 * up - 0.06 * low)
+    q.tip += 0.10 * up - 0.05 * low
+    q.tail.place.y += 0.25 * tall * up
+    q.tail.quick = 4.0
+    q
+}
+
+/// Bends a leg so that its ankle stands at `to`: the turns of thigh and shin in the world.
+priv fn stepped(l: Leg, hip: math.Vec3, to: math.Vec3) -> (math.Quat, math.Quat) {
+    let (a, b) = (l.hip.distance(l.knee), l.knee.distance(l.ankle))
+    let far = to.sub(hip)
+    let d = far.length().min((a + b) * 0.9995)
+    let ahead = far.normalize_or_zero()
+    // the knee keeps to the side it has at rest
+    let line = l.ankle.sub(l.hip).normalize_or_zero()
+    let out = l.knee.sub(l.hip)
+    let bent = out.sub(line.scale(out.dot(line)))
+    let side = bent.sub(ahead.scale(bent.dot(ahead))).normalize_or_zero()
+    let x = (a * a - b * b + d * d) / (2.0 * d)
+    let y = std.f32.sqrt((a * a - x * x).max(0.0))
+    let knee = hip.add(ahead.scale(x)).add(side.scale(y))
+    (math.Quat.from_rotation_arc(out.normalize_or_zero(), knee.sub(hip).normalize_or_zero()), math.Quat.from_rotation_arc(l.ankle.sub(l.knee).normalize_or_zero(), to.sub(knee).normalize_or_zero()))
+}
+
+/// Where a spot of the body goes when it tips round `lift`, which itself went to `to`.
+priv fn moved(lift: math.Vec3, to: math.Vec3, body: math.Quat, b: math.Vec3) -> math.Vec3 { to.add(body.mul_vec3(b.sub(lift))) }
+
+/// One act, worked out and written down.
+pub fn played(p: Plan, r: Rig, mouth: Mouth, a: Act, mut worst: Vec<f32>) -> model.Move {
+    let c = Cast.of(p, mouth.to)
+    let necks: Vec<moves.Neck> = []
+    for s in p.stems {
+        // the drawn ends measure what is in each other's way
+        let n = moves.Neck.new(s.root, s.way, s.links, s.long, [s.thick * (1.0 - (if s.neck { 0.40f32 } else { 0.96 }) * i.to_f32() / s.links.to_f32()) for i in 0..=s.links])
+        if s.neck { n.thick[s.links] = s.thick * 1.15 } else { n.held = 7.0; n.most = 0.5 }
+        necks.push(move n)
+    }
+    let m = model.Move { name: a.name.clone(), seconds: a.seconds, loops: a.loops, hit: a.hit, tracks: [] }
+    for i in 0..r.bones.len() { m.tracks.push(model.Track { bone: i, turns: [], places: [], times: [] }) }
+    let hips = model.Track { bone: HIPS, turns: [], places: [], times: [] }
+    let each = RATE / KEYS
+    let frames = (a.seconds * RATE.to_f32()).round().to_u64()
+    // a loop runs once unseen, so that it ends as it began; any other act begins from standing about
+    let before = if a.loops { std.num.max(frames, RATE * 4) / frames * frames + frames } else { RATE * 4 }
+    let dt = 1.0 / RATE.to_f32()
+    let lift = r.at[HIPS]
+    for f in 0u64..=before + frames {
+        let t = if f >= before { (f - before).to_f32() * dt } else if a.loops { (f % frames).to_f32() * dt } else { 0.0f32 }
+        let q = c.pose(a.name, t, a.seconds)
+        let body = math.Quat.from_rotation_y(q.turn).mul(math.Quat.from_rotation_x(-q.tip)).mul(math.Quat.from_rotation_z(q.roll))
+        // it tips round its hind feet's hips
+        let to = lift.add(q.shift)
+        for k in 0..necks.len() {
+            let s: view Stem = p.stems[k]
+            necks[k].step(moved(lift, to, body, s.root), body.mul_vec3(s.way), if s.neck { q.heads[k] } else { q.tail }, dt)
+        }
+        moves.parted(mut necks, moves.Trunk { a: moved(lift, to, body, math.Vec3.new(0.0, p.tall * 0.60, p.hump.z - p.tall * 0.25)), b: moved(lift, to, body, math.Vec3.new(0.0, p.tall * 0.58, p.rump.z)), r: p.tall * 0.40 }, 0.0)
+        // twist is remembered from step to step
+        let turns: Vec<Vec<math.Quat>> = []
+        for k in 0..necks.len() { turns.push(necks[k].turns(body.mul(p.stems[k].turn).mul_vec3(math.Vec3.Y))) }
+        if f < before || (f - before) % each != 0 { continue }
+        let world: Vec<math.Quat> = Vec.filled(r.bones.len(), math.Quat.IDENTITY)
+        world[HIPS] = body
+        world[CHEST] = body
+        for i in 0..p.legs.len() {
+            let l: view Leg = p.legs[i]
+            let (up, down) = stepped(l, moved(lift, to, body, l.hip), l.ankle.add(q.feet[i]))
+            world[r.leg[i]] = up
+            world[r.leg[i] + 1] = down
+            world[r.leg[i] + 2] = math.Quat.IDENTITY
+        }
+        for k in 0..p.stems.len() {
+            let s: view Stem = p.stems[k]
+            for i in 0..(if s.neck { s.links + 1 } else { s.links }) { world[r.stem[k] + i] = turns[k][i] }
+            if s.neck {
+                // 0 nearly shut, 1 a little wider than drawn
+                let open = shapes.mix(-0.84, 0.16, q.jaws[k].max(0.0).min(1.0)) * mouth.wide
+                world[r.jaw[k]] = turns[k][s.links].mul(math.Quat.from_rotation_x(open))
+            }
+        }
+        // how near the necks come to each other, and to the ground
+        for i in 0..necks.len() { for j in i + 1..necks.len() { for x in 5..necks[i].at.len() { for y in 5..necks[j].at.len() { worst[0] = worst[0].min(necks[i].at[x].distance(necks[j].at[y]) - necks[i].thick[x] - necks[j].thick[y]) } } } }
+        for n in necks { for x in 3..n.at.len() { worst[1] = worst[1].min(n.at[x].y - n.thick[x]) } }
+        let when = (f - before).to_f32() * dt
+        for i in 0..r.bones.len() {
+            let own = if r.bones[i].up is .Some(u) { world[u].conjugate().mul(world[i]) } else { world[i] }
+            m.tracks[i].times.push(when)
+            m.tracks[i].turns.push(own.normalize_or_identity())
+        }
+        hips.times.push(when)
+        hips.places.push(lift.add(q.shift))
+    }
+    if a.loops {
+        // what is left of a gap goes evenly into the last quarter of a second
+        for k in mut m.tracks {
+            let n = k.turns.len()
+            let back = std.num.min(8, n - 1)
+            // only the gap: a foot that stands goes on standing
+            let gap = k.turns[n - 1].conjugate().mul(k.turns[0]).normalize_or_identity()
+            for i in 0..back { let j = n - back + i; k.turns[j] = k.turns[j].mul(math.Quat.IDENTITY.slerp(gap, shapes.ramp(0.0, 1.0, (i + 1).to_f32() / back.to_f32()))).normalize_or_identity() }
+        }
+        hips.places[hips.places.len() - 1] = hips.places[0]
+    }
+    m.tracks.push(move hips)
+    m
+}

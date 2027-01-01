@@ -1,0 +1,60 @@
+namespace cloth
+
+@derive(Copy)
+pub struct Grid { pub width: u64, pub height: u64, pub spacing: f32 }
+
+@derive(Copy)
+pub struct Node {
+    pub p: math.Vec3
+    pub old: math.Vec3
+    pub fixed: bool
+}
+
+// Move just enough to recover the rest length. A pinned end takes none of the correction.
+priv fn pull(mut cloth: Vec<Node>, a: u64, b: u64, length: f32, stiffness: f32) {
+    let d = cloth[b].p.sub(cloth[a].p)
+    let part: f32 = if cloth[a].fixed || cloth[b].fixed { 1.0 } else { 0.5 }
+    let shift = d.scale((1.0 - length / d.length()) * part * stiffness)
+    if !cloth[a].fixed { cloth[a].p = cloth[a].p.add(shift) }
+    if !cloth[b].fixed { cloth[b].p = cloth[b].p.sub(shift) }
+}
+
+/// One step at 450 Hz. Wind is acceleration and seed is the gust phase in radians.
+pub fn Grid.tick(grid: Grid, mut cloth: Vec<Node>, frame: u64, wind: f32, seed: f32) {
+    let t = frame.to_f32() / 450.0
+    for n in mut cloth {
+        if n.fixed { continue }
+        let velocity = n.p.sub(n.old).scale(0.996)
+        let gust = (7.0 * t + n.p.y * 3.5 + n.p.x * 4.0 + seed).sin()
+        let force = math.Vec3.new(wind * gust * 0.55, -9.81, wind * (gust + 0.55))
+        n.old = n.p
+        n.p = n.p.add(velocity).add(force.scale(1.0 / 202500.0))
+    }
+    for pass in 0..16 {
+        // Alternate sweeps to avoid pulling the folds to one side.
+        for k in 0..grid.width*grid.height {
+            let i = if pass % 2 == 0 { k } else { grid.width*grid.height - 1 - k }
+            if pass == 0 {
+                if i % grid.width + 2 < grid.width { pull(mut cloth, i, i+2, 2.0*grid.spacing, 0.07) }
+                if i + grid.width*2 < grid.width*grid.height { pull(mut cloth, i, i+grid.width*2, 2.0*grid.spacing, 0.07) }
+            }
+            if i + grid.width < grid.width*grid.height {
+                if i % grid.width != grid.width - 1 && pass < 5 {
+                    pull(mut cloth, i, i + grid.width + 1, grid.spacing * 1.41421356, 0.72)
+                    pull(mut cloth, i + 1, i + grid.width, grid.spacing * 1.41421356, 0.72)
+                }
+                pull(mut cloth, i, i + grid.width, grid.spacing, 1.0)
+            }
+            if i % grid.width != grid.width - 1 { pull(mut cloth, i, i + 1, grid.spacing, 1.0) }
+        }
+    }
+}
+
+pub fn Grid.strain(grid: Grid, cloth: Vec<Node>) -> f32 {
+    let worst: f32 = 0.0
+    for i in 0..grid.width*grid.height {
+        if i % grid.width != grid.width - 1 { worst = worst.max((cloth[i].p.distance(cloth[i+1].p) / grid.spacing - 1.0).abs()) }
+        if i + grid.width < grid.width*grid.height { worst = worst.max((cloth[i].p.distance(cloth[i+grid.width].p) / grid.spacing - 1.0).abs()) }
+    }
+    worst
+}

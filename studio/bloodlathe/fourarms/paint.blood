@@ -1,0 +1,103 @@
+/// What the weapons are made of, close up: worn steel, crackled enamel, copper gone green in its hollows, a cord wound round the grip. Squares that repeat, TILE metres wide. Nobody draws them.
+namespace fourarms
+
+const TILE: f32 = 0.30
+const DOTS: u64 = 512
+
+/// Noise that begins again after `turns` steps, so that a square fits onto itself.
+fn dice(x: i64, y: i64, turns: i64, seed: i64) -> f32 {
+    let (a, b) = (((x % turns) + turns) % turns, ((y % turns) + turns) % turns)
+    let n = (a * 374761393 + b * 668265263 + seed * 982451653) & 0xffffffff
+    n = ((n ^ (n >> 13)) * 1274126177) & 0xffffffff
+    ((n ^ (n >> 16)) & 0xffff).to_f32() / 65535.0
+}
+fn mist(x: f32, y: f32, turns: i64, seed: i64) -> f32 {
+    let (p, q) = (x * turns.to_f32(), y * turns.to_f32())
+    let (i, j) = (p.floor(), q.floor())
+    let (u, w) = (p - i, q - j)
+    let (a, b) = (u * u * (3.0 - 2.0 * u), w * w * (3.0 - 2.0 * w))
+    let (k, l) = (i.to_i64(), j.to_i64())
+    let up = dice(k, l, turns, seed) + (dice(k + 1, l, turns, seed) - dice(k, l, turns, seed)) * a
+    let low = dice(k, l + 1, turns, seed) + (dice(k + 1, l + 1, turns, seed) - dice(k, l + 1, turns, seed)) * a
+    up + (low - up) * b
+}
+/// The same in five sizes on top of each other, shifted so that no grid shows.
+fn cloud(x: f32, y: f32, turns: i64, seed: i64) -> f32 {
+    let (all, share, t) = (0.0f32, 0.5f32, turns)
+    for k in 0i64..5 { all += share * mist(x + 0.37 * k.to_f32(), y + 0.61 * k.to_f32(), t, seed + k * 7); share *= 0.5; t = t * 2 + 1 }
+    all / 0.96875
+}
+fn soft(a: f32, b: f32, x: f32) -> f32 { let t = ((x - a) / (b - a)).max(0.0).min(1.0); t * t * (3.0 - 2.0 * t) }
+/// How near a crack is: 0 on it. Cracks run between cells.
+fn crack(x: f32, y: f32, turns: i64, seed: i64) -> f32 {
+    let (p, q) = (x * turns.to_f32(), y * turns.to_f32())
+    let (first, second) = (9.0f32, 9.0f32)
+    for dj in -1i64..=1 { for di in -1i64..=1 {
+        let (i, j) = (p.floor().to_i64() + di, q.floor().to_i64() + dj)
+        let far = std.f32.hypot(i.to_f32() + dice(i, j, turns, seed) - p, j.to_f32() + dice(i, j, turns, seed + 1) - q)
+        if far < first { second = first; first = far } else if far < second { second = far }
+    } }
+    second - first
+}
+
+/// One spot: colour, height, roughness, metal.
+@derive(Copy)
+struct Dab { c: math.Vec3, high: f32, rough: f32, metal: f32 }
+@derive(Copy, Eq)
+enum Kind { Steel, Enamel, Copper, Cord }
+fn dab(kind: Kind, colour: math.Vec3, x: f32, y: f32) -> Dab {
+    let blotch = cloud(x, y, 4, 1)
+    let grain = mist(x, y, 90, 3)
+    match kind {
+        .Steel => {
+            // ground along the blade, with nicks across
+            let ground = mist(x * 1.0, y, 7, 4) * 0.3 + mist(x, y * 24.0, 8, 5) * 0.7
+            let nick = soft(0.035, 0.0, (mist(x * 3.0 + y * 2.0, y * 5.0 - x, 12, 6) - 0.5).abs()) * soft(0.55, 0.75, mist(x, y, 9, 7))
+            let c = colour.scale(0.80 + 0.22 * ground + 0.14 * (blotch - 0.5) - 0.35 * nick)
+            Dab { c, high: 0.35 * ground - 0.9 * nick, rough: 0.27 + 0.20 * blotch + 0.10 * ground + 0.2 * nick, metal: 1.0 }
+        },
+        .Enamel => {
+            let (wx, wy) = (x + 0.02 * cloud(x, y, 9, 51), y + 0.02 * cloud(x, y, 9, 52))
+            let fine = soft(0.035, 0.0, crack(wx, wy, 11, 11)) * soft(0.40, 0.62, cloud(x, y, 4, 12))
+            let worn = cloud(x, y, 9, 13)
+            let (chip, rim) = (soft(0.735, 0.75, worn), soft(0.70, 0.735, worn) * (1.0 - soft(0.735, 0.75, worn)))
+            let c = colour.scale(0.88 + 0.16 * blotch + 0.05 * (grain - 0.5)).lerp(v(0.10, 0.075, 0.05), 0.75 * fine).lerp(v(0.20, 0.13, 0.08), 0.5 * rim)
+            Dab { c: c.lerp(v(0.32, 0.33, 0.35), chip), high: 1.0 - 1.1 * fine - 1.6 * chip, rough: 0.40 + 0.16 * blotch + 0.25 * fine + 0.18 * chip, metal: chip }
+        },
+        .Copper => {
+            let dent = cloud(x, y, 13, 21)
+            let green = 0.6 * soft(0.62, 0.78, cloud(x, y, 7, 23))
+            let dark = soft(0.50, 0.28, dent)
+            let c = colour.scale(0.80 + 0.40 * dent).lerp(colour.scale(0.28), 0.55 * dark).lerp(v(0.12, 0.27, 0.20), 0.65 * green)
+            Dab { c, high: 0.8 * dent, rough: 0.30 + 0.28 * dark + 0.40 * green, metal: 1.0 - 0.75 * green }
+        },
+        .Cord => {
+            let turn = (y * 34.0 + x * 9.0)
+            let round = std.f32.sin((turn - turn.floor()) * std.f32.PI)
+            let twist = std.f32.sin((x * 60.0 + y * 90.0) * 2.0 * std.f32.PI) * 0.5 + 0.5
+            Dab { c: colour.scale(0.30 + 0.70 * round + 0.25 * twist * round + 0.2 * (grain - 0.5)), high: 2.6 * round.sqrt() + 0.4 * twist, rough: 0.86 - 0.16 * round, metal: 0.0 }
+        },
+    }
+}
+struct Swatch { look: image.Image, bumps: image.Image, gloss: image.Image }
+fn swatch(kind: Kind, colour: math.Vec3) -> Swatch {
+    let (look, high, gloss): (Vec<u8>, Vec<f32>, Vec<u8>) = ([], [], [])
+    for y in 0..DOTS { for x in 0..DOTS {
+        let d = dab(kind, colour, x.to_f32() / DOTS.to_f32(), y.to_f32() / DOTS.to_f32())
+        // pictures are kept as the eye sees them
+        for k in [d.c.x, d.c.y, d.c.z] { look.push((std.f32.pow(k.max(0.0).min(1.0), 1.0 / 2.2) * 255.0).to_u8()) }
+        look.push(255)
+        high.push(d.high)
+        for k in [1.0f32, d.rough, d.metal, 1.0] { gloss.push((k.max(0.0).min(1.0) * 255.0).to_u8()) }
+    } }
+    let bumps: Vec<u8> = []
+    for y in 0..DOTS { for x in 0..DOTS {
+        let (l, r) = (high[y * DOTS + (x + DOTS - 1) % DOTS], high[y * DOTS + (x + 1) % DOTS])
+        let (a, b) = (high[(y + DOTS - 1) % DOTS * DOTS + x], high[(y + 1) % DOTS * DOTS + x])
+        let n = v((l - r) * 0.9, (b - a) * 0.9, 1.0).normalize_or_zero()
+        for k in [n.x, n.y, n.z] { bumps.push(((k * 0.5 + 0.5) * 255.0).round().to_u8()) }
+        bumps.push(255)
+    } }
+    let s = DOTS.to_u32()
+    Swatch { look: image.Image { w: s, h: s, pixels: move look }, bumps: image.Image { w: s, h: s, pixels: move bumps }, gloss: image.Image { w: s, h: s, pixels: move gloss } }
+}

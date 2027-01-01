@@ -1,0 +1,44 @@
+namespace moves
+
+test "a body with short shins and thick soles treads where the mannequin did" {
+    provide { std.sys.Host } {
+        let m = model.read(std.sys.Fs.read(MANNEQUINS[0])?)?
+        let f = Frame.of(m, Names.rig())?
+        let drawn = legs_drawn()
+        let worn = legs_worn(m, f)
+        // the mannequin written down in legs_drawn is the one in the file
+        for i in 0u64..2 {
+            assert drawn[i].spots.len() > 8 && worn[i].spots.len() > 8
+            for l in 0u64..4 { assert drawn[i].way[l].distance(worn[i].way[l]) < 0.001 }
+            for s in drawn[i].spots { assert worn[i].spots.any({ o => o.0 == s.0 && o.1.distance(s.1) < 0.002 }) }
+        }
+        let l = library(std.sys.Fs.read(HUMAN_MOVES)?, m)?
+        for leg in mut worn {
+            leg.way[2] = leg.way[2].scale(0.8)
+            for s in mut leg.spots { if s.0 > 1 { s.1.y -= 0.03 } }
+        }
+        let still = [[math.Quat.IDENTITY; 5]; 2]
+        f.at[f.hips].y = -lowest(worn, still)
+        let size = 0.9f32
+        for name in ["Walk_Carry_Loop", "Farm_Harvest", "Crouch_Idle_Loop"] {
+            let a: view Ready = l.all[l.find(name) ?? fail Bad { why: name.clone() }]
+            let was = a.act.tracks[a.act.tracks.len() - 1].clone()
+            // the same shift as `library` gives a body of this size
+            let rest = f.rest[f.hips]
+            let hips = model.Track { bone: was.bone, turns: [], places: [rest.add(p.sub(rest).scale(size)) for p in was.places], times: was.times.clone() }
+            let n = (a.act.seconds * 30.0).round().to_u64() + 1
+            let now = trodden(f, drawn, worn, size, a.act.tracks, hips, n)
+            assert now.places.len() == n
+            for k in 0..n {
+                let t = k.to_f32() / 30.0
+                let turned = legs_turned(f, a.act.tracks, t)
+                let (i, z, u) = was.when(t)
+                let there = height(f, was.places[i].lerp(was.places[z], u)) - height(f, rest) + RIG_HIPS + lowest(drawn, turned)
+                let here = height(f, now.places[k]) - height(f, rest) + f.at[f.hips].y + lowest(worn, turned)
+                assert (here - there * size).abs() < 0.002
+            }
+        }
+    }
+}
+/// How high a place of the hips' track is.
+priv fn height(f: Frame, p: math.Vec3) -> f32 { f.turn[f.up[f.hips]].mul_vec3(p).y }

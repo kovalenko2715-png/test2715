@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bloodlathe duel</title>
+<meta name="claude:search" content="A test stage for game character moves. The same figure plays the same move twice, side by side, the old way and the new way, on a floor where everything that sinks in is painted red. Pick a figure and a move, slow it down, step through it, turn it. Below it a curve shows how high the weapon is, and the figures measured for both.">
+<style>
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%}body{display:flex;flex-direction:column;background:#101214;color:#ecebe5;font:15px/1.4 system-ui,sans-serif;color-scheme:dark}
+#see{position:relative;flex:1 1 0;min-height:240px}canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+.tag{position:absolute;padding:10px 14px;pointer-events:none;text-shadow:0 1px 5px #000}.tag b{display:block;font-size:17px}.tag i{font-style:normal;font-variant-numeric:tabular-nums}.tag i.bad{color:#ff8a70}
+#cut{position:absolute;background:#ecebe533}
+#desk{padding:10px 14px 14px;display:grid;gap:10px;background:#1a1e22}
+.line{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+select,button{min-height:40px;padding:0 12px;font:inherit;font-size:16px;color:#ecebe5;background:#2d343a;border:0;border-radius:8px}select{flex:1 1 150px}
+button.on{background:#efbb61;color:#14171a;font-weight:600}:is(button,select,svg):focus-visible{outline:2px solid #efbb61;outline-offset:2px}
+#graph{display:block;width:100%;height:92px;cursor:ew-resize;touch-action:none}text{fill:#aeb4b8;font-size:13px}
+#play{min-width:76px}#word{margin:0;padding:14px}
+@media(pointer:coarse){select,button{min-height:44px}}
+</style>
+<div id="see"><canvas aria-label="The same figure twice. Drag to turn, wheel or pinch to go nearer."></canvas><div id="cut"></div><div class="tag" id="ta"></div><div class="tag" id="tb"></div><p id="word" role="status">Opening the figures</p></div>
+<div id="desk">
+<div class="line"><select id="who" aria-label="Figure"></select><select id="move" aria-label="Move"></select><select id="left" aria-label="Left side"></select><select id="right" aria-label="Right side"></select></div>
+<svg id="graph" role="slider" tabindex="0" aria-label="Moment of the move, and how high the weapon is"></svg>
+<div class="line"><button id="play">Stop</button><button id="back" aria-label="One picture back">‹</button><button id="next" aria-label="One picture on">›</button><span id="speeds" class="line"></span><button id="goes">Walk along</button><button id="side">From the side</button><button id="ahead">From the front</button></div>
+</div>
+<script type="module">
+import { read, along, pose, spots, isTool } from './figure.mjs'; import { painter } from './draw.mjs';
+const $ = id => document.getElementById(id), canvas = document.querySelector('canvas'), INK = ['#e9785b', '#efbb61'], RGB = [[.91, .47, .36], [.94, .73, .38]], P = painter(canvas), all = await (await fetch('./measured.json')).json();
+const s = { who: 0, move: '', left: 0, right: all.versions.length - 1, t: 0, plays: true, speed: 1, goes: false, turn: .95, high: .22, far: 6.6, look: .78 }, open = new Map();
+const glb = async f => read(new Uint8Array(await (await fetch('./' + f)).arrayBuffer()));
+/// A figure with its moves in every version.
+const figure = i => { if (!open.has(i)) open.set(i, (async () => { const b = all.bodies[i], f = await glb(b.name + '.glb'), parts = await P.load(f), moves = {}; await Promise.all(all.versions.map(async v => { moves[v.key] = (await glb(`${b.name}-${v.key}.glb`)).moves })); let tip = null, most = -1; const at = pose(f, null, 0); for (const p of f.parts.filter(isTool)) { const h = at[f.up[p.node]], q = spots(f, at, p); for (let k = 0; k < q.length / 3; k++) { const d = Math.hypot(q[k * 3] - h[12], q[k * 3 + 1] - h[13], q[k * 3 + 2] - h[14]); if (d > most) { most = d; tip = [p, k] } } } return { f, parts, moves, tip } })()); return open.get(i) };
+let now = null; const told = () => all.bodies[s.who].moves.find(m => m.name == s.move), by = k => told().by[all.versions[k].key], long = () => Math.max(by(s.left).seconds, by(s.right).seconds), cm = x => (x * 100).toFixed(1).replace(/\.0$/, '') + ' cm';
+const fill = (id, list, is) => { const e = $(id); e.replaceChildren(...list.map(([v, l]) => new Option(l, v, false, v == is))); };
+async function choose() {
+  const b = all.bodies[s.who]; if (!b.moves.some(m => m.name == s.move)) s.move = b.moves.find(m => m.name == 'Sword_Heavy_Combo')?.name ?? b.moves[0].name;
+  fill('who', all.bodies.map((b, i) => [i, b.label]), s.who); fill('move', b.moves.map(m => [m.name, m.name.replaceAll('_', ' ')]), s.move); fill('left', all.versions.map((v, i) => [i, v.label]), s.left); fill('right', all.versions.map((v, i) => [i, v.label]), s.right);
+  $('word').hidden = open.has(s.who); now = await figure(s.who); $('word').hidden = true; say(); graph();
+}
+function say() { for (const [id, k] of [['ta', s.left], ['tb', s.right]]) { const m = by(k), e = $(id); e.replaceChildren(Object.assign(document.createElement('b'), { textContent: all.versions[k].label })); const i = document.createElement('i'); i.textContent = !m.low.length ? 'nothing in the hand' : m.under > .0005 ? `weapon ${cm(m.under)} under the floor` : 'weapon stays above the floor'; i.className = m.under > .01 ? 'bad' : ''; e.append(i); if (s.goes) { const far = Math.max(...all.versions[k].key.match(/path|heavy/) ? m.kept : m.slide), u = document.createElement('i'); u.textContent = `feet slide ${cm(far)}`; u.className = far > .03 ? 'bad' : ''; e.append(document.createElement('br'), u) } } }
+const put = (n, a, t) => { const e = document.createElementNS('http://www.w3.org/2000/svg', n); for (const k in a) e.setAttribute(k, a[k]); if (t != null) e.textContent = t; return e };
+function graph() {
+  const g = $('graph'), W = g.clientWidth, H = 92, L = long(), top = .6, low = -.3, y = v => 8 + (top - Math.min(top, Math.max(low, v))) / (top - low) * (H - 16), x = t => t / L * W; g.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  g.replaceChildren(put('rect', { x: 0, y: y(0), width: W, height: H - y(0), fill: '#4a2019' }), put('line', { x1: 0, x2: W, y1: y(0), y2: y(0), stroke: '#ecebe5' }), put('text', { x: 6, y: y(0) + 16 }, 'under the floor'), put('text', { x: 6, y: y(0) - 6 }, 'height of the weapon'));
+  for (const h of told().hits) g.append(put('line', { x1: x(h), x2: x(h), y1: 0, y2: H, stroke: '#ecebe5', 'stroke-dasharray': '2 5', opacity: .6 }), put('text', { x: x(h) + 4, y: 18 }, 'hit'));
+  [s.left, s.right].forEach((k, i) => { const m = by(k), n = m.low.length - 1; if (n > 0) g.append(put('polyline', { points: m.low.map((v, j) => `${x(j / n * m.seconds).toFixed(1)},${y(v).toFixed(1)}`).join(' '), fill: 'none', stroke: INK[i], 'stroke-width': 2.5 })) });
+  g.append(put('line', { id: 'now', y1: 0, y2: H, stroke: '#fff', 'stroke-width': 2 }));
+}
+function draw() {
+  if (!now) return; const d = Math.min(devicePixelRatio, 2), W = Math.round(canvas.clientWidth * d), H = Math.round(canvas.clientHeight * d), wide = W > H; if (canvas.width != W || canvas.height != H) { canvas.width = W; canvas.height = H }
+  const boxes = wide ? [[0, 0, W >> 1, H], [W >> 1, 0, W - (W >> 1), H]] : [[0, H >> 1, W, H - (H >> 1)], [0, 0, W, H >> 1]], cut = $('cut').style; Object.assign(cut, wide ? { left: '50%', top: 0, width: '2px', height: '100%' } : { left: 0, top: '50%', width: '100%', height: '2px' }); Object.assign($('tb').style, wide ? { left: '50%', top: 0 } : { left: 0, top: '50%' });
+  const c = Math.cos(s.high), way = [Math.sin(s.turn) * c * s.far, Math.sin(s.high) * s.far, Math.cos(s.turn) * c * s.far];
+  P.draw([s.left, s.right].map((k, i) => {
+    const key = all.versions[k].key, move = now.moves[key].find(m => m.name == s.move), sec = by(k).seconds, own = !!key.match(/path|heavy/), t = Math.min(s.t, sec), path = by(k).path ?? told().path, where = t => { if (!s.goes || !path || path.length < 2) return [0, 0, 0]; const e = path.at(-1), p = own ? along(path, t) : [1, 2, 3].map(a => e[a] * Math.min(1, t / sec)); return p }, go = where(t);
+    const trail = []; if (now.tip) for (let q = 24; q >= 0; q--) { const a = t - q / 120; if (a < 0) continue; const p = spots(now.f, pose(now.f, move, a), now.tip[0], [now.tip[1]]), w = where(a); trail.push([p[0] + w[0], p[1], p[2] + w[2], 1 - q / 25]) }
+    const to = [go[0], s.look, go[2] + .15]; return { box: boxes[i], to, eye: to.map((v, a) => v + way[a]), f: now.f, parts: now.parts, move, t, go, trail, colour: RGB[i] };
+  }));
+  const n = $('now'); if (n) { const x = s.t / long() * $('graph').clientWidth; n.setAttribute('x1', x); n.setAttribute('x2', x) }
+}
+let last = 0; const step = t => { const dt = Math.min(.1, (t - last) / 1000); last = t; if (s.plays && now) { s.t += dt * s.speed; if (s.t > long() + (told().loops ? 0 : .5)) s.t = 0 } draw(); if (!self.still) requestAnimationFrame(step) };
+const play = on => { s.plays = on; $('play').textContent = on ? 'Stop' : 'Play' }, nudge = by => { play(false); s.t = Math.min(long(), Math.max(0, Math.round(s.t * 60 + by) / 60)) };
+for (const [id, k, n] of [['who', 'who', 1], ['move', 'move'], ['left', 'left', 1], ['right', 'right', 1]]) $(id).onchange = e => { s[k] = n ? +e.target.value : e.target.value; if (id == 'move' || id == 'who') s.t = 0; choose() };
+$('play').onclick = () => play(!s.plays); $('back').onclick = () => nudge(-1); $('next').onclick = () => nudge(1); $('goes').onclick = e => { s.goes = !s.goes; e.target.classList.toggle('on', s.goes); say() }; $('side').onclick = () => { s.turn = Math.PI / 2; s.high = .1 }; $('ahead').onclick = () => { s.turn = .25; s.high = .15 };
+const speeds = [[1, 'Full speed'], [.25, '¼'], [.1, '⅒']]; $('speeds').append(...speeds.map(([v, l]) => { const b = document.createElement('button'); b.textContent = l; b.classList.toggle('on', v == s.speed); b.onclick = () => { s.speed = v; play(true); [...$('speeds').children].forEach(c => c.classList.toggle('on', c == b)) }; return b }));
+const G = $('graph'), scrub = e => { play(false); const r = G.getBoundingClientRect(); s.t = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * long() }; G.onpointerdown = e => { G.setPointerCapture(e.pointerId); scrub(e) }; G.onpointermove = e => e.buttons && scrub(e); G.onkeydown = e => { const k = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (k) { e.preventDefault(); nudge(k) } };
+const down = new Map(); canvas.onpointerdown = e => { canvas.setPointerCapture(e.pointerId); down.set(e.pointerId, e) }; canvas.onpointerup = canvas.onpointercancel = e => down.delete(e.pointerId);
+canvas.onpointermove = e => { const o = down.get(e.pointerId); if (!o) return; if (down.size == 1) { s.turn -= (e.clientX - o.clientX) * .008; s.high = Math.min(1.4, Math.max(-.25, s.high + (e.clientY - o.clientY) * .006)) } else { const p = [...down.values()].find(q => q.pointerId != e.pointerId), l = q => Math.hypot(q.clientX - p.clientX, q.clientY - p.clientY); s.far = Math.min(12, Math.max(1.2, s.far * l(o) / l(e))) } down.set(e.pointerId, e) };
+canvas.addEventListener('wheel', e => { e.preventDefault(); s.far = Math.min(12, Math.max(1.2, s.far * Math.exp(e.deltaY * .001))) }, { passive: false });
+const ro = new ResizeObserver(() => now && graph()); ro.observe(G);
+self.duel = { s, choose, draw, graph }; if (!P) $('word').textContent = 'This browser has no WebGL 2, so nothing can be drawn'; else { await choose(); requestAnimationFrame(step) }
+</script>

@@ -1,0 +1,174 @@
+/// Every hole the knife left is closed with raw flesh: a ring of fat under the skin, meat, and the stump of a bone in a limb, or wet innards in a trunk. In a machine it is steel and cable.
+namespace explode
+
+/// One wound: where, how wide, and which way it looks. A game sends the blood out of it.
+@derive(Copy)
+struct Wound { at: math.Vec3, way: math.Vec3, wide: f32, piece: u32 }
+
+/// The raw flesh of one piece, as points for a part of its own.
+struct Flesh { dots: Vec<Dot>, order: Vec<u32>, wounds: Vec<Wound>, open: u64, sheets: u64 }
+
+/// Edges of a piece that only one of its triangles has: from, to.
+fn Soup.edges(s: Soup, piece: u32) -> Vec<(u32, u32)> {
+    let seen: Map<(u32, u32), u32> = Map.new()
+    let order: Vec<(u32, u32)> = []
+    for t in s.tris {
+        if t.piece != piece { continue }
+        for (a, b) in [(t.a, t.b), (t.b, t.c), (t.c, t.a)] {
+            let (x, y) = (s.spots[a.to_u64()], s.spots[b.to_u64()])
+            if x == y { continue }
+            // one the other way takes it away again
+            if seen.lookup((y, x)) is .Some(n) && n > 0 { seen.insert((y, x), n - 1); continue }
+            seen.insert((x, y), (seen.lookup((x, y)) ?? 0) + 1)
+            order.push((x, y))
+        }
+    }
+    let out: Vec<(u32, u32)> = []
+    for e in order { if seen.lookup(e) is .Some(n) && n > 0 { out.push(e); seen.insert(e, n - 1) } }
+    out
+}
+
+/// deep: how wide a cut has to be to be a trunk's. bleeds: false for what is held.
+fn Soup.close(s: Soup, piece: u32, deep: f32, steel: bool) -> Flesh {
+    let f = Flesh { dots: [], order: [], wounds: [], open: 0, sheets: 0 }
+    let edges = s.edges(piece)
+    let next: Map<u32, Vec<u64>> = Map.new()
+    for i in 0..edges.len() {
+        let (a, _) = edges[i]
+        let l = next.lookup(a) ?? []
+        l.push(i)
+        next.insert(a, move l)
+    }
+    let used: Vec<bool> = Vec.filled<bool>(edges.len(), false)
+    for i in 0..edges.len() {
+        if used[i] { continue }
+        let ring: Vec<u32> = []
+        let at = i
+        let shut = false
+        loop {
+            used[at] = true
+            ring.push(edges[at].0)
+            let end = edges[at].1
+            if end == edges[i].0 { shut = true; break }
+            // a ring that crosses itself is two rings: the inner one is closed on its own
+            let again: Option<u64> = .None
+            for q in 0..ring.len() { if ring[q] == end { again = .Some(q) } }
+            if again is .Some(q) {
+                let inner = ring[q..].to_vec()
+                s.lid(mut f, inner, piece, deep, steel)
+                ring = ring[..q].to_vec()
+            }
+            let go: Option<u64> = .None
+            if next.lookup(end) is .Some(l) { for e in l { if !used[e] { go = .Some(e); break } } }
+            let .Some(e) = go else { ring.push(end); break }
+            at = e
+        }
+        if !shut {
+            // both ends near each other: the rest of a ring. Far apart: the torn edge of a cloth or of a wing's skin
+            let long = 0.0f32
+            for q in 1..ring.len() { long += s.dots[ring[q].to_u64()].at.distance(s.dots[ring[q - 1].to_u64()].at) }
+            if ring.len() < 3 || s.dots[ring[0].to_u64()].at.distance(s.dots[ring[ring.len() - 1].to_u64()].at) > long * 0.35 { f.sheets += 1; if ring.len() > 2 { s.gap(mut f, ring, piece) }; continue }
+        }
+        s.lid(mut f, ring, piece, deep, steel)
+    }
+    f
+}
+
+/// A cut that can't be closed is something to tell, unless it is one in a fin or a cloth.
+priv fn Soup.gap(s: Soup, mut f: Flesh, ring: Vec<u32>, piece: u32) {
+    let any = false
+    for d in ring { if s.dots[d.to_u64()].cut { any = true; break } }
+    if !any { return }
+    for t in s.tris { if t.piece == piece && (s.spots[t.a.to_u64()] == ring[0] || s.spots[t.b.to_u64()] == ring[0] || s.spots[t.c.to_u64()] == ring[0]) { if !s.shells[t.shell.to_u64()].sheet { f.open += 1 }; return } }
+}
+/// The last dot of a ring lies on its first, and all of the innermost ring on one spot. w: dots in a ring.
+priv fn seam(j: u32, w: u32) -> u64 { if j >= 4 * w { (4 * w).to_u64() } else if j % w == w - 1 { (j + 1 - w).to_u64() } else { j.to_u64() } }
+/// From the rim to the middle: how far in, how far out of the wound against its half width.
+const RINGS: [(f32, f32); 4] = [(0.90, 0.045), (0.62, 0.11), (0.27, 0.10), (0.0, 0.20)]
+priv fn Soup.lid(s: Soup, mut f: Flesh, ring: Vec<u32>, piece: u32, deep: f32, steel: bool) {
+    let n = ring.len()
+    if n < 3 { return }
+    let p: Vec<math.Vec3> = [s.dots[d.to_u64()].at for d in ring]
+    let (mid, round, cuts) = (math.Vec3.ZERO, 0.0f32, 0u64)
+    for k in 0..n { let l = p[k].distance(p[(k + 1) % n]); mid = mid.add(p[k].add(p[(k + 1) % n]).scale(0.5 * l)); round += l; if s.dots[ring[k].to_u64()].cut { cuts += 1 } }
+    if round <= 0.0 { return }
+    mid = mid.scale(1.0 / round)
+    let face = math.Vec3.ZERO
+    for k in 0..n { face = face.add(p[k].sub(mid).cross(p[(k + 1) % n].sub(mid)).scale(0.5)) }
+    // the skin runs one way round the hole, the lid the other
+    let way = face.normalize_or_zero().neg()
+    let wide = (face.length() / std.f32.PI).sqrt()
+    // the hem of a coat or the back of a fin was open before: a lid as large as the thing itself would be a sack
+    let shell = 999999u32
+    for t in s.tris { if t.piece == piece && (s.spots[t.a.to_u64()] == ring[0] || s.spots[t.b.to_u64()] == ring[0] || s.spots[t.c.to_u64()] == ring[0]) { shell = t.shell; break } }
+    if shell != 999999 && s.shells[shell.to_u64()].sheet { f.sheets += 1; return }
+    if cuts * 2 < n {
+        let own = 0.0f32
+        for t in s.tris { if t.piece == piece && t.shell == shell { own += s.area(t) } }
+        if face.length() > own * 0.4 { f.sheets += 1; return }
+    }
+    // a slit: closed flat
+    let flat = wide * 9.0 < round * 0.5 * 0.5 || n < 6
+    let trunk = wide > deep
+    let first = f.dots.len().to_u32()
+    let heart = s.dots[ring[0].to_u64()]
+    for k in 1..n { heart = between(heart, s.dots[ring[k].to_u64()], 1.0 / (k + 1).to_f32()) }
+    heart.at = mid
+    let rows: u64 = if flat { 1 } else { 5 }
+    // the picture is laid on as a slice, along the longest way across and the way across that
+    let ax = math.Vec3.ZERO
+    for q in p { let o = q.sub(mid); o = o.sub(way.scale(o.dot(way))); if o.length() > ax.length() { ax = o } }
+    let a_long = ax.length().max(1.0e-6)
+    ax = ax.normalize_or_zero()
+    let ay = way.cross(ax)
+    let b_long = 1.0e-6f32
+    for q in p { b_long = b_long.max(q.sub(mid).dot(ay).abs()) }
+    for r in 0..rows {
+        let (inside, out) = if r == 0 { (1.0f32, 0.0f32) } else { RINGS[r - 1] }
+        for k in 0..=n {
+            let d = s.dots[ring[k % n].to_u64()]
+            let q = between(d, heart, 1.0 - inside)
+            let rough = if r == 0 || r == 4 { 0.0 } else { (ragged(d.at.scale(3.0 + r.to_f32())) - 0.5) * (if steel { 0.05 } else if trunk { 0.14 } else { 0.13 }) }
+            q.at = d.at.lerp(mid, 1.0 - inside).add(way.scale(wide * (if flat { 0.0 } else if trunk && r > 2 { out * 0.5 } else { out } + rough)))
+            q.n = way
+            let (px, py) = (q.at.sub(mid).dot(ax) / a_long, q.at.sub(mid).dot(ay) / b_long)
+            let far = (px * px + py * py).sqrt().max(1.0e-6)
+            // the skin's edge is always the edge of the picture, and what lies inside never is
+            let to = if flat { 0.6 } else if r == 0 { 0.98 } else if r == 1 { far.max(0.80).min(0.93) } else { far.min(0.86) }
+            let (across, down) = on_meat(px / far * to, py / far * to, trunk)
+            q.u = across
+            q.v = down
+            q.tint = math.Vec3.ONE
+            f.dots.push(q)
+        }
+    }
+    let w = (n + 1).to_u32()
+    if flat {
+        // the longest way across goes last: a fan from one corner is enough for so little
+        let c = f.dots.len().to_u32()
+        let h = heart
+        h.n = way
+        let (across, down) = on_meat(0.0, 0.0, trunk)
+        h.u = across
+        h.v = down
+        f.dots.push(h)
+        for k in 0..n { let a = first + k.to_u32(); for x in [a + 1, a, c] { f.order.push(x) } }
+    } else {
+        for r in 0u32..4 { for k in 0..n {
+            let a = first + r * w + k.to_u32()
+            for x in [a + 1, a, a + w] { f.order.push(x) }
+            if r < 3 { for x in [a + 1, a + w, a + w + 1] { f.order.push(x) } }
+        } }
+        // it faces the way its bumps lie
+        let sum: Vec<math.Vec3> = Vec.filled<math.Vec3>(f.dots.len() - first.to_u64(), math.Vec3.ZERO)
+        let i = f.order.len() - n * 21
+        while i < f.order.len() {
+            let (a, b, c) = (f.order[i], f.order[i + 1], f.order[i + 2])
+            let g = f.dots[b.to_u64()].at.sub(f.dots[a.to_u64()].at).cross(f.dots[c.to_u64()].at.sub(f.dots[a.to_u64()].at))
+            for x in [a, b, c] { sum[seam(x - first, w)] = sum[seam(x - first, w)].add(g) }
+            i += 3
+        }
+        for i in first..f.dots.len().to_u32() { let g = sum[seam(i - first, w)].normalize_or_zero(); f.dots[i.to_u64()].n = if g.length() > 0.5 { g } else { way } }
+    }
+    if cuts * 2 >= n && wide > deep * 0.12 { f.wounds.push(Wound { at: mid, way, wide, piece }) }
+}

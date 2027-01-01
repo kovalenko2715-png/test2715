@@ -1,0 +1,59 @@
+/// shapes WHAT OUT.glb [TRIANGLES] [PICTURE SIDE] [GRID STEP in mm]
+namespace shapes
+
+priv fn ms(from: u64) -> u64 { (std.perf.now_ns() - from) / 1000000 }
+
+/// Field to finished model, saying how long each step took.
+pub fn made<F: Field + std.Shareable>(name: str, f: F, lo: math.Vec3, hi: math.Vec3, step: f32, most: u64, side: u64, dark: f32) -> Part needs { std.tasks.Tasks, std.sys.Stdio } {
+    let a = std.perf.now_ns()
+    let fine = mesh_of(f, lo, hi, step).without_crumbs(0.02)
+    let full = fine.tri.len() / 3
+    let ta = ms(a)
+    let b = std.perf.now_ns()
+    let thin = fine.thinned(most)
+    let tb = ms(b)
+    let c = std.perf.now_ns()
+    let model = baked(f, thin, side, step * 2.5, dark)
+    let tc = ms(c)
+    std.sys.Stdio.eprintln("$name: $full triangles in $ta ms, thinned to ${thin.tri.len() / 3} in $tb ms, painted $side x $side in $tc ms (${model.patches} patches, ${(model.filled * 100.0).to_u64()} % of the sheet, ${model.at.len()} points)")
+    Part { name: name.clone(), model: move model }
+}
+
+pub fn main() -> u8 {
+    // whatever goes wrong is said in words: uncaught, only the name of the failure is printed
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        try { command()? } catch {
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("shapes: can't read or write $path"); 1u8 },
+            image.Error.PixelLimit { w, h } => { std.sys.Stdio.eprintln("shapes: a picture of $w x $h dots is too large"); 1u8 },
+            image.Error.Malformed => { std.sys.Stdio.eprintln("shapes: a picture is broken and can't be read"); 1u8 },
+            image.Error.Unsupported => { std.sys.Stdio.eprintln("shapes: a picture is of a kind that can't be read: save it as an ordinary PNG"); 1u8 },
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("shapes: a number or a word it was given can't be read: ${std.os.args()}"); 1u8 },
+            std.Overflow => { std.sys.Stdio.eprintln("shapes: a number it was given is too large: ${std.os.args()}"); 1u8 },
+        }
+    }
+}
+priv fn command() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, std.Overflow, image.Error } {
+    let a = std.os.args()
+    if a.len() < 2 {
+        std.sys.Stdio.eprintln("shapes stone OUT.glb [TRIANGLES] [PICTURE SIDE] [GRID STEP mm]")
+        return 1
+    }
+    let most = if a.len() > 2 { std.num.parse_u64(a[2])? } else { 2000 }
+    let side = if a.len() > 3 { std.num.parse_u64(a[3])? } else { 1024 }
+    let step = if a.len() > 4 { std.num.parse_f64(a[4])?.to_f32() * 0.001 } else { 0.0 }
+    let parts: Vec<Part> = []
+    let what: view str = a[0]
+    if what == "stone" {
+        let s = if step > 0.0 { step } else { 0.01 }
+        parts.push(made("ring-cross", Stone {}, v3(-0.56, -0.12, -0.44), v3(0.56, 2.42, 0.44), s, most, side, 0.16))
+    }
+    if parts.len() == 0 {
+        std.sys.Stdio.eprintln("no such shape: $what")
+        return 1
+    }
+    let c = std.perf.now_ns()
+    let file = glb(parts)?
+    std.sys.Fs.write(a[1], file)?
+    std.sys.Stdio.eprintln("${a[1]}: ${file.len() / 1024} kB, packed in ${ms(c)} ms")
+    0
+}

@@ -1,0 +1,186 @@
+/// A creature as the solver sees it: heavy parts, joints that turn so far, muscles that pull so hard, soles that can stand.
+namespace sinew
+
+@derive(Show)
+pub struct Bad { pub why: str }
+
+pub struct Part {
+    pub name: str
+    pub up: Option<u64>
+    /// Where the joint sits: at rest, and seen from the joint above.
+    pub rest: V
+    pub at: V
+    pub mass: f64
+    pub centre: V
+    pub heavy: Heavy
+    /// How far its middle must stay above the ground: 0 for legs, whose soles are looked after.
+    pub fat: f64
+    /// Its angles: axes in order, and the place of the first in the list of all. 3, 4 and 5 are slides along x, y and z of the part above, in metres: a shoulder blade.
+    pub turns: Vec<u64>
+    pub first: u64
+}
+
+/// One angle: how far it goes, how hard its muscles pull, and what it does without them.
+@derive(Copy)
+pub struct Hinge { pub part: u64, pub low: f64, pub high: f64, pub strong: f64, pub spring: f64, pub damp: f64, pub carry: f64 = 0.0, pub keep: f64 = 0.0, pub slide: bool = false }
+
+@derive(Copy)
+pub struct Sole { pub part: u64, pub foot: u64, pub at: V }
+
+/// The first six numbers of a pose are where the body is (x, y, z) and how it is turned (about y, x, z); then every angle.
+pub struct Beast { pub name: str, pub parts: Vec<Part>, pub hinges: Vec<Hinge>, pub soles: Vec<Sole>, pub feet: u64, pub mass: f64, pub angles: u64, pub hip: f64 }
+
+pub const G: f64 = 9.81
+const AWAY: f64 = std.f64.PI / 180.0
+
+fn num(j: std.json.Value, key: str, or: f64) -> f64 {
+    match j.get_view(key) {
+        .Some(x) => x.as_f64() ?? or,
+        .None => or,
+    }
+}
+fn row(j: std.json.Value, key: str) -> Vec<f64> {
+    let out: Vec<f64> = []
+    if j.get_view(key) is .Some(l) { for i in 0..l.len() { if l.at_view(i) is .Some(x) { out.push(x.as_f64() ?? 0.0) } } }
+    out
+}
+fn three(k: Vec<f64>) -> V { if k.len() == 3 { v(k[0], k[1], k[2]) } else { V {} } }
+
+/// Reads what `flesh` wrote. `names`: the bones in the order of the model file, the first being the ground the creature is carried on.
+pub fn beast(text: str, names: Vec<str>) -> Beast fails { Bad } {
+    let j = std.json.Value.parse(text) catch { _ => fail Bad { why: "the body isn't readable JSON" } }
+    let bones: view std.json.Value = j.get_view("bones") ?? fail Bad { why: "the body has no bones" }
+    let parts: Vec<Part> = []
+    let hinges: Vec<Hinge> = []
+    let all = 0.0f64
+    for i in 1..names.len() {
+        let b: view std.json.Value = bones.get_view(names[i]) ?? fail Bad { why: "the body says nothing about ${names[i]}" }
+        let up_name = (b.get_view("up") ?? fail Bad { why: "${names[i]} hangs from nothing" }).as_str() ?? ""
+        let up = parts.find_index { p => p.name == up_name }
+        if i > 1 && up is .None { fail Bad { why: "${names[i]} hangs from $up_name, which isn't there yet" } }
+        let rest = three(row(b, "at"))
+        let at = match up {
+            .Some(u) => rest.sub(parts[u].rest),
+            .None => V {},
+        }
+        let turns: Vec<u64> = []
+        let first = 6 + hinges.len()
+        if b.get_view("turns") is .Some(t) {
+            let lows = row(b, "low")
+            let high = row(b, "high")
+            let strong = num(b, "strength", 100.0)
+            let loose = num(b, "loose", 0.3)
+            for c in std.bytes.of_str(t.as_str() ?? "") {
+                let k = turns.len()
+                turns.push((c - 120).to_u64())
+                // what flesh and sinew do by themselves
+                hinges.push(Hinge { part: parts.len(), low: lows[k] * AWAY, high: high[k] * AWAY, strong, spring: strong * loose * 0.25, damp: strong * loose * 0.09, keep: num(b, "keep", 0.0) })
+            }
+        }
+        if b.get_view("slides") is .Some(t) {
+            let far = row(b, "slide")
+            let pull = num(b, "pull", 10000.0)
+            for c in std.bytes.of_str(t.as_str() ?? "") {
+                let k = turns.len()
+                let most = far[k - row(b, "low").len()]
+                turns.push((c - 120).to_u64() + 3)
+                // the sling of muscle a shoulder hangs in gives, and holds
+                hinges.push(Hinge { part: parts.len(), low: -most, high: most, strong: pull, spring: pull * 0.5, damp: pull * 0.05, keep: num(b, "keep", 0.0) * 5.0, slide: true })
+            }
+        }
+        let h = row(b, "inertia")
+        let mass = num(b, "mass", 0.0)
+        all += mass
+        let leg = ["hand", "toe", "foot", "shin", "lowerarm", "upperarm", "thigh"].find_index({ x => names[i].starts_with(x) }) is .Some(_)
+        let thick = num(b, "thick", 0.0)
+        let low_at = rest.y + low(three(row(b, "centre")).y, 0.0)
+        parts.push(Part { fat: if leg || mass == 0.0 { 0.0 } else { low(thick * 1.2, low_at * 0.8) }, name: names[i].clone(), up, rest, at, mass, centre: three(row(b, "centre")), heavy: if h.len() == 6 { Heavy { xx: h[0], yy: h[1], zz: h[2], xy: h[3], xz: h[4], yz: h[5] } } else { Heavy {} }, turns: move turns, first })
+    }
+    let soles: Vec<Sole> = []
+    let s: view std.json.Value = j.get_view("soles") ?? fail Bad { why: "the body has no soles" }
+    for i in 0..s.len() {
+        let o: view std.json.Value = s.at_view(i) ?? fail Bad { why: "a sole is missing" }
+        let name = (o.get_view("bone") ?? fail Bad { why: "a sole without a bone" }).as_str() ?? ""
+        let part = parts.find_index({ p => p.name == name }) ?? fail Bad { why: "a sole hangs from $name, which isn't there" }
+        if o.get_view("points") is .Some(ps) {
+            for k in 0..ps.len() {
+                let q: Vec<f64> = []
+                if ps.at_view(k) is .Some(p) { for c in 0u64..3 { if p.at_view(c) is .Some(x) { q.push(x.as_f64() ?? 0.0) } } }
+                soles.push(Sole { part, foot: i, at: three(q).sub(parts[part].rest) })
+            }
+        }
+    }
+    let hip = parts[0].rest.y
+    let angles = 6 + hinges.len()
+    let out = Beast { name: (j.get_view("name") ?? fail Bad { why: "the body has no name" }).as_str() ?? "", parts: move parts, hinges: move hinges, soles: move soles, feet: s.len(), mass: all, angles, hip }
+    // sinews carry part of what hangs out all day: neck, tail and wings
+    let still: Vec<Stand> = Vec.filled(out.parts.len(), Stand {})
+    let axes: Vec<V> = Vec.filled(angles, V {})
+    out.stand(out.rest(), mut still, mut axes)
+    for h in 0..out.hinges.len() {
+        let p = out.hinges[h].part
+        if out.parts[p].name.starts_with("neck") || out.parts[p].name.starts_with("tail") || out.parts[p].name.starts_with("wing") || out.parts[p].name.starts_with("head") || out.parts[p].name.starts_with("jaw") {
+            let turn = V {}
+            for i in p..out.parts.len() {
+                let u = i
+                while u > p { u = out.parts[u].up ?? 0 }
+                if u == p { turn = turn.add(still[i].c.sub(still[p].p).cross(v(0.0, out.parts[i].mass * G, 0.0))) }
+            }
+            out.hinges[h].carry = turn.dot(axes[6 + h]) * 0.8
+        }
+    }
+    move out
+}
+
+pub fn Beast.part(b: Beast, name: str) -> u64 { b.parts.find_index({ p => p.name == name }) ?? 0 }
+/// Where an angle stands in the list of numbers of a pose. axis: 0 x, 1 y, 2 z.
+pub fn Beast.angle(b: Beast, name: str, axis: u64) -> Option<u64> {
+    let p: view Part = b.parts[b.part(name)]
+    if p.name != name { return .None }
+    for k in 0..p.turns.len() { if p.turns[k] == axis { return .Some(p.first + k) } }
+    .None
+}
+pub fn Beast.rest(b: Beast) -> Vec<f64> {
+    let q: Vec<f64> = Vec.filled(b.angles, 0.0)
+    q[0] = b.parts[0].rest.x
+    q[1] = b.parts[0].rest.y
+    q[2] = b.parts[0].rest.z
+    q
+}
+
+/// Where a part is: its joint, its turn, its middle, and how hard it is to turn as it lies now.
+@derive(Copy)
+pub struct Stand { pub p: V = V {}, pub r: M = STILL, pub c: V = V {}, pub h: Heavy = Heavy {} }
+
+/// From the numbers of a pose to the place of every part, and the direction in space of every angle's axis.
+pub fn Beast.stand(b: Beast, q: [f64], mut out: [Stand], mut axes: [V]) {
+    axes[0] = v(1.0, 0.0, 0.0)
+    axes[1] = v(0.0, 1.0, 0.0)
+    axes[2] = v(0.0, 0.0, 1.0)
+    let r = STILL
+    axes[3] = r.b
+    r = r.turned(1, q[3])
+    axes[4] = r.a
+    r = r.turned(0, q[4])
+    axes[5] = r.c
+    r = r.turned(2, q[5])
+    let p = v(q[0], q[1], q[2])
+    for i in 0..b.parts.len() {
+        let k: view Part = b.parts[i]
+        if i > 0 {
+            let u = out[k.up ?? 0]
+            p = u.p.add(u.r.of(k.at))
+            r = u.r
+            for t in 0..k.turns.len() {
+                if k.turns[t] > 2 {
+                    axes[k.first + t] = u.r.axis(k.turns[t] - 3)
+                    p = p.add(axes[k.first + t].scale(q[k.first + t]))
+                    continue
+                }
+                axes[k.first + t] = r.axis(k.turns[t])
+                r = r.turned(k.turns[t], q[k.first + t])
+            }
+        }
+        out[i] = Stand { p, r, c: p.add(r.of(k.centre)), h: k.heavy.turned(r) }
+    }
+}

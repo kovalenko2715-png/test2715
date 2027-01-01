@@ -1,0 +1,175 @@
+/// What the four hands hold. Made here and not drawn, so it costs no picture: two swords, a round shield and a flanged mace. Everything is measured from the wrist of a hand at rest.
+namespace fourarms
+
+/// A length of something with a thickness: how the weapons and the body meet each other.
+@derive(Copy)
+struct Rod { a: math.Vec3, b: math.Vec3, r: f32 }
+/// Triangles with a normal at each corner.
+struct Lump { at: Vec<math.Vec3>, face: Vec<math.Vec3> }
+fn lump() -> Lump { Lump { at: [], face: [] } }
+fn Lump.tri(mut l: Lump, a: math.Vec3, b: math.Vec3, c: math.Vec3, out: math.Vec3) {
+    let n = b.sub(a).cross(c.sub(a)).normalize_or_zero()
+    let turned = n.dot(out) < 0.0
+    for p in (if turned { [a, c, b] } else { [a, b, c] }) { l.at.push(p); l.face.push(if turned { n.neg() } else { n }) }
+}
+fn Lump.quad(mut l: Lump, a: math.Vec3, b: math.Vec3, c: math.Vec3, d: math.Vec3, out: math.Vec3) { l.tri(a, b, c, out); l.tri(a, c, d, out) }
+/// Part of the way round a circle, 0 to 1.
+fn round_at(x: math.Vec3, y: math.Vec3, part: f32) -> math.Vec3 { let (s, c) = std.f32.sin_cos(part * 2.0 * std.f32.PI); x.scale(c).add(y.scale(s)) }
+/// Round about a line: rings of (how far along it, how wide).
+fn Lump.turned(mut l: Lump, from: math.Vec3, way: math.Vec3, rings: [(f32, f32)], sides: u64) {
+    let x = flat(if way.y.abs() < 0.9 { math.Vec3.Y } else { math.Vec3.X }, way)
+    let y = way.cross(x)
+    for i in 0..rings.len() - 1 {
+        let ((h0, r0), (h1, r1)) = (rings[i], rings[i + 1])
+        let slope = v(h1 - h0, r0 - r1, 0.0).normalize_or_zero()
+        for k in 0..sides {
+            let (a, b) = (round_at(x, y, k.to_f32() / sides.to_f32()), round_at(x, y, (k + 1).to_f32() / sides.to_f32()))
+            let p = [from.add(way.scale(h0)).add(a.scale(r0)), from.add(way.scale(h0)).add(b.scale(r0)), from.add(way.scale(h1)).add(b.scale(r1)), from.add(way.scale(h1)).add(a.scale(r1))]
+            let n = [a.scale(slope.x).add(way.scale(slope.y)), b.scale(slope.x).add(way.scale(slope.y))]
+            for (q, w) in [(0u64, 0u64), (1, 1), (2, 1), (0, 0), (2, 1), (3, 0)] { l.at.push(p[q]); l.face.push(n[w]) }
+        }
+    }
+}
+/// A flat piece with straight edges: half its thickness, and its corners in order.
+fn Lump.plate(mut l: Lump, corners: [math.Vec3], thick: math.Vec3) {
+    let mid = math.Vec3.ZERO
+    for c in corners { mid = mid.add(c.scale(1.0 / corners.len().to_f32())) }
+    for i in 0..corners.len() {
+        let (a, b) = (corners[i], corners[(i + 1) % corners.len()])
+        l.tri(mid.add(thick), a.add(thick), b.add(thick), thick)
+        l.tri(mid.sub(thick), a.sub(thick), b.sub(thick), thick.neg())
+        l.quad(a.add(thick), b.add(thick), b.sub(thick), a.sub(thick), a.lerp(b, 0.5).sub(mid))
+    }
+}
+
+/// Which way a sword or a mace leaves the fist, as `moves.Grasp` has it: over the thumb and forward.
+fn Arm.blade(a: Arm) -> math.Vec3 { a.thumb.scale(0.77).add(a.along.scale(0.64)).normalize_or_zero() }
+fn Arm.fist(a: Arm) -> math.Vec3 { a.along.scale(0.074).add(a.palm.scale(0.030)).scale(a.size) }
+/// What the hand holds, as rods, from the wrist of the hand at rest.
+fn Arm.rods(a: Arm) -> Vec<Rod> {
+    let (o, w, u) = (a.fist(), a.blade(), a.size)
+    let edge = flat(a.along, w)
+    match a.held {
+        // the blade, and the guard across it
+        .Sword => [Rod { a: o.sub(w.scale(0.13 * u)), b: o.add(w.scale(0.79 * u)), r: 0.022 * u }, Rod { a: o.add(w.scale(0.08 * u)).sub(edge.scale(0.115 * u)), b: o.add(w.scale(0.08 * u)).add(edge.scale(0.115 * u)), r: 0.018 * u }],
+        .Mace => [Rod { a: o.sub(w.scale(0.15 * u)), b: o.add(w.scale(0.42 * u)), r: 0.02 * u }, Rod { a: o.add(w.scale(0.42 * u)), b: o.add(w.scale(0.54 * u)), r: 0.066 * u }],
+        .Shield => {
+            let mid = o.add(a.along.scale(0.045 * u))
+            let across = a.along.cross(a.thumb)
+            // chords side by side, and the boss in front
+            let out: Vec<Rod> = []
+            for k in -4i64..=4 {
+                let e = k.to_f32() * 0.0585
+                let h = ((0.268f32 * 0.268 - e * e).max(0.0).sqrt() - 0.026).max(0.01)
+                out.push(Rod { a: mid.add(across.scale(e * u)).sub(a.thumb.scale(h * u)), b: mid.add(across.scale(e * u)).add(a.thumb.scale(h * u)), r: 0.034 * u })
+            }
+            out.push(Rod { a: mid, b: mid.add(a.along.scale(0.045 * u)), r: 0.055 * u })
+            out
+        },
+    }
+}
+
+/// steel, dye, trim, wrap: the numbers of its materials.
+@derive(Copy)
+struct Stuff { steel: u64, dye: u64, trim: u64, wrap: u64 }
+fn stuff(mut m: model.Model, dye: math.Vec3, trim: math.Vec3) -> Stuff fails { image.Error } {
+    let first = m.materials.len()
+    for (name, c, kind) in [("steel", v(0.60, 0.62, 0.65), Kind.Steel), ("enamel", dye, .Enamel), ("trim", trim, .Copper), ("wrap", v(0.085, 0.095, 0.06), .Cord)] {
+        let of = swatch(kind, c)
+        let pic = m.pictures.len()
+        for p in [of.look, of.bumps, of.gloss] { m.pictures.push(image.jpeg_encode(p, 90)?) }
+        m.materials.push(model.Material { name: name.clone(), colour: [1.0, 1.0, 1.0, 1.0], rough: 1.0, metal: 1.0, picture: .Some(pic), painted: [], normal: .Some(pic + 1), bumps: 1.0, surface: .Some(pic + 2), shuts: false, glow: [0.0, 0.0, 0.0], glow_picture: .None, skin: 0.0, thin: 0.0, thin_colour: [1.0, 1.0, 1.0], cut: 0.0 })
+    }
+    Stuff { steel: first, dye: first + 1, trim: first + 2, wrap: first + 3 }
+}
+fn armed(mut m: model.Model, a: Arm, s: Stuff) {
+    let (o, w, u) = (a.fist(), a.blade(), a.size)
+    let edge = flat(a.along, w)
+    let side = w.cross(edge)
+    let (steel, dye, trim, wrap) = (lump(), lump(), lump(), lump())
+    match a.held {
+        .Sword => {
+            wrap.turned(o, w, [(-0.10 * u, 0.013 * u), (-0.03 * u, 0.0155 * u), (0.055 * u, 0.0135 * u)], 12)
+            trim.turned(o, w, [(-0.145 * u, 0.0), (-0.138 * u, 0.018 * u), (-0.118 * u, 0.024 * u), (-0.10 * u, 0.013 * u)], 14)
+            // a guard that bends towards the point
+            for x in [-1.0f32, 1.0] {
+                let (near, far) = (o.add(w.scale(0.062 * u)), o.add(w.scale(0.088 * u)).add(edge.scale(x * 0.105 * u)))
+                trim.turned(near, far.sub(near).normalize_or_zero(), [(-0.01 * u, 0.013 * u), (0.095 * u, 0.0095 * u), (0.112 * u, 0.013 * u), (0.120 * u, 0.0)], 10)
+            }
+            // a blade with a groove down two thirds of it, a flat beside the groove, and a ground edge
+            let (from, end, mid, tip) = (o.add(w.scale(0.066 * u)), o.add(w.scale(0.52 * u)), o.add(w.scale(0.68 * u)), o.add(w.scale(0.80 * u)))
+            for x in [-1.0f32, 1.0] { for y in [-1.0f32, 1.0] {
+                // how far out to the edge, how thick: the groove's floor, its lip, the shoulder, the edge
+                let (ex, sy) = (edge.scale(x * u), side.scale(y * u))
+                let low = [from.add(ex.scale(q.0)).add(sy.scale(q.1)) for q in [(0.0f32, 0.0028f32), (0.0065, 0.0034), (0.0095, 0.0066), (0.0185, 0.0056), (0.029, 0.0)]]
+                let high = [end.add(ex.scale(q.0)).add(sy.scale(q.1)) for q in [(0.0f32, 0.0030f32), (0.0050, 0.0034), (0.0075, 0.0056), (0.0155, 0.0048), (0.0238, 0.0)]]
+                let last = [mid.add(ex.scale(q.0)).add(sy.scale(q.1)) for q in [(0.0f32, 0.0046f32), (0.0030, 0.0045), (0.0050, 0.0043), (0.0130, 0.0034), (0.0205, 0.0)]]
+                let out = side.scale(y).add(edge.scale(x * 0.2))
+                for k in 0u64..4 {
+                    steel.quad(low[k], high[k], high[k + 1], low[k + 1], out)
+                    steel.quad(high[k], last[k], last[k + 1], high[k + 1], out)
+                    steel.tri(last[k], tip, last[k + 1], out)
+                }
+            } }
+        },
+        .Mace => {
+            wrap.turned(o, w, [(-0.13 * u, 0.0135 * u), (0.06 * u, 0.0145 * u)], 12)
+            trim.turned(o, w, [(-0.155 * u, 0.0), (-0.15 * u, 0.018 * u), (-0.13 * u, 0.020 * u), (-0.125 * u, 0.013 * u)], 12)
+            steel.turned(o, w, [(0.06 * u, 0.012 * u), (0.41 * u, 0.012 * u)], 12)
+            trim.turned(o, w, [(0.055 * u, 0.0), (0.056 * u, 0.019 * u), (0.075 * u, 0.019 * u), (0.076 * u, 0.0)], 12)
+            trim.turned(o, w, [(0.40 * u, 0.0), (0.405 * u, 0.024 * u), (0.54 * u, 0.026 * u), (0.575 * u, 0.012 * u), (0.60 * u, 0.0)], 14)
+            for k in 0u64..7 {
+                let (sn, cs) = std.f32.sin_cos(k.to_f32() / 7.0 * 2.0 * std.f32.PI)
+                let (out, thick) = (edge.scale(cs).add(side.scale(sn)), edge.scale(-sn).add(side.scale(cs)).scale(0.0045 * u))
+                steel.plate([o.add(w.scale(h * u)).add(out.scale(r * u)) for (h, r) in [(0.415f32, 0.015f32), (0.445, 0.050), (0.485, 0.072), (0.520, 0.052), (0.545, 0.015)]], thick)
+            }
+        },
+        .Shield => {
+            let mid = o.add(a.along.scale(0.035 * u))
+            wrap.turned(o.sub(a.thumb.scale(0.075 * u)), a.thumb, [(0.0, 0.013 * u), (0.15 * u, 0.013 * u)], 10)
+            // domed towards whoever is in front, hollow behind
+            dye.turned(mid, a.along, [(0.0, 0.247 * u), (0.020 * u, 0.215 * u), (0.036 * u, 0.15 * u), (0.044 * u, 0.075 * u)], 40)
+            steel.turned(mid, a.along.neg(), [(0.0041 * u, 0.246 * u), (0.004 * u, 0.0)], 40)
+            // four copper keels from the boss to the rim, like the one on a breastplate
+            for k in 0u64..4 {
+                let (sn, cs) = std.f32.sin_cos(k.to_f32() * 0.5 * std.f32.PI)
+                let out = a.thumb.scale(cs).add(a.along.cross(a.thumb).scale(sn))
+                let across = a.along.cross(out)
+                let ribs = [(0.070f32, 0.045f32, 0.016f32), (0.150, 0.036, 0.011), (0.215, 0.020, 0.007), (0.240, 0.004, 0.004)]
+                for i in 0u64..3 {
+                    let ((r0, h0, w0), (r1, h1, w1)) = (ribs[i], ribs[i + 1])
+                    let (c0, c1) = (mid.add(out.scale(r0 * u)).add(a.along.scale(h0 * u)), mid.add(out.scale(r1 * u)).add(a.along.scale(h1 * u)))
+                    let up = a.along.scale(0.008 * u)
+                    for x in [-1.0f32, 1.0] { trim.quad(c0.add(up), c1.add(up), c1.add(across.scale(x * w1 * u)), c0.add(across.scale(x * w0 * u)), a.along.add(across.scale(x * 0.5))) }
+                }
+            }
+            trim.turned(mid, a.along, [(-0.010 * u, 0.232 * u), (-0.010 * u, 0.262 * u), (0.004 * u, 0.268 * u), (0.014 * u, 0.258 * u), (0.016 * u, 0.236 * u)], 40)
+            trim.turned(mid, a.along, [(0.040 * u, 0.082 * u), (0.050 * u, 0.078 * u), (0.054 * u, 0.066 * u), (0.078 * u, 0.050 * u), (0.094 * u, 0.026 * u), (0.100 * u, 0.0)], 28)
+            for k in 0u64..8 {
+                let (sn, cs) = std.f32.sin_cos((k.to_f32() + 0.5) / 8.0 * 2.0 * std.f32.PI)
+                trim.turned(mid.add(a.thumb.scale(cs * 0.19 * u)).add(a.along.cross(a.thumb).scale(sn * 0.19 * u)).add(a.along.scale(0.020 * u)), a.along, [(0.0, 0.011 * u), (0.013 * u, 0.008 * u), (0.017 * u, 0.0)], 8)
+            }
+        },
+    }
+    let name = "${match a.held { .Sword => "sword", .Mace => "mace", .Shield => "shield" }}${if a.low { "_low" } else { "" }}${if a.side > 0.0 { "_l" } else { "_r" }}"
+    let (first, second, third) = if a.held == .Shield { (a.thumb, a.along.cross(a.thumb), a.along) } else { (edge, side, w) }
+    for (l, material) in [(steel, s.steel), (dye, s.dye), (trim, s.trim), (wrap, s.wrap)] {
+        if l.at.is_empty() { continue }
+        let (points, order): (Vec<u8>, Vec<u8>) = ([], [])
+        let (low, high) = (math.Vec3.splat(1.0e9), math.Vec3.splat(-1.0e9))
+        for i in 0..l.at.len() {
+            let (p, n) = (l.at[i], l.face[i])
+            // the surface is laid on from whichever side a triangle faces, running along the weapon
+            let t = i - i % 3
+            let flat_on = l.at[t + 1].sub(l.at[t]).cross(l.at[t + 2].sub(l.at[t]))
+            let q = p.sub(o)
+            let (gu, gv) = if flat_on.dot(third).abs() > flat_on.dot(first).abs().max(flat_on.dot(second).abs()) { (q.dot(first), q.dot(second)) } else if flat_on.dot(first).abs() > flat_on.dot(second).abs() { (q.dot(second), q.dot(third)) } else { (q.dot(first), q.dot(third)) }
+            low = low.min(p)
+            high = high.max(p)
+            for x in [p.x, p.y, p.z, n.x, n.y, n.z, gu / TILE, gv / TILE] { four(mut points, x.to_bits()) }
+            for _k in 32u64..model.POINT { points.push(0) }
+            four(mut order, i.to_u32())
+        }
+        m.parts.push(model.Part { name: name.clone(), points: move points, count: l.at.len(), order: move order, material, bends: false, on: .Some(a.bones[2]), lies: math.Mat4.from_rotation_translation(a.rest[2].turn.conjugate(), math.Vec3.ZERO), low, high })
+    }
+}

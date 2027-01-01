@@ -1,0 +1,68 @@
+namespace kit
+
+/// A slab from lo to hi, cut into rows along z, all on one bone.
+priv fn slab(mut s: Skin, lo: math.Vec3, hi: math.Vec3, bone: u64) {
+    for r in 0u64..20 {
+        let (a, b) = (shapes.mix(lo.z, hi.z, r.to_f32() / 20.0), shapes.mix(lo.z, hi.z, (r + 1).to_f32() / 20.0))
+        let from = s.many
+        for i in 0u64..8 { s.point(math.Vec3.new(if i & 1 == 0 { lo.x } else { hi.x }, if i & 2 == 0 { lo.y } else { hi.y }, if i & 4 == 0 { a } else { b }), math.Vec3.Y, math.Vec2.ZERO, [(bone, 1.0f32)]) }
+        for f in [[0u32, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4], [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]] { s.face(from + f[0], from + f[1], from + f[2]) }
+    }
+}
+/// A head on a turned bone, a metre long: a skull, a snout over a jaw with half its length open between them.
+priv fn biter(open: bool) -> model.Model {
+    let s = Skin.new()
+    slab(mut s, math.Vec3.new(-0.2, 1.0, 0.0), math.Vec3.new(0.2, 1.6, 0.5), 1)
+    slab(mut s, math.Vec3.new(-0.2, 1.4, 0.5), math.Vec3.new(0.2, 1.6, 1.0), 1)
+    slab(mut s, math.Vec3.new(-0.2, 1.0, 0.5), math.Vec3.new(0.2, if open { 1.15 } else { 1.4 }, 1.0), 1)
+    let lean = math.Quat.from_rotation_x(0.7)
+    let undo = math.Mat4.from_rotation_translation(lean.conjugate(), lean.conjugate().mul_vec3(math.Vec3.new(0.0, -1.0, 0.0)))
+    let bones: Vec<model.Bone> = [model.Bone { name: "Neck1", up: .None, rest: model.Stand { turn: lean, at: math.Vec3.new(0.0, 1.0, 0.0) }, undo },
+        model.Bone { name: "Head", up: .Some(0), rest: model.Stand { turn: math.Quat.IDENTITY, at: math.Vec3.ZERO }, undo }]
+    // it lunges forward and back within a second
+    let lunge = model.Track { bone: 0, turns: [], places: [math.Vec3.new(0.0, 1.0, 0.0), math.Vec3.new(0.0, 1.0, 0.5), math.Vec3.new(0.0, 1.0, 0.0)], times: [0.0, 0.6, 1.0] }
+    let moves: Vec<model.Move> = [model.Move { name: "Attack", seconds: 1.0, loops: false, hit: -1.0, tracks: [move lunge] }, model.Move { name: "Idle", seconds: 2.0, loops: true, hit: -1.0, tracks: [] }]
+    model.Model { bones: move bones, parts: [Skin.part(move s, "body", 0)], materials: [], pictures: [], moves: move moves, attack: .Some(model.Attack { kilos: 100.0, parts: [model.Strike { from: "Neck1", to: "Head", kilos: 9.0, does: ["bite"] }] }) }
+}
+/// How far the tips of both jaws are apart at a moment: over the end of the lower one, and its lowest.
+priv fn gap(m: model.Model, k: u64, t: f32) -> f32 {
+    let (now, at, skin): (Vec<model.Stand>, Vec<math.Mat4>, Vec<math.Mat4>) = ([], [], [])
+    m.pose(k, t, mut now)
+    m.stand(now, mut at, mut skin)
+    skin[1].transform_point3(math.Vec3.new(0.0, 1.4, 1.0)).y - skin[2].transform_point3(math.Vec3.new(0.0, 1.15, 1.0)).y
+}
+
+test "an animal's open mouth gets a jaw that is nearly shut at rest and snaps when the bite lands" {
+    let m = biter(true)
+    let wide = jawed(mut m)?
+    assert wide > 0.15 && wide < 0.8
+    assert m.bones.len() == 3 && m.bones[2].name == "Jaw"
+    // at rest nothing has moved
+    let (at, skin): (Vec<math.Mat4>, Vec<math.Mat4>) = ([], [])
+    m.stand([b.rest for b in m.bones], mut at, mut skin)
+    let spot = math.Vec3.new(0.1, 1.1, 0.9)
+    assert skin[2].transform_point3(spot).distance(spot) < 0.001
+    // the chin hangs on the jaw, the snout on the skull
+    let (chin, snout) = (0.0f32, 1.0f32)
+    for i in 0..m.parts[0].points.len() / model.POINT {
+        let p = at_of(m.parts[0], i, 0)
+        if p.z > 0.95 && p.y < 1.2 { chin = part_on(m.parts[0], i, 2) }
+        if p.z > 0.95 && p.y > 1.3 { snout = part_on(m.parts[0], i, 2) }
+    }
+    assert chin > 0.9 && snout < 0.05
+    assert (m.moves[0].hit - 0.6).abs() < 0.05
+    let (idle, before, after) = (gap(m, 1, 0.0), gap(m, 0, 0.48), gap(m, 0, 0.7))
+    assert idle > -0.02 && idle < 0.12
+    assert before > 0.24 && after < 0.12
+    let .Some(a) = m.attack.clone() else { assert false; return }
+    assert a.parts[0].jaw == "Jaw" && a.parts[0].gape > 0.3
+    assert m.attack_faults().is_empty()
+    assert m.parts[1].name == "Teeth" && m.parts[1].count > 100
+}
+
+test "a mouth that is drawn shut gets no jaw" {
+    let m = biter(false)
+    let said = false
+    let _wide = jawed(mut m) catch { _ => { said = true; 0.0 } }
+    assert said && m.bones.len() == 2
+}

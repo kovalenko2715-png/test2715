@@ -1,0 +1,13 @@
+/// fourarms: gives a finished person a second pair of arms, something to hold in each hand, and moves that use all four.
+Package {
+    name: "fourarms"
+    version: "0.1.0"
+    entry: "fourarms.main"
+    deps: [
+        Dep { name: "math", source: .Blood },
+        Dep { name: "image", source: .Blood },
+        Dep { name: "model", caps: [.Fs] },
+        Dep { name: "moves", caps: [.Fs] },
+    ]
+    ffi: .Some { value: Ffi { symbols: [], macos: Link { c_sources: ["older_clang.c"] } } }
+}

@@ -1,0 +1,135 @@
+/// Makes a finished file smaller without changing what it shows.
+namespace arms
+
+/// Pictures that are there twice are kept once. The right eye borrows the left one's ball and sheet, if both are the same ball. Pictures become JPEG where that is smaller.
+/// Bumps, shade and roughness are drawn at half the size of a sheet wider than 1024: nobody sees it, and in the graphics memory they weigh a quarter. Paint keeps its size.
+/// tight: for a sheet of 4096 that is downloaded: the paint's colours at half the size of its light and dark, roughness at 1024, and all a little harder pressed. A mech went from 9.9 MB of pictures to 5.
+pub fn lean(mut m: model.Model, tight: bool = false) -> Vec<str> fails { image.Error } {
+    let text: Vec<str> = []
+    let (l, r) = (m.parts.find_index { p => p.name == "eye-left" }, m.parts.find_index { p => p.name == "eye-right" })
+    if l is .Some(l) && r is .Some(r) && m.parts[l].material != m.parts[r].material {
+        let (a, b) = (m.parts[l].clone(), m.parts[r].clone())
+        let by = b.low.add(b.high).sub(a.low.add(a.high)).scale(0.5)
+        if b.high.sub(b.low).distance(a.high.sub(a.low)) < 0.003 && a.bends == b.bends {
+            for i in 0..a.points.len() / model.POINT {
+                let p = spot(a, i).add(by)
+                for (k, v) in [(0u64, p.x), (4, p.y), (8, p.z)] { put(mut a.points, i * model.POINT + k, v) }
+            }
+            a.name = b.name.clone()
+            a.low = a.low.add(by)
+            a.high = a.high.add(by)
+            m.parts[r] = move a
+            text.push("both eyes share one sheet")
+        }
+    }
+    // where two pieces were joined a triangle can lie there twice, and flickers
+    let twice = 0u64
+    for p in mut m.parts { twice += single(mut p) }
+    if twice > 0 { text.push("$twice triangles left out that lay on others") }
+    // only what is used, and each only once
+    let stuff: Vec<Option<u64>> = Vec.filled(m.materials.len(), .None)
+    let pictures: Vec<Option<u64>> = Vec.filled(m.pictures.len(), .None)
+    let (materials, kept) = (Vec<model.Material>.new(), Vec<Vec<u8>>.new())
+    for p in mut m.parts {
+        let old = p.material
+        if stuff[old] is .None {
+            let s = m.materials[old].clone()
+            s.picture = once(s.picture, m.pictures, mut pictures, mut kept)
+            s.normal = once(s.normal, m.pictures, mut pictures, mut kept)
+            s.surface = once(s.surface, m.pictures, mut pictures, mut kept)
+            s.skin_picture = once(s.skin_picture, m.pictures, mut pictures, mut kept)
+            s.glow_picture = once(s.glow_picture, m.pictures, mut pictures, mut kept)
+            stuff[old] = .Some(materials.len())
+            materials.push(move s)
+        }
+        p.material = stuff[old] ?? 0
+    }
+    if kept.len() < m.pictures.len() { text.push("${m.pictures.len() - kept.len()} pictures left out that nothing needs twice") }
+    let coarse: Vec<bool> = Vec.filled(kept.len(), false)
+    for s in materials { for k in [s.normal, s.surface] { if k is .Some(k) { coarse[k] = true } } }
+    for s in materials { if s.picture is .Some(k) { coarse[k] = false } }
+    let rough: Vec<bool> = Vec.filled(kept.len(), false)
+    for s in materials { if s.surface is .Some(k) { rough[k] = coarse[k] } }
+    let (before, after, chip) = (0u64, 0u64, 0u64)
+    for i in 0..kept.len() {
+        before += kept[i].len()
+        let pic = image.decode(kept[i], image.Caps.default())?
+        if kept[i][0] == 137 {
+            let halved = coarse[i] && pic.w > 1024 && pic.h > 1024
+            if halved { pic = half(pic) }
+            while tight && rough[i] && pic.w > 1024 && pic.h > 1024 { pic = half(pic) }
+            let clear = false
+            for k in 0..pic.pixels.len() / 4 { if pic.pixels[k * 4 + 3] != 255 { clear = true } }
+            if halved { kept[i] = image.png_encode(pic)? }
+            if !clear {
+                let small = if !tight { image.jpeg_encode(pic, 92)? } else if coarse[i] && !rough[i] { image.jpeg_encode(pic, 86)? } else { image.jpeg_encode_420(pic, 86)? }
+                if small.len() < kept[i].len() { kept[i] = move small }
+            }
+        }
+        after += kept[i].len()
+        chip += pic.w.to_u64() * pic.h.to_u64() * 16 / 3
+    }
+    text.push("pictures ${before / 1024} kB, now ${after / 1024} kB, and ${chip / 1048576} MB in the graphics memory")
+    m.materials = move materials
+    m.pictures = move kept
+    text
+}
+priv fn once(which: Option<u64>, all: Vec<Vec<u8>>, mut new: Vec<Option<u64>>, mut kept: Vec<Vec<u8>>) -> Option<u64> {
+    let .Some(i) = which else { return .None }
+    if new[i] is .None {
+        for k in 0..kept.len() { if kept[k] == all[i] { new[i] = .Some(k) } }
+        if new[i] is .None {
+            new[i] = .Some(kept.len())
+            kept.push(all[i].clone())
+        }
+    }
+    new[i]
+}
+
+fn half(p: image.Image) -> image.Image {
+    let (w, h, wide) = (p.w.to_u64() / 2, p.h.to_u64() / 2, p.w.to_u64())
+    let out: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for y in 0..h { for x in 0..w { for k in 0u64..4 {
+        let o = (y * 2 * wide + x * 2) * 4 + k
+        out.push(((p.pixels[o].to_u32() + p.pixels[o + 4].to_u32() + p.pixels[o + wide * 4].to_u32() + p.pixels[o + wide * 4 + 4].to_u32() + 2) / 4).to_u8())
+    } } }
+    image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move out }
+}
+
+/// Triangles, kilobytes of the file, and megabytes its pictures take on the graphics chip, unpacked and with their smaller copies.
+pub fn heavy(m: model.Model, bytes: u64) -> [u64; 3] fails { image.Error } {
+    let (triangles, chip) = (0u64, 0u64)
+    for p in m.parts { triangles += p.count / 3 }
+    for file in m.pictures {
+        let pic = image.decode(file, image.Caps.default())?
+        chip += pic.w.to_u64() * pic.h.to_u64() * 16 / 3
+    }
+    [triangles, bytes / 1024, (chip + 524288) / 1048576]
+}
+
+/// Keeps one of all triangles that have the same three corners and look the same way, whatever their paint, and none that has no area. How many went.
+priv fn single(mut p: model.Part) -> u64 {
+    let ids: Map<(u32, u32, u32), u64> = Map.new()
+    let group: Vec<u64> = []
+    for i in 0..p.points.len() / model.POINT {
+        let a = spot(p, i)
+        let key = (a.x.to_bits(), a.y.to_bits(), a.z.to_bits())
+        let id = ids.lookup(key) ?? ids.len()
+        ids.insert(key, id)
+        group.push(id)
+    }
+    let seen: Map<(u64, u64, u64), bool> = Map.new()
+    let keep: Vec<u64> = []
+    for i in 0..p.count / 3 {
+        let c = [group[corner(p, i * 3 + k)] for k in 0u64..3]
+        if c[0] == c[1] || c[1] == c[2] || c[0] == c[2] { continue }
+        // from its least corner on, so that a back side stays one of its own
+        let key = if c[0] < c[1] && c[0] < c[2] { (c[0], c[1], c[2]) } else if c[1] < c[2] { (c[1], c[2], c[0]) } else { (c[2], c[0], c[1]) }
+        if seen.lookup(key) ?? false { continue }
+        seen.insert(key, true)
+        keep.push(i)
+    }
+    let gone = p.count / 3 - keep.len()
+    if gone > 0 { only(mut p, keep) }
+    gone
+}

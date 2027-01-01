@@ -1,0 +1,130 @@
+/// Rings round a neck, an arm or a waist, what is screwed on them, and broken glass standing in them.
+namespace loose
+
+/// Where the ring sits: its middle, half across, half front to back, and how far its front is tipped down.
+@derive(Copy)
+pub struct Seat { pub mid: math.Vec3, pub across: f32, pub deep: f32, pub tip: f32 }
+
+/// a: around, 0 in front, a quarter at his left. out: beyond the ring's middle line. up: along the ring's own axis.
+pub fn Seat.on(s: Seat, a: f32, out: f32, up: f32) -> math.Vec3 {
+    let (sn, cs) = std.f32.sin_cos(a * 2.0 * std.f32.PI)
+    let x = (s.across + out) * sn
+    let z = (s.deep + out) * cs
+    let (st, ct) = std.f32.sin_cos(s.tip)
+    s.mid.add(v3(x, up * ct - z * st, up * st + z * ct))
+}
+
+/// A band whose cross-section is `form`, points of (out, up) once round.
+pub fn band(p: Told, s: Seat, b: Brush, many: u64) -> Piece {
+    let form = p.form
+    let (low, high) = (1.0e9f32, -1.0e9f32)
+    for q in form { low = low.min(q[1]); high = high.max(q[1]) }
+    let at: Vec<math.Vec3> = []
+    let tint: Vec<math.Vec3> = []
+    let tri: Vec<u32> = []
+    // straight runs get points in between, so that colour has somewhere to sit
+    let fine: Vec<[f32; 2]> = []
+    for k in 0..form.len() {
+        let (c, d) = (form[k][0], form[k][1])
+        let (g, h) = (form[(k + 1) % form.len()][0], form[(k + 1) % form.len()][1])
+        for e in 0..6u64 {
+            let t = e.to_f32() / 6.0
+            fine.push([c + (g - c) * t, d + (h - d) * t])
+        }
+    }
+    let n = fine.len().to_u32()
+    for i in 0..many {
+        let a = i.to_f32() / many.to_f32()
+        for k in 0..fine.len() {
+            at.push(s.on(a, fine[k][0], fine[k][1]))
+            tint.push(b.at((high - fine[k][1]) / (high - low).max(0.00001), a))
+        }
+    }
+    for i in 0..many.to_u32() {
+        let j = (i + 1) % many.to_u32()
+        for k in 0..n {
+            let l = (k + 1) % n
+            for q in [i * n + k, j * n + k, i * n + l, i * n + l, j * n + k, j * n + l] { tri.push(q) }
+        }
+    }
+    let made = p.made(move at, move tint, move tri)
+    made.outward()
+    made
+}
+
+/// Height of the broken edge at this place round the seat.
+priv fn edge(marks: Vec<Vec<f32>>, a: f32) -> f32 {
+    for k in 0..marks.len() - 1 {
+        if a >= marks[k][0] && a <= marks[k + 1][0] { return marks[k][1] + (marks[k + 1][1] - marks[k][1]) * (a - marks[k][0]) / (marks[k + 1][0] - marks[k][0]).max(0.00001) }
+    }
+    marks[marks.len() - 1][1]
+}
+
+/// A thin closed wall of glass standing in the ring.
+pub fn shards(p: Told, s: Seat) -> Piece {
+    let glass = three(p.paint.colour)
+    let at: Vec<math.Vec3> = []
+    let tint: Vec<math.Vec3> = []
+    let tri: Vec<u32> = []
+    let many: u64 = 720
+    let rows: u64 = 8
+    for i in 0..many {
+        let a = i.to_f32() / many.to_f32()
+        let high = edge(p.edge, a)
+        for k in 0..rows * 2 {
+            let inner = k >= rows
+            let r = (if inner { rows * 2 - 1 - k } else { k }).to_f32() / (rows - 1).to_f32()
+            let up = high * r
+            // the dome leans in a little as it rises; the broken edge is thinner
+            let out = -up * up * 0.08 / s.across - (if inner { p.thick * (1.0 - 0.5 * r) } else { 0.0 })
+            at.push(s.on(a, out, up))
+            let crack = 0.5 + 0.5 * std.f32.sin(a * 311.0 + up * 180.0) * std.f32.sin(a * 97.0 - up * 140.0)
+            let c = 0.42 + 0.5 * std.f32.pow(r, 5.0) + 0.08 * std.f32.pow(crack, 8.0)
+            tint.push(glass.scale(c))
+        }
+    }
+    let n = (rows * 2).to_u32()
+    for i in 0..many.to_u32() {
+        let j = (i + 1) % many.to_u32()
+        for k in 0..n {
+            let l = (k + 1) % n
+            for q in [i * n + k, j * n + k, i * n + l, i * n + l, j * n + k, j * n + l] { tri.push(q) }
+        }
+    }
+    let made = p.made(move at, move tint, move tri)
+    made.outward()
+    made
+}
+
+/// A knob on the outside of the seat, `out` from its middle line.
+pub fn knob(l: Lump, s: Seat, out: f32) -> Piece {
+    let at: Vec<math.Vec3> = []
+    let tint: Vec<math.Vec3> = []
+    let tri: Vec<u32> = []
+    let (rows, round) = (64u32, 96u32)
+    let q = 2.0 / l.square
+    for i in 0..rows + 1 {
+        let (sp, cp) = std.f32.sin_cos(i.to_f32() / rows.to_f32() * std.f32.PI)
+        for j in 0..round {
+            let (sn, cs) = std.f32.sin_cos(j.to_f32() / round.to_f32() * 2.0 * std.f32.PI)
+            let n = v3(sp * cs, sp * sn, cp)
+            at.push(s.on(l.around + swell(n.x, q) * l.size[0] / (2.0 * std.f32.PI * s.across), out + swell(n.z, q) * l.size[2], l.high + swell(n.y, q) * l.size[1]))
+            let c = 0.75 + 0.35 * n.z + 0.1 * std.f32.sin(n.x * 9.0 + n.y * 13.0)
+            // a slot across the head of a screw
+            tint.push(three(l.colour).scale(if l.slot && n.z > 0.0 && std.f32.abs(n.x - n.y) < 0.2 { c * 0.22 } else { c }))
+        }
+    }
+    for i in 0..rows {
+        for j in 0..round {
+            let k = (j + 1) % round
+            for e in [i * round + j, (i + 1) * round + j, i * round + k, i * round + k, (i + 1) * round + j, (i + 1) * round + k] { tri.push(e) }
+        }
+    }
+    let made = Piece { name: "knob", at: move at, tint: move tint, tri: move tri, rough: 0.45, made_of: "metal" }
+    made.outward()
+    made
+}
+priv fn swell(x: f32, q: f32) -> f32 {
+    let m = std.f32.pow(std.f32.abs(x), q)
+    if x < 0.0 { -m } else { m }
+}

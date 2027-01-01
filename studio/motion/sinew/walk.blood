@@ -1,0 +1,72 @@
+/// A walk, asked for in three words: how fast, which feet when, how long each stands. The rest is the solver's.
+namespace sinew
+
+/// pace: as a share of the speed at which the body would leave the ground (Froude number). A calm giant 0.05, brisk 0.15.
+/// starts: when in the round each foot comes down, 0 to 1, in the order of the soles. stands: how much of the round it stays.
+@derive(Copy)
+pub struct Gait { pub pace: f64 = 0.06, pub starts: [f64; 4] = [0.25, 0.0, 0.75, 0.5], pub stands: [f64; 4] = [0.74, 0.70, 0.74, 0.70], pub lift: f64 = 0.09, pub narrow: f64 = 0.06, pub crouch: f64 = 0.04, pub temper: f64 = 0.8 }
+
+fn whole_part(x: f64) -> f64 { x - std.f64.floor(x) }
+fn low(a: f64, b: f64) -> f64 { if a < b { a } else { b } }
+
+/// Speed in metres a second, and seconds for one round. How often a giant steps is measured on elephants (Genin and others 2010, figure 2):
+/// steps x root of (leg / g) is 0.17 + 0.21 x speed, for legs of 1.68 m.
+pub fn Gait.tempo(g: Gait, b: Beast) -> (f64, f64) {
+    let speed = std.f64.sqrt(g.pace * G * b.hip)
+    let like = std.f64.sqrt(g.pace * G * 1.68)
+    let steps = (0.17 + 0.21 * like) * std.f64.sqrt(G / b.hip)
+    (speed, 2.0 / steps)
+}
+
+pub fn Gait.score(g: Gait, b: Beast, rate: f64) -> Score {
+    let (speed, seconds) = g.tempo(b)
+    let frames = std.f64.round(seconds * rate).to_u64()
+    let way = speed * seconds
+    let treads: Vec<Tread> = []
+    let like: Vec<f64> = []
+    let wants: Vec<Want> = []
+    let head = b.part("head")
+    let rest = b.rest()
+    for t in 0..frames {
+        let now = t.to_f64() / frames.to_f64()
+        for j in 0..b.angles { like.push(rest[j] + (if j == 1 { -g.crouch * b.hip } else if j == 2 { way * now } else { 0.0 })) }
+        for i in 0..b.soles.len() {
+            let o = b.soles[i]
+            let home = b.parts[o.part].rest.add(o.at)
+            let stands = g.stands[o.foot]
+            let u = whole_part(now - g.starts[o.foot] + 1.0)
+            let before = u - 1.0 / frames.to_f64()
+            // the ball of a foot leaves last, the heel first
+            let heel = o.at.z < 0.0
+            let from = if heel { 0.0 } else { 0.03 }
+            let to = if heel { stands * 0.86 } else { stands }
+            let print = v(home.x * (1.0 - g.narrow), 0.0, home.z + way * (now - u + stands * 0.5))
+            if u >= from && u < to {
+                let s = (u - from) / (to - from)
+                treads.push(Tread { down: true, kept: before >= from, load: 0.45 * low(1.0, low(s / 0.16 + 0.02, (1.0 - s) / 0.20)), at: print, sure: 2.0 })
+            } else {
+                let s = if u >= to { (u - to) / (1.0 - to + from) } else { (u + 1.0 - to) / (1.0 - to + from) }
+                treads.push(Tread { clear: g.lift * b.hip * std.f64.sin(std.f64.PI * low(s, 1.0)) * (if heel { 1.2 } else { 1.0 }), even: 6.0, at: print })
+            }
+        }
+        // it looks where it goes
+        wants.push(Want { frame: t, what: 2, part: head, spot: v(0.0, 0.0, 1.0), to: v(0.0, -0.05, 1.0), weight: v(1.5, 0.8, 0.0) })
+    }
+    Score { frames, step: seconds / frames.to_f64(), round: true, way, treads: move treads, wants: move wants, pushes: [], like: move like, fixed: Vec.filled(frames, false), power: Vec.filled(frames, 1.0), taste: Taste { temper: g.temper } }
+}
+
+/// Where the search begins: carried along stiffly, each foot with its share of the weight.
+pub fn Beast.begin(b: Beast, w: Score) -> Take {
+    let f: Vec<f64> = []
+    let ns = b.soles.len()
+    for t in 0..w.frames {
+        let n = 0.0f64
+        for i in 0..ns { if w.treads[t * ns + i].down { n += 1.0 } }
+        for i in 0..ns {
+            f.push(0.0)
+            f.push(if w.treads[t * ns + i].down { 1.0 / n } else { 0.0 })
+            f.push(0.0)
+        }
+    }
+    Take { q: w.like.clone(), f: move f }
+}

@@ -1,0 +1,118 @@
+/// Looks at a move as a strict eye would, on its real skin and every 30th of a second.
+namespace perform
+
+priv const LOOKS: f32 = 30.0
+/// What is let pass: a foot this deep in the ground or this high above it, a hand this deep in the body, in metres (more for legs longer than a human's), and a wrist bent this far, in degrees.
+priv const SINKS: f32 = 0.015
+priv const FLOATS: f32 = 0.025
+priv const THROUGH: f32 = 0.025
+/// Less than this deep nobody turns an arm aside for.
+priv const GRAZES: f32 = 0.01
+priv const BENT: f32 = 15.0
+/// Skin pulled to this many times its length is torn to the eye, and this much of all skin may be.
+priv const PULLED: f32 = 2.0
+priv const TORN: f32 = 0.01
+
+@derive(Copy)
+priv struct Corner { at: math.Vec3, bones: [u64; 4], much: [f32; 4] }
+/// A corner of the model, its triangles by number, and which foot each belongs to.
+pub struct Look { pub root: u64, bulk: moves.Bulk, skin: Vec<Corner>, sides: Vec<(u64, u64, f32)>, feet: Vec<u64>, wrists: [(u64, u64, math.Vec3); 2], big: f32 }
+
+pub fn Look.of(m: model.Model) -> Look fails { moves.Bad } {
+    let f = moves.Frame.of(m, moves.Names {})?
+    let skin: Vec<Corner> = []
+    let sides: Vec<(u64, u64, f32)> = []
+    let feet: Vec<u64> = []
+    let foot = [bone(m, "foot_l")?, bone(m, "foot_r")?]
+    for p in m.parts {
+        if !p.bends { continue }
+        let first = skin.len()
+        for i in 0..p.points.len() / model.POINT {
+            let k = i * model.POINT
+            let c = Corner { at: math.Vec3.new(number(p.points, k), number(p.points, k + 4), number(p.points, k + 8)), bones: [0; 4], much: [0.0; 4] }
+            let stands = 0.0f32
+            for e in 0u64..4 {
+                c.bones[e] = p.points[k + 32 + e].to_u64()
+                c.much[e] = p.points[k + 36 + e].to_f32() / 255.0
+                if f.within(c.bones[e], foot[0]) || f.within(c.bones[e], foot[1]) { stands += c.much[e] }
+            }
+            if stands > 0.5 { feet.push(skin.len()) }
+            skin.push(c)
+        }
+        for t in 0..p.order.len() / 12 {
+            let n: Vec<u64> = [first + std.bytes.load_u32_le(p.order, t * 12 + e * 4).to_u64() for e in 0u64..3]
+            for e in 0u64..3 {
+                let long = skin[n[e]].at.distance(skin[n[(e + 1) % 3]].at)
+                // finer than this nobody sees it
+                if long > 0.004 { sides.push((n[e], n[(e + 1) % 3], long)) }
+            }
+        }
+    }
+    let wrists = [(0u64, 0u64, math.Vec3.X); 2]
+    for i in 0u64..2 {
+        let (fore, hand) = (bone(m, if i == 0 { "lowerarm_l" } else { "lowerarm_r" })?, bone(m, if i == 0 { "hand_l" } else { "hand_r" })?)
+        wrists[i] = (fore, hand, f.at[hand].sub(f.at[fore]).normalize_or_zero())
+    }
+    Look { root: f.up[f.hips], bulk: moves.Bulk.of(m)?, skin, sides, feet, wrists, big: (f.leg / moves.RIG_LEG).max(1.0) }
+}
+priv fn number(b: [u8], at: u64) -> f32 { f32.from_bits(std.bytes.load_u32_le(b, at)) }
+
+/// One line about the move, and whether it may pass. The balls that keep the arms out while it moves are rough, so an arm that is
+/// still in the body by its own skin is turned aside first.
+pub fn Look.at(mut k: Look, m: model.Model, mut p: Played) -> (str, bool) {
+    if k.bulk.deep(m, p.made).0 > GRAZES {
+        let (clear, _) = k.bulk.keep_out(m, p.made)
+        p.made = move clear
+    }
+    let v: view model.Move = p.made
+    let count = (v.seconds * LOOKS).round().max(1.0).to_u64()
+    let now: Vec<model.Stand> = []
+    let at: Vec<math.Mat4> = []
+    let bent: Vec<math.Mat4> = []
+    let (low, high, wrist, torn, when, bends) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32)
+    let where_: Vec<math.Vec3> = Vec.filled(k.skin.len(), math.Vec3.ZERO)
+    for i in 0..count + 1 {
+        let t = v.seconds * i.to_f32() / count.to_f32()
+        now.clear()
+        for b in m.bones { now.push(b.rest) }
+        v.pose(t.min(v.seconds * 0.99999), mut now)
+        m.stand(now, mut at, mut bent)
+        for n in 0..k.skin.len() {
+            let c = k.skin[n]
+            let sum = math.Vec3.ZERO
+            for e in 0u64..4 { if c.much[e] > 0.0 { sum = sum.add(bent[c.bones[e]].transform_point3(c.at).scale(c.much[e])) } }
+            where_[n] = sum
+        }
+        let lowest = 1.0e9f32
+        for n in k.feet { lowest = lowest.min(where_[n].y) }
+        low = low.min(lowest)
+        high = high.max(lowest)
+        let pulled = 0.0f32
+        let whole = 0.0f32
+        for (a, b, long) in k.sides {
+            whole += long
+            if where_[a].distance(where_[b]) > PULLED * long { pulled += long }
+        }
+        if pulled / whole > torn { torn = pulled / whole; when = t }
+        for (fore, hand, way) in k.wrists {
+            let (a, b) = (bent[fore].transform_vector3(way), bent[hand].transform_vector3(way))
+            let off = std.f32.atan2(a.cross(b).length(), a.dot(b)) / DEGREES
+            if off > wrist { wrist = off; bends = t }
+        }
+    }
+    let (deep, then, share) = k.bulk.deep(m, v)
+    let faults: Vec<str> = []
+    if p.fell is .Some(t) { faults.push("falls after $t s") }
+    if low < -SINKS * k.big { faults.push("a foot sinks") }
+    if high > FLOATS * k.big { faults.push("it floats") }
+    if deep > THROUGH * k.big { faults.push("a hand goes through the body") }
+    if wrist > BENT { faults.push("a wrist bends") }
+    if torn > TORN { faults.push("the skin tears") }
+    let walks = if v.loops && p.speed > 0.01 { ", ${hundredths(p.speed)} m/s" } else { "" }
+    let hit = ""
+    for b in p.blows { hit = if b.hard > 0.0 { "$hit, strikes at ${hundredths(b.when)} s with ${m.bones[b.with].name} ${mm(b.high)} mm above the bag's middle and it leaves at ${hundredths(b.leaves)} m/s" } else { "$hit, misses" } }
+    let said = "${v.name}: ${hundredths(v.seconds)} s$walks$hit. Feet ${mm(low)} to ${mm(high)} mm, hands ${mm(deep)} mm deep at ${hundredths(then)} s (over 10 mm for ${(share * 100.0).round()}%), wrists ${wrist.round()} degrees at ${hundredths(bends)} s, skin over $PULLED x: ${hundredths(torn * 100.0)}% at ${hundredths(when)} s. "
+    (if faults.is_empty() { "${said}Good." } else { "${said}NOT GOOD: ${std.text.join(faults, ", ")}." }, faults.is_empty())
+}
+priv fn mm(x: f32) -> f32 { (x * 1000.0).round() }
+priv fn hundredths(x: f32) -> f32 { (x * 100.0).round() / 100.0 }

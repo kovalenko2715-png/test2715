@@ -1,0 +1,314 @@
+/// Puts ready-made feet on a barefooted figure, each in one piece from the shin to the toes. The figure keeps its ankles, the length of its feet and its own shins:
+/// going up, the new skin takes the shape and the paint of the shin it meets, so that nothing shows where they join.
+namespace arms
+
+/// long: from heel to toe, as a share of the height; 0 keeps the figure's own. broad: how much wider than a person's; none: a person's, or thinner under a thinner shin.
+pub struct Tread { pub long: f32 = 0.0, pub broad: Option<f32> = .None }
+
+/// Where a shin's skin lies round its bone: how far out, at each height and on each side.
+const ROWS: u64 = 40
+const ROUND: u64 = 32
+priv struct Shin { out: Vec<f32> }
+priv fn slot(row: u64, turn: i64) -> u64 { let n = ROUND.to_i64(); row * ROUND + (((turn % n) + n) % n).to_u64() }
+priv fn around(q: math.Vec3) -> f32 { (std.f32.atan2(q.z, q.x) / (2.0 * std.f32.PI) + 0.5) * ROUND.to_f32() }
+priv fn Shin.at(s: Shin, t: f32, q: math.Vec3) -> f32 {
+    let y = (t.max(0.0).min(0.999) * (ROWS - 1).to_f32())
+    let row = y.to_u64()
+    let a = around(q) - 0.5
+    let k = a.floor()
+    let (u, v) = (a - k, y - row.to_f32())
+    let i = k.to_i64()
+    let low = s.out[slot(row, i)] * (1.0 - u) + s.out[slot(row, i + 1)] * u
+    let high = s.out[slot(row + 1, i)] * (1.0 - u) + s.out[slot(row + 1, i + 1)] * u
+    low * (1.0 - v) + high * v
+}
+
+priv fn turned(yaw: f32, q: math.Vec3) -> math.Vec3 { let (c, s) = (std.f32.cos(yaw), std.f32.sin(yaw)); math.Vec3.new(q.x * c + q.z * s, q.y, q.z * c - q.x * s) }
+
+/// The same picture twice, side by side, at half its size: bumps and shine of a foot need no more.
+priv fn two(q: image.Image) -> image.Image {
+    let (w, h) = (q.w.to_u64() / 2, q.h.to_u64() / 2)
+    let out: Vec<u8> = Vec.with_capacity(w * h * 8)
+    for y in 0..h { for x in 0..w * 2 { for c in 0u64..4 { out.push(q.pixels[(y * 2 * q.w.to_u64() + x % w * 2) * 4 + c]) } } }
+    image.Image { w: q.w / 2 * 2, h: q.h / 2, pixels: move out }
+}
+
+priv fn smooth(t: f32) -> f32 { let x = t.max(0.0).min(1.0); x * x * (3.0 - 2.0 * x) }
+
+/// The point of the figure's own skin nearest to a spot, for its colour.
+priv struct Near { cells: Map<(i32, i32, i32), Vec<u64>>, wide: f32 }
+priv fn cell(p: math.Vec3, wide: f32) -> (i32, i32, i32) { ((p.x / wide).floor().to_i32(), (p.y / wide).floor().to_i32(), (p.z / wide).floor().to_i32()) }
+priv fn closest(p: math.Vec3, a: math.Vec3, b: math.Vec3, c: math.Vec3) -> math.Vec3 {
+    // shares of the three corners, pressed into the triangle
+    let (u, v, w) = (b.sub(a), c.sub(a), p.sub(a))
+    let (uu, uv, vv, wu, wv) = (u.dot(u), u.dot(v), v.dot(v), w.dot(u), w.dot(v))
+    let d = uu * vv - uv * uv
+    if d <= 1.0e-14 { return math.Vec3.new(1.0, 0.0, 0.0) }
+    let s = ((vv * wu - uv * wv) / d).max(0.0)
+    let t = ((uu * wv - uv * wu) / d).max(0.0)
+    let k = (s + t).max(1.0)
+    math.Vec3.new(1.0 - (s + t) / k, s / k, t / k)
+}
+
+/// From heel to toe, as the figure has it.
+priv fn reach(m: model.Model, body: model.Part, mine: Stood, side: str) -> f32 fails { Wrong } {
+    let joint = mine.at[there(m, "foot$side")?]
+    let sign: f32 = if joint.x >= 0.0 { 1.0 } else { -1.0 }
+    let (heel, toe) = (1.0e9f32, -1.0e9f32)
+    for i in 0..body.points.len() / model.POINT {
+        let p = spot(body, i)
+        if p.y < joint.y && p.x * sign > 0.0 { heel = heel.min(p.z); toe = toe.max(p.z) }
+    }
+    if toe <= heel { fail Wrong { why: "no foot to be found on side $side" } }
+    toe - heel
+}
+
+pub fn footed(mut m: model.Model, foot: model.Model, w: Tread) -> Told fails { Wrong, image.Error } {
+    let text = ""
+    let which = m.parts.find_index { p => p.name == "body" } ?? 0
+    let body = m.parts[which].clone()
+    let paint = image.decode(m.pictures[m.materials[body.material].picture ?? fail Wrong { why: "its body has no paint" }], image.Caps.default())?
+    let look = image.decode(foot.pictures[foot.materials[0].picture ?? 0], image.Caps.default())?
+    let mine = Stood.of(m)
+    let theirs = Stood.of(foot)
+    let from = foot.parts[0].clone()
+    let n = from.points.len() / model.POINT
+    let tall = body.high.y - body.low.y
+    let floor = body.low.y
+    let their_floor = from.low.y
+    let (a, k) = (theirs.at[there(foot, "foot_l")?], theirs.at[there(foot, "calf_l")?])
+    // the calf reaches farther back than the heel, so only what lies below the ankle counts
+    let (heel, toe) = (1.0e9f32, -1.0e9f32)
+    for i in 0..n { let p = spot(from, i); if p.y < a.y { heel = heel.min(p.z); toe = toe.max(p.z) } }
+    let their_long = toe - heel
+    let piece = model.Part { name: "feet", points: [], order: [], count: 0, material: m.materials.len(), bends: true, on: .None, lies: math.Mat4.IDENTITY, low: math.Vec3.ZERO, high: math.Vec3.ZERO }
+    let gone: Vec<bool> = Vec.filled(body.count / 3, false)
+    // a sheet for each foot, side by side: their paint isn't the same
+    let (lw, lh) = (look.w.to_u64(), look.h.to_u64())
+    let dots: Vec<u8> = Vec.filled(lw * 2 * lh * 4, 255u8)
+    let plain_skin = middle_colour([seen(look, from, i) for i in 0..n])
+    // both feet as long as the longer drawn one: on the small body sheet a foot comes out too short before it comes out too long
+    let drawn = [reach(m, body, mine, "_l")?, reach(m, body, mine, "_r")?]
+    let long = if w.long > 0.0 { w.long * tall } else { drawn[0].max(drawn[1]).max(0.12 * tall).min(0.17 * tall) }
+    let size = long / their_long
+    for s in 0u64..2 {
+        let side: view str = SIDES[s]
+        let sign: f32 = if s == 0 { 1.0 } else { -1.0 }
+        let (calf, ankle, ball) = (there(m, "calf$side")?, there(m, "foot$side")?, there(m, "ball$side")?)
+        let (knee, joint) = (mine.at[calf], mine.at[ankle])
+        let own: Vec<bool> = [b.name == "calf$side" || b.name == "foot$side" || b.name.starts_with("ball") && b.name.ends_with(side) || b.name.starts_with("calf_twist") && b.name.ends_with(side) for b in m.bones]
+        let way = knee.sub(joint)
+        // its own shin and foot
+        let is_leg: Vec<bool> = Vec.filled(body.points.len() / model.POINT, false)
+        let legs: Vec<u64> = []
+        for i in 0..is_leg.len() {
+            let o = Owner.of(body, i)
+            let much = 0.0f32
+            for j in 0u64..4 { if own[o.bones[j]] { much += o.much[j] } }
+            let p = spot(body, i)
+            if much < 0.6 || p.y > knee.y { continue }
+            is_leg[i] = true
+            legs.push(i)
+        }
+        if legs.len() < 60 || way.y < 0.05 * tall { fail Wrong { why: "no foot to be found on side $side" } }
+        // where the new skin begins: a third up the shin
+        let cut = 0.34f32
+        let shin = Shin { out: Vec.filled(ROWS * ROUND, 0.0f32) }
+        let many: Vec<f32> = Vec.filled(ROWS * ROUND, 0.0f32)
+        for t in 0..body.count / 3 {
+            let c = [corner(body, t * 3), corner(body, t * 3 + 1), corner(body, t * 3 + 2)]
+            if !(is_leg[c[0]] && is_leg[c[1]] && is_leg[c[2]]) { continue }
+            let q = [spot(body, i) for i in c]
+            for u in 0u64..7 { for v in 0u64..(7 - u) {
+                let (x, y) = (u.to_f32() / 6.0, v.to_f32() / 6.0)
+                let p = q[0].scale(1.0 - x - y).add(q[1].scale(x)).add(q[2].scale(y))
+                let h = (p.y - joint.y) / way.y
+                if h < 0.0 || h > 1.0 { continue }
+                let off = p.sub(joint.add(way.scale(h)))
+                off.y = 0.0
+                let at = slot((h * (ROWS - 1).to_f32() + 0.5).to_u64(), around(off).to_i64())
+                shin.out[at] += off.length()
+                many[at] += 1.0
+            } }
+        }
+        for i in 0..many.len() { if many[i] > 0.0 { shin.out[i] = shin.out[i] / many[i] } }
+        // what no triangle touched takes its neighbour's
+        for _ in 0u64..ROUND { for row in 0..ROWS { for t in 0..ROUND {
+            let at = row * ROUND + t
+            if many[at] > 0.0 { continue }
+            let sum = 0.0f32
+            let with = 0.0f32
+            for q in [slot(row, t.to_i64() - 1), slot(row, t.to_i64() + 1), if row > 0 { at - ROUND } else { at }, if row + 1 < ROWS { at + ROUND } else { at }] { if many[q] > 0.0 { sum += shin.out[q]; with += 1.0 } }
+            if with > 0.0 { shin.out[at] = sum / with; many[at] = 1.0 }
+        } } }
+        // how thick the shin is, beside a person's of this size
+        let (its_round, their_round, r) = (0.0f32, 0.0f32, 0.0f32)
+        for i in 0..n {
+            let p = spot(from, i)
+            let h = (p.y - a.y) / (k.y - a.y)
+            if h < cut - 0.12 || h > cut + 0.12 { continue }
+            let off = p.sub(a.add(k.sub(a).scale(h)))
+            off.y = 0.0
+            their_round += off.length() * size
+            its_round += shin.at(h, off)
+            r += 1.0
+        }
+        let girth = if r > 0.0 && their_round > 0.0 { its_round / their_round } else { 1.0 }
+        let broad = w.broad ?? girth.max(0.72).min(1.0)
+        // the toes keep pointing where they did
+        let points_to = mine.at[ball].sub(joint)
+        let yaw = std.f32.atan2(points_to.x, points_to.z).max(-0.25).min(0.25)
+        let down = (joint.y - floor) / (a.y - their_floor)
+        let to_mine: Vec<u64> = [m.bone(if s == 1 && b.name.ends_with("_l") { "${b.name[0..b.name.len() - 2]}_r" } else { b.name.clone() }) ?? 0 for b in foot.bones]
+        // bones: only the ball moves, the ankle stays, and every turn with it
+        let place = mine.at.clone()
+        for i in 0..m.bones.len() {
+            if !(m.bones[i].name.starts_with("ball") && m.bones[i].name.ends_with(side)) { continue }
+            let d = theirs.at[there(foot, m.bones[i].name)?].sub(theirs.at[there(foot, "foot$side")?])
+            place[i] = joint.add(turned(yaw, math.Vec3.new(d.x * size * broad, d.y * down, d.z * size)))
+            let up = m.bones[i].up ?? 0
+            m.bones[i].rest = model.Stand { turn: m.bones[i].rest.turn, at: mine.turn[up].conjugate().mul_vec3(place[i].sub(place[up])) }
+            m.bones[i].undo = math.Mat4.from_rotation_translation(mine.turn[i], place[i]).try_inverse() ?? math.Mat4.IDENTITY
+        }
+        for t in 0..body.count / 3 {
+            let c = [corner(body, t * 3), corner(body, t * 3 + 1), corner(body, t * 3 + 2)]
+            if !(is_leg[c[0]] && is_leg[c[1]] && is_leg[c[2]]) { continue }
+            gone[t] = (spot(body, c[0]).y - joint.y) / way.y < cut && (spot(body, c[1]).y - joint.y) / way.y < cut && (spot(body, c[2]).y - joint.y) / way.y < cut
+        }
+        // the skin
+        let first = piece.points.len() / model.POINT
+        let kept: Vec<Option<u32>> = []
+        let set: Vec<math.Vec3> = []
+        let high: Vec<f32> = []
+        let count = 0u32
+        for i in 0..n {
+            let p = spot(from, i)
+            let h = (p.y - a.y) / (k.y - a.y)
+            let to = math.Vec3.ZERO
+            if h <= 0.0 {
+                to = joint.add(turned(yaw, math.Vec3.new((p.x - a.x) * sign * size * broad, (p.y - a.y) * down, (p.z - a.z) * size)))
+            } else {
+                let off = p.sub(a.add(k.sub(a).scale(h)))
+                off.y = 0.0
+                let q = turned(yaw, math.Vec3.new(off.x * sign, 0.0, off.z)).scale(size)
+                let as_mine = shin.at(h, q)
+                // just inside the shin where both lie on one another
+                let hid = 1.0 - 0.025 * smooth((h - cut + 0.03) / 0.03)
+                let t = smooth((h - 0.06) / (cut - 0.1))
+                let far = q.length() * (broad + (girth - broad) * t)
+                to = joint.add(way.scale(h)).add(q.normalize_or_zero().scale((far * (1.0 - t) + as_mine * t) * hid))
+            }
+            set.push(to)
+            high.push(h)
+            if h > cut + 0.1 { kept.push(.None); continue }
+            kept.push(.Some(count))
+            count += 1
+            let o = Owner.of(from, i)
+            for b in 0u64..4 { o.bones[b] = to_mine[o.bones[b]] }
+            let blend = smooth((h - 0.1) / (cut - 0.1))
+            if blend > 0.0 {
+                let (best, least) = (0u64, 1.0e9f32)
+                for j in legs { let d = spot(body, j).distance(to); if d < least { least = d; best = j } }
+                o = o.with(Owner.of(body, best), blend)
+            }
+            let base = piece.points.len()
+            for b in from.points[i * model.POINT..(i + 1) * model.POINT] { piece.points.push(b) }
+            for (at, v) in [(0u64, to.x), (4, to.y), (8, to.z), (24, (number(from.points, i * model.POINT + 24) + s.to_f32()) * 0.5)] { put(mut piece.points, base + at, v) }
+            let left = 255u64
+            for b in 1u64..4 {
+                let v = (o.much[b] * 255.0).to_u64()
+                left -= v
+                piece.points[base + 36 + b] = v.to_u8()
+            }
+            piece.points[base + 36] = left.to_u8()
+            for b in 0u64..4 { piece.points[base + 32 + b] = o.bones[b].to_u8() }
+        }
+        for t in 0..from.count / 3 {
+            let (x, y, z) = (kept[corner(from, t * 3)], kept[corner(from, t * 3 + 1)], kept[corner(from, t * 3 + 2)])
+            if x is .Some(x) && y is .Some(y) && z is .Some(z) {
+                for v in if s == 0 { [x, y, z] } else { [x, z, y] } { piece.order.push_u32_le(first.to_u32() + v) }
+                piece.count += 3
+            }
+        }
+        // the paint: the foot in the colour of its shins, the shin with their own paint
+        let near = Near { cells: Map.new(), wide: 0.012 * tall }
+        let bare: Vec<math.Vec3> = []
+        for i in legs { let h = (spot(body, i).y - joint.y) / way.y; if h > 0.1 && h < 0.8 { bare.push(seen(paint, body, i)) } }
+        for t in 0..body.count / 3 {
+            let c = [corner(body, t * 3), corner(body, t * 3 + 1), corner(body, t * 3 + 2)]
+            if !(is_leg[c[0]] && is_leg[c[1]] && is_leg[c[2]]) { continue }
+            let q = [spot(body, i) for i in c]
+            if (q[0].y - joint.y) / way.y > cut + 0.2 { continue }
+            let (lo, hi) = (cell(q[0].min(q[1]).min(q[2]), near.wide), cell(q[0].max(q[1]).max(q[2]), near.wide))
+            for x in lo.0..hi.0 + 1 { for y in lo.1..hi.1 + 1 { for z in lo.2..hi.2 + 1 {
+                let all = near.cells.lookup((x, y, z)) ?? Vec<u64>.new()
+                all.push(t)
+                near.cells.insert((x, y, z), move all)
+            } } }
+        }
+        let by = middle_colour(bare).div(plain_skin)
+        for i in 0..lw * lh {
+            let to = ((i / lw) * lw * 2 + s * lw + i % lw) * 4
+            for c in 0u64..3 { dots[to + c] = byte_of(light_of(look.pixels[i * 4 + c]) * (if c == 0 { by.x } else if c == 1 { by.y } else { by.z })) }
+        }
+        for t in 0..from.count / 3 {
+            let c = [corner(from, t * 3), corner(from, t * 3 + 1), corner(from, t * 3 + 2)]
+            if high[c[0]].max(high[c[1]]).max(high[c[2]]) < 0.04 { continue }
+            let q = [math.Vec3.new(number(from.points, i * model.POINT + 24) * lw.to_f32(), number(from.points, i * model.POINT + 28) * lh.to_f32(), 0.0) for i in c]
+            let (lo, hi) = (q[0].min(q[1]).min(q[2]), q[0].max(q[1]).max(q[2]))
+            for y in (lo.y - 2.0).max(0.0).to_u64()..std.num.min((hi.y + 3.0).to_u64(), lh) { for x in (lo.x - 2.0).max(0.0).to_u64()..std.num.min((hi.x + 3.0).to_u64(), lw) {
+                let dot = math.Vec3.new(x.to_f32() + 0.5, y.to_f32() + 0.5, 0.0)
+                let e = closest(dot, q[0], q[1], q[2])
+                // two dots past its edge too, so that no seam of the sheet shows
+                if q[0].scale(e.x).add(q[1].scale(e.y)).add(q[2].scale(e.z)).distance(dot) > 2.0 { continue }
+                let h = high[c[0]] * e.x + high[c[1]] * e.y + high[c[2]] * e.z
+                let much = smooth((h - 0.04) / (cut - 0.14))
+                if much <= 0.0 { continue }
+                let at = set[c[0]].scale(e.x).add(set[c[1]].scale(e.y)).add(set[c[2]].scale(e.z))
+                let (home, least, colour) = (cell(at, near.wide), 1.0e9f32, math.Vec3.ZERO)
+                for i in -1i32..2 { for j in -1i32..2 { for l in -1i32..2 {
+                    if near.cells.lookup((home.0 + i, home.1 + j, home.2 + l)) is .Some(all) { for v in all {
+                        let g = [corner(body, v * 3), corner(body, v * 3 + 1), corner(body, v * 3 + 2)]
+                        let f = closest(at, spot(body, g[0]), spot(body, g[1]), spot(body, g[2]))
+                        let d = spot(body, g[0]).scale(f.x).add(spot(body, g[1]).scale(f.y)).add(spot(body, g[2]).scale(f.z)).distance(at)
+                        if d < least {
+                            least = d
+                            let (u, r) = (number(body.points, g[0] * model.POINT + 24) * f.x + number(body.points, g[1] * model.POINT + 24) * f.y + number(body.points, g[2] * model.POINT + 24) * f.z, number(body.points, g[0] * model.POINT + 28) * f.x + number(body.points, g[1] * model.POINT + 28) * f.y + number(body.points, g[2] * model.POINT + 28) * f.z)
+                            let spot_at = (std.num.min((r.max(0.0) * paint.h.to_f32()).to_u64(), paint.h.to_u64() - 1) * paint.w.to_u64() + std.num.min((u.max(0.0) * paint.w.to_f32()).to_u64(), paint.w.to_u64() - 1)) * 4
+                            colour = math.Vec3.new(light_of(paint.pixels[spot_at]), light_of(paint.pixels[spot_at + 1]), light_of(paint.pixels[spot_at + 2]))
+                        }
+                    } }
+                } } }
+                if least > 1.0e8 { continue }
+                let spot_at = (y * lw + x) * 4
+                let was = math.Vec3.new(light_of(look.pixels[spot_at]) * by.x, light_of(look.pixels[spot_at + 1]) * by.y, light_of(look.pixels[spot_at + 2]) * by.z)
+                let now = was.scale(1.0 - much).add(colour.scale(much))
+                let to = (y * lw * 2 + s * lw + x) * 4
+                dots[to] = byte_of(now.x)
+                dots[to + 1] = byte_of(now.y)
+                dots[to + 2] = byte_of(now.z)
+            } }
+        }
+        text.push("foot$side: ${tenth(long / tall * 100.0)} % of the height, drawn ${tenth(drawn[s] / tall * 100.0)} %; ${tenth(broad)} times a usual width, shin ${tenth(girth)} times a usual girth\n")
+    }
+    faced(mut piece)
+    measured(mut piece)
+    let keep = [t for t in 0..gone.len() if !gone[t]]
+    text.push("${gone.len() - keep.len()} triangles of its own feet gone, ${piece.count / 3} ready-made ones in their place\n")
+    only(mut body, keep)
+    m.parts[which] = move body
+    let own = foot.materials[0].clone()
+    own.name = "feet"
+    let start = m.pictures.len()
+    let bumps = two(image.decode(foot.pictures[own.normal ?? 0], image.Caps.default())?)
+    let rough = two(image.decode(foot.pictures[own.surface ?? 0], image.Caps.default())?)
+    m.pictures.push(image.jpeg_encode(image.Image { w: look.w * 2, h: look.h, pixels: move dots }, 93)?)
+    m.pictures.push(image.jpeg_encode(bumps, 92)?)
+    m.pictures.push(image.jpeg_encode_420(rough, 85)?)
+    own.picture = .Some(start)
+    own.normal = .Some(start + 1)
+    own.surface = .Some(start + 2)
+    m.materials.push(move own)
+    m.parts.push(move piece)
+    Told { text }
+}

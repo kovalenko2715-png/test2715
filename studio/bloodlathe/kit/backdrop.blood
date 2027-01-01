@@ -1,0 +1,57 @@
+/// What a drawing stands on. Blue as a rule, orange or green for a creature that is blue or violet itself: the picture's own upper and lower edge say which.
+namespace kit
+
+/// The colour of the backdrop, 0 to 255, and whether it is the usual blue.
+@derive(Copy)
+pub struct Backdrop { pub hue: math.Vec3, pub blue: bool }
+
+priv fn told_at(p: image.Image, k: u64) -> math.Vec3 { math.Vec3.new(p.pixels[k * 4].to_f32(), p.pixels[k * 4 + 1].to_f32(), p.pixels[k * 4 + 2].to_f32()) }
+priv fn is_blue(c: math.Vec3) -> bool { c.z > 110.0 && c.z > 1.35 * c.x.max(c.y) }
+/// Its colour without the grey in it.
+priv fn vivid(c: math.Vec3) -> math.Vec3 { c.sub(math.Vec3.splat(c.x.min(c.y).min(c.z))) }
+
+/// The middle colour of the topmost and lowest rows: no figure reaches those, save for a tip.
+pub fn Backdrop.of(p: image.Image) -> Backdrop {
+    let (w, h) = (p.w.to_u64(), p.h.to_u64())
+    let many: Vec<u64> = Vec.filled(768, 0)
+    let (all, blue) = (0u64, 0u64)
+    for y in 0..h {
+        if y >= 4 && y + 4 < h { continue }
+        for x in 0..w {
+            let k = y * w + x
+            for c in 0u64..3 { many[c * 256 + p.pixels[k * 4 + c].to_u64()] += 1 }
+            if is_blue(told_at(p, k)) { blue += 1 }
+            all += 1
+        }
+    }
+    let mid = [0.0f32; 3]
+    for c in 0u64..3 {
+        let (sum, v) = (0u64, 0u64)
+        while v < 255 && (sum + many[c * 256 + v]) * 2 < all { sum += many[c * 256 + v]; v += 1 }
+        mid[c] = v.to_f32()
+    }
+    Backdrop { hue: math.Vec3.new(mid[0], mid[1], mid[2]), blue: blue * 2 > all }
+}
+
+/// Is dot k backdrop? It may be a little lighter or darker than most of it, but has to have its hue, and nearly as much of it.
+pub fn Backdrop.at(b: Backdrop, p: image.Image, k: u64) -> bool {
+    let c = told_at(p, k)
+    if b.blue { return is_blue(c) }
+    let (own, all) = (vivid(c), vivid(b.hue))
+    let (light, most) = (c.x.max(c.y).max(c.z), b.hue.x.max(b.hue.y).max(b.hue.z))
+    // a grey one has no hue to go by
+    if all.length() < 0.3 * most { return c.sub(b.hue).length() < 40.0 }
+    light > 0.55 * most && own.length() / light.max(1.0) > 0.62 * all.length() / most && own.dot(all) > 0.96 * own.length() * all.length()
+}
+
+/// A dot of the figure that is half backdrop, as those at its rim are.
+pub fn Backdrop.rim(b: Backdrop, p: image.Image, k: u64) -> bool {
+    if b.blue { return p.pixels[k * 4 + 2] > p.pixels[k * 4] }
+    let (w, h) = (p.w.to_u64(), p.h.to_u64())
+    let (x, y) = (k % w, k / w)
+    for q in 0u64..25 {
+        let (i, j) = (x + q % 5, y + q / 5)
+        if i >= 2 && j >= 2 && i < w + 2 && j < h + 2 && b.at(p, (j - 2) * w + i - 2) { return true }
+    }
+    false
+}

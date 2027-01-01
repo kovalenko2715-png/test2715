@@ -1,0 +1,184 @@
+/// Standing push recovery. Positions are relative to the initial stance. The pendulum is that of a level floor; the feet find the real ground.
+namespace moves
+
+pub struct Balance {
+    pub centre: math.Vec3 = math.Vec3.ZERO
+    pub speed: math.Vec3 = math.Vec3.ZERO
+    pub feet: [math.Vec3; 2]
+    pub steps: u64 = 0
+    pub fallen: bool = false
+    leg: f32
+    omega: f32
+    remaining: f32 = 0.0
+    swing: u64 = 0
+    elapsed: f32 = 0.0
+    duration: f32 = 0.0
+    transfer: f32 = 0.0
+    from: math.Vec3 = math.Vec3.ZERO
+    to: math.Vec3 = math.Vec3.ZERO
+    pressure: math.Vec3 = math.Vec3.ZERO
+    shock: math.Vec3 = math.Vec3.ZERO
+    roll: Spring = Spring {}
+    pitch: Spring = Spring {}
+    arms: Spring = Spring {}
+    elbows: Spring = Spring {}
+    /// how high the ground is under each foot and under the hips
+    under: [f32; 3] = [0.0, 0.0, 0.0]
+}
+
+/// Tell it the ground: its height at x and z, relative to the stance. Support is lost where a foot finds none within half a leg.
+pub fn Balance.on(mut b: Balance, ground: (f32, f32) -> f32) {
+    b.under = [ground(b.feet[0].x, b.feet[0].z), ground(b.feet[1].x, b.feet[1].z), ground(b.centre.x, b.centre.z)]
+    for i in 0u64..2 { if !(b.stepping() && b.swing == i) && (b.under[i] - b.under[2]).abs() > 0.5 * b.leg { b.fallen = true } }
+}
+
+pub fn Balance.new(f: Frame) -> Balance {
+    let left = math.Vec3.X.scale(0.145 * f.leg)
+    Balance { feet: [left, left.scale(-1.0)], leg: f.leg, omega: (PULL / f.at[f.hips].y).sqrt() }
+}
+
+/// Projected stopping point of a linear inverted pendulum, in metres.
+pub fn Balance.capture_point(b: Balance) -> math.Vec3 { b.centre.add(b.speed.scale(1.0 / b.omega)) }
+pub fn Balance.stepping(b: Balance) -> bool { b.duration > 0.0 }
+
+/// Change of horizontal velocity in m/s. A second shove adds to the first.
+pub fn Balance.push(mut b: Balance, change: math.Vec3) {
+    if b.fallen { return }
+    b.transfer = 0.0
+    let v = level(change)
+    b.speed = b.speed.add(v)
+    b.shock = b.shock.add(v)
+}
+
+/// The feet have to find `push` within `dt`, in m/s for the whole body: what swinging and stopping an arm takes, for one. They do it by leaning on
+/// one edge of the stance. What is past the edge moves the body the other way.
+pub fn Balance.brace(mut b: Balance, push: math.Vec3, dt: f32) {
+    let rest = b.support(level(b.centre))
+    let far = level(push).scale(1.0 / (dt * b.omega * b.omega))
+    let short = b.support(rest.sub(far)).sub(rest.sub(far)).scale(-dt * b.omega * b.omega)
+    if short.length() > 1.0e-6 { b.push(short) }
+}
+
+// Approximate the sole by a disc. With both feet down pressure can also
+// travel along the segment between them.
+priv fn Balance.support(b: Balance, point: math.Vec3) -> math.Vec3 {
+    let a = level(b.feet[1 - b.swing])
+    let span = level(b.feet[b.swing]).sub(a)
+    let u = if b.stepping() { 0.0f32 } else { (point.sub(a).dot(span) / span.dot(span).max(0.0001)).max(0.0).min(1.0) }
+    let nearest = a.add(span.scale(u))
+    let gap = point.sub(nearest)
+    nearest.add(gap.normalize_or_zero().scale(gap.length().min(0.115 * b.leg)))
+}
+
+priv fn Balance.tick(mut b: Balance, dt: f32, stiffness: f32) {
+    let xi = b.capture_point()
+    let mid = level(b.feet[0].lerp(b.feet[1], 0.5))
+    let offset = xi.sub(mid)
+    if b.transfer > 0.0 {
+        b.transfer = (b.transfer - dt).max(0.0)
+        if b.transfer == 0.0 {
+            // Gather the trailing foot. Solve the same pendulum backwards
+            // for the pressure needed to finish over the new stance.
+            let lead = b.feet[b.swing]
+            b.swing = 1 - b.swing
+            b.from = b.feet[b.swing]
+            b.to = lead.add(math.Vec3.X.scale((if b.swing == 0 { 0.29f32 } else { -0.29f32 }) * b.leg))
+            b.duration = 0.27 * (b.leg / RIG_LEG).sqrt()
+            b.elapsed = 0.0
+            let target = lead.lerp(b.to, 0.5)
+            let gain = std.f32.exp(b.omega * b.duration)
+            b.pressure = b.support(xi.add(xi.sub(target).scale(1.0 / (gain - 1.0))))
+        }
+    }
+    if !b.stepping() && xi.distance(b.support(xi)) > 0.0001 {
+        // Lift the foot on the side of the shove. Predict where the unstable
+        // point will be at touchdown with pressure under the other foot.
+        b.swing = if offset.x >= 0.0 { 0u64 } else { 1u64 }
+        b.from = b.feet[b.swing]
+        b.duration = (0.25 - 0.08 * stiffness) * (b.leg / RIG_LEG).sqrt()
+        b.elapsed = 0.0
+        b.pressure = b.support(xi)
+        let land = b.pressure.add(xi.sub(b.pressure).scale(std.f32.exp(b.omega * b.duration)))
+        let other = b.feet[1 - b.swing]
+        let stride = land.sub(other)
+        b.to = other.add(stride.normalize_or_zero().scale((stride.length() + 0.045 * b.leg).min(0.95 * b.leg)))
+    }
+    // Exact constant-pressure pendulum update. When both feet are down
+    // move pressure past the capture point to bring it back to centre.
+    let p = if b.stepping() { b.pressure } else if b.transfer > 0.0 { xi } else { b.support(xi.add(offset.scale(1.6))) }
+    let growth = std.f32.exp(b.omega * dt)
+    let ahead = xi.sub(p).scale(growth)
+    let behind = b.centre.sub(p).sub(b.speed.scale(1.0 / b.omega)).scale(1.0 / growth)
+    b.centre = p.add(ahead.add(behind).scale(0.5))
+    b.speed = ahead.sub(behind).scale(0.5 * b.omega)
+    if b.stepping() {
+        b.elapsed += dt
+        let u = (b.elapsed / b.duration).min(1.0)
+        let foot = b.from.lerp(b.to, soft(0.0, 1.0, u))
+        // Leave and meet the ground with zero vertical velocity.
+        let arc = 4.0 * u * (1.0 - u)
+        foot.y = 0.12 * b.leg * arc * arc
+        b.feet[b.swing] = foot
+        if u >= 1.0 {
+            b.duration = 0.0
+            b.steps += 1
+            let at = b.capture_point()
+            b.fallen = at.distance(b.support(at)) > 0.0001
+            if !b.fallen && b.feet[0].distance(b.feet[1]) > 0.5 * b.leg && at.distance(b.to) < 0.115 * b.leg {
+                b.transfer = 0.16
+            }
+        }
+    }
+    let reach = b.centre.distance(b.feet[1 - b.swing])
+    if b.stepping() && reach > 0.76 * b.leg { b.fallen = true }
+    // Momentum changes on impact. The spine and arms take time to absorb it.
+    let hit = b.shock.scale(1.0 - std.f32.exp(-28.0 * dt))
+    b.shock = b.shock.sub(hit)
+    b.roll.fast -= hit.x * 8.0
+    b.pitch.fast += hit.z * 8.0
+    b.arms.fast += hit.length() * 6.0
+    let lean = b.speed.scale(-0.24 / b.leg)
+    let _ = b.roll.swing(-lean.x, 13.0, 0.65, dt)
+    let _ = b.pitch.swing(lean.z, 13.0, 0.65, dt)
+    let effort = (offset.length() / b.leg * 2.8).min(1.0)
+    let _ = b.arms.swing(effort, 10.0, 0.5, dt)
+    let _ = b.elbows.to(b.arms.is, 24.0, dt)
+}
+
+/// A block in its way, in the space of the stance. The foot that swings against it stays there: true if it can't catch the body from there. A tall one holds the body up instead.
+fn Balance.meets(mut b: Balance, k: Block) -> bool {
+    let tall = k.top() > 0.55 * PULL / (b.omega * b.omega)
+    if tall {
+        let out = k.aside(b.centre, 0.16 * b.leg)
+        let far = out.length()
+        if far > 0.0 {
+            let way = out.scale(1.0 / far)
+            b.centre = b.centre.add(out)
+            b.speed = b.speed.sub(way.scale(b.speed.dot(way).min(0.0)))
+        }
+    }
+    if !b.stepping() { return false }
+    let foot = b.feet[b.swing]
+    let way = level(b.to.sub(b.from))
+    // from the ankle to the heel, or to the toes
+    let out = k.aside(foot, (if way.z > 0.5 * way.length() { 0.26f32 } else { 0.13 }) * b.leg)
+    if foot.y >= k.top() || out.dot(way) >= 0.0 { return false }
+    // back to where it still had room, but no further than it came from
+    let back = level(b.from.sub(foot))
+    b.feet[b.swing] = level(foot).add(back.scale((out.length() / back.length().max(0.0001)).min(1.0)))
+    b.duration = 0.0
+    b.steps += 1
+    let at = b.capture_point()
+    b.fallen = !tall && at.distance(b.support(at)) > 0.0001
+    b.fallen
+}
+
+/// Returns the time left to simulate as a ragdoll if support was lost.
+pub fn Balance.step(mut b: Balance, dt: f32, stiffness: f32) -> f32 {
+    b.remaining += dt
+    while b.remaining >= TICK && !b.fallen {
+        b.tick(TICK, stiffness)
+        b.remaining -= TICK
+    }
+    if b.fallen { b.remaining } else { 0.0 }
+}

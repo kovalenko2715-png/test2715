@@ -1,0 +1,162 @@
+/// Every ready-made move for a human, out of library/parts/humanoid/humanoid.moves, on any body that stands on that rig: library/parts/humanoid/rig.json.
+namespace moves
+
+/// The body the human moves were made on.
+pub const MANNEQUINS: [str; 1] = ["library/parts/humanoid/mannequin-m.glb"]
+/// The 84 moves of the free editions.
+pub const HUMAN_MOVES: str = "library/parts/humanoid/humanoid.moves"
+
+// Sum of the two leg segments in mannequin-m.glb, in metres.
+pub const RIG_LEG: f32 = 0.82979
+
+pub struct Library {
+    /// what they are sorted under
+    pub kinds: Vec<str>
+    pub all: Vec<Ready>
+    /// the body at rest: a move only says what differs from it
+    rest: Vec<model.Stand>
+}
+pub struct Ready {
+    pub act: model.Move
+    pub kind: u64
+    /// how far the whole body goes and turns meanwhile, as places and turns of the bone "root"; the move itself stays on the spot
+    pub goes: model.Track
+}
+
+pub fn Names.rig() -> Names {
+    Names {
+        hips: "pelvis", spine: "spine_01", chest: "spine_03", neck: "neck_01", head: "Head",
+        thigh: ["thigh_l", "thigh_r"], shin: ["calf_l", "calf_r"], foot: ["foot_l", "foot_r"], toes: ["ball_l", "ball_r"],
+        arm: ["upperarm_l", "upperarm_r"], fore: ["lowerarm_l", "lowerarm_r"], hand: ["hand_l", "hand_r"],
+    }
+}
+
+priv struct Reader { at: u64 }
+priv fn Reader.byte(mut r: Reader, f: [u8]) -> u64 {
+    r.at += 1
+    f[r.at - 1].to_u64()
+}
+priv fn Reader.two(mut r: Reader, f: [u8]) -> u64 {
+    r.at += 2
+    std.bytes.load_u16_le(f, r.at - 2).to_u64()
+}
+priv fn Reader.real(mut r: Reader, f: [u8]) -> f32 {
+    r.at += 4
+    std.f32.from_bits(std.bytes.load_u32_le(f, r.at - 4))
+}
+priv fn Reader.triple(mut r: Reader, f: [u8]) -> math.Vec3 {
+    let (x, y, z) = (r.real(f), r.real(f), r.real(f))
+    math.Vec3.new(x, y, z)
+}
+priv fn Reader.small(mut r: Reader, f: [u8]) -> f32 {
+    let v = r.two(f).to_i32()
+    (if v > 32767 { v - 65536 } else { v }).to_f32() / 32767.0
+}
+priv fn Reader.word(mut r: Reader, f: [u8]) -> str {
+    let n = r.byte(f)
+    r.at += n
+    std.text.from_utf8_lossy(f[r.at - n..r.at])
+}
+/// The seconds at which its keys stand: every `step` pictures of thirty a second, and the last.
+priv fn times(step: u64, pictures: u64) -> Vec<f32> {
+    if step == 0 { return [0.0] }
+    let out: Vec<f32> = []
+    let i = 0u64
+    while i + 1 < pictures {
+        out.push(i.to_f32() / 30.0)
+        i += step
+    }
+    out.push((pictures - 1).to_f32() / 30.0)
+    out
+}
+
+/// Fit the recorded motion to a T-pose with the same joint hierarchy. Keep the body's own bone lengths.
+/// Its soles meet the ground where the recorded ones did: tread.blood. And no joint goes where a joint can't, whatever its legs are like: joints.blood.
+pub fn library(f: [u8], m: model.Model) -> Library fails { Bad } {
+    if f.len() < 100 || f[0] != 77 || f[5] != 49 { fail Bad { why: "this isn't a file of moves" } }
+    let r = Reader { at: 8 }
+    let bones: Vec<u64> = []
+    let before = [ math.Quat.IDENTITY for _ in m.bones ]
+    let after = [ math.Quat.IDENTITY for _ in m.bones ]
+    for _ in 0..r.byte(f) {
+        let name = r.word(f)
+        let (x, y, z, w) = (r.real(f), r.real(f), r.real(f), r.real(f))
+        let own_bone = m.bone(name) ?? fail Bad { why: "this body doesn't stand on the rig: it has no bone called $name" }
+        let own = m.bones[own_bone].rest.turn
+        let source = math.Quat.from_xyzw(x, y, z, w)
+        // Convert between the two rest frames on each side of the joint.
+        // In a chain the adjacent changes of basis cancel, including at the shoulders.
+        if m.bones[own_bone].up is .Some(parent) {
+            if !bones.contains(parent) { fail Bad { why: "$name has no matching parent on the rig" } }
+            before[own_bone] = after[parent].conjugate()
+        } else if name != "root" { fail Bad { why: "$name is detached from the rig" } }
+        after[own_bone] = source.conjugate().mul(before[own_bone].conjugate()).mul(own).normalize_or_identity()
+        bones.push(own_bone)
+    }
+    let hips = r.triple(f)
+    let frame = Frame.of(m, Names.rig())?
+    let pelvis = frame.hips
+    let size = frame.leg / RIG_LEG
+    let basis = before[pelvis]
+    let base = m.bones[pelvis].rest.at
+    let rest = [ b.rest for b in m.bones ]
+    let drawn = legs_drawn()
+    let worn = legs_worn(m, frame)
+    let kinds: Vec<str> = []
+    for _ in 0..r.byte(f) { kinds.push(r.word(f)) }
+    let all: Vec<Ready> = []
+    for _ in 0..r.two(f) {
+        let name = r.word(f)
+        let kind = r.byte(f)
+        let loops = r.byte(f) == 1
+        let pictures = r.two(f)
+        let tracks: Vec<model.Track> = []
+        for _ in 0..r.byte(f) {
+            let bone = bones[r.byte(f)]
+            let at = times(r.byte(f), pictures)
+            let turns: Vec<math.Quat> = []
+            for _ in 0..at.len() {
+                let (x, y, z, w) = (r.small(f), r.small(f), r.small(f), r.small(f))
+                turns.push(before[bone].mul(math.Quat.from_xyzw(x, y, z, w)).mul(after[bone]))
+            }
+            tracks.push(model.Track { bone, turns: move turns, places: [], times: move at })
+        }
+        let at = times(r.byte(f), pictures)
+        let places = [ base.add(basis.mul_vec3(r.triple(f).sub(hips)).scale(size)) for _ in 0..at.len() ]
+        frame.right(rest, mut tracks, pictures)
+        let hips_go = model.Track { bone: pelvis, turns: [], places: move places, times: move at }
+        tracks.push(if worn.is_empty() { hips_go } else { trodden(frame, drawn, worn, size, tracks, hips_go, pictures) })
+        let gone = times(r.byte(f), pictures)
+        let ways = [ r.triple(f).scale(size) for _ in 0..gone.len() ]
+        all.push(Ready { act: model.Move { name: move name, seconds: (pictures - 1).to_f32() / 30.0, loops, hit: -1.0, tracks: move tracks }, kind, goes: model.Track { bone: 0, turns: [], places: move ways, times: move gone } })
+    }
+    Library { kinds: move kinds, all: move all, rest }
+}
+pub fn Library.find(l: Library, name: str) -> Option<u64> { l.all.find_index { a => a.act.name == name } }
+/// The whole body `seconds` into a move, on the spot.
+pub fn Library.pose(l: Library, which: u64, seconds: f32, mut now: Vec<model.Stand>) {
+    now.clear()
+    for s in l.rest { now.push(s) }
+    l.all[which].act.pose(seconds, mut now)
+}
+/// The last moment its hips are as low as they get, to 3 cm on a grown man: from there on it only gets up.
+pub fn Library.last_low(l: Library, which: u64, f: Frame) -> f32 {
+    let now: Vec<model.Stand> = []
+    let high: Vec<f32> = []
+    let n = (l.all[which].act.seconds * 30.0).floor().to_u64()
+    for i in 0..n + 1 { l.pose(which, i.to_f32() / 30.0, mut now); high.push(f.joint(now, f.hips).at.y) }
+    let low = high[0]
+    for y in high { low = low.min(y) }
+    let last = 0u64
+    for i in 0..high.len() { if high[i] < low + 0.03 * f.leg / RIG_LEG { last = i } }
+    last.to_f32() / 30.0
+}
+/// How far it has gone by then. A loop goes on and on.
+pub fn Library.gone(l: Library, which: u64, seconds: f32) -> math.Vec3 {
+    let a: view Ready = l.all[which]
+    let long = a.act.seconds.max(0.001)
+    let rounds = if a.act.loops { (seconds / long).floor() } else { 0.0 }
+    let (i, next, u) = a.goes.when(if a.act.loops { seconds - rounds * long } else { seconds })
+    let whole = a.goes.places[a.goes.places.len() - 1].sub(a.goes.places[0])
+    a.goes.places[i].lerp(a.goes.places[next], u).add(whole.scale(rounds))
+}

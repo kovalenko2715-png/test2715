@@ -1,0 +1,67 @@
+/// What a body can strike with. Bones say where a neck begins and how long it is; what they can't say stands here, in the file's scene, under extras.attack:
+///
+///     { "kilos": 9000, "parts": [ { "from": "Neck1_0", "to": "Head1", "jaw": "Jaw1", "gape": 0.8, "kilos": 340, "does": ["bite", "spit"] } ] }
+namespace model
+
+/// from, to: its first and its last bone. jaw: the bone that opens, or nothing. gape: how much farther than in the file it opens, in radians. kilos: of the whole part. does: some of DEEDS.
+pub struct Strike { pub from: str, pub to: str, pub jaw: str = "", pub gape: f32 = 0.0, pub kilos: f32 = 0.0, pub does: Vec<str> = [] }
+/// kilos: of the whole body, these parts and all.
+pub struct Attack { pub kilos: f32, pub parts: Vec<Strike> }
+pub const DEEDS: [str; 5] = ["bite", "spit", "sting", "grab", "whip"]
+
+priv fn strikes(j: std.json.Value) -> Option<Attack> fails { Bad } {
+    let .Some(all) = j.get_view("scenes") else { return .None }
+    let .Some(scene) = all.at_view(whole(j, "scene") ?? 0) else { return .None }
+    let .Some(extras) = scene.get_view("extras") else { return .None }
+    let .Some(a) = extras.get_view("attack") else { return .None }
+    let parts: Vec<Strike> = []
+    for i in 0..count_of(a, "parts") {
+        let p: view std.json.Value = item(a, "parts", i)?
+        let does: Vec<str> = []
+        for k in 0..count_of(p, "does") { does.push(item(p, "does", k)?.as_str() ?? "") }
+        parts.push(Strike { from: text(p, "from"), to: text(p, "to"), jaw: text(p, "jaw"), gape: num(p, "gape", 0.0), kilos: num(p, "kilos", 0.0), does: move does })
+    }
+    .Some(Attack { kilos: num(a, "kilos", 0.0), parts: move parts })
+}
+/// As it stands in the file.
+fn Attack.told(a: Attack) -> str {
+    let parts = [ "{\"from\":\"${p.from}\",\"to\":\"${p.to}\",${if p.jaw.is_empty() { "" } else { "\"jaw\":\"${p.jaw}\",\"gape\":${p.gape}," }}\"kilos\":${p.kilos},\"does\":[${commas([ "\"$d\"" for d in p.does ])}]}" for p in a.parts ]
+    "{\"kilos\":${a.kilos},\"parts\":[${commas(parts)}]}"
+}
+
+/// What is missing or wrong in what a model says about its attacks, one line each. Nothing: a brain can use it. A model that says nothing has nothing wrong.
+pub fn Model.attack_faults(m: Model) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(a) = m.attack else { return out }
+    if !(a.kilos > 0.0) { out.push("attack: kilos of the whole body is missing") }
+    if a.parts.is_empty() { out.push("attack: no part to strike with") }
+    let sum = 0.0f32
+    for i in 0..a.parts.len() {
+        let p: view Strike = a.parts[i]
+        let name = "attack, part ${i + 1}"
+        let ends: Vec<Option<u64>> = []
+        for (what, bone) in [("from", p.from.clone()), ("to", p.to.clone()), ("jaw", p.jaw.clone())] {
+            if bone.is_empty() { if what != "jaw" { out.push("$name: $what is missing") }; ends.push(.None); continue }
+            ends.push(m.bone(bone))
+            if m.bone(bone) is .None { out.push("$name: there is no bone $bone") }
+        }
+        // the last bone has to hang on the first, and the jaw on the last
+        if ends[0] is .Some(first) && ends[1] is .Some(last) && !m.hangs(last, first) { out.push("$name: ${p.to} doesn't hang on ${p.from}") }
+        if ends[1] is .Some(last) && ends[2] is .Some(jaw) && !m.hangs(jaw, last) { out.push("$name: ${p.jaw} doesn't hang on ${p.to}") }
+        if !p.jaw.is_empty() && !(p.gape > 0.0) { out.push("$name: how far the jaw opens (gape) is missing") }
+        if !(p.kilos > 0.0) { out.push("$name: kilos is missing") }
+        if p.does.is_empty() { out.push("$name: what it does is missing") }
+        for d in p.does { if DEEDS.find_index({ k => k == d }) is .None { out.push("$name: \"$d\" is none of bite, spit, sting, grab, whip") } }
+        sum += p.kilos
+    }
+    if a.kilos > 0.0 && sum >= a.kilos { out.push("attack: its parts weigh $sum kilos and the whole body only ${a.kilos}") }
+    out
+}
+/// Does this bone hang on that one, however many lie between?
+pub fn Model.hangs(m: Model, bone: u64, on: u64) -> bool {
+    let k = bone
+    loop {
+        if k == on { return true }
+        if m.bones[k].up is .Some(u) { k = u } else { return false }
+    }
+}

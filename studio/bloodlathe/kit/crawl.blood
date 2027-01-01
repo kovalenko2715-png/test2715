@@ -1,0 +1,129 @@
+/// How a long body goes: it stays on the spot and its feet run the ground away under it, the same for all of them. A wave of steps runs from the tail to the head, left and right half a step apart, as centipedes do it.
+/// Legs round one body go in two halves that take turns, each leg against its neighbours, as spiders do it.
+/// A game may walk it live instead: every piece still hangs on its own bone.
+namespace kit
+
+pub fn crawling() -> Vec<Act> {
+    [
+        Act { name: "Idle", seconds: 4.0, loops: true, hit: -1.0 },
+        Act { name: "Walk", seconds: 1.2, loops: true, hit: -1.0 },
+        Act { name: "Charge", seconds: 0.6, loops: true, hit: -1.0 },
+        Act { name: "Strike", seconds: 2.0, loops: false, hit: 0.9 },
+    ]
+}
+/// Segments in one wave of steps.
+priv const WAVE: f32 = 5.0
+
+/// How much room a sting, a claw and the belly keep over the ground, in heights of the body; what hangs lower than that at rest keeps what it has there.
+priv const CLEAR: f32 = 0.06
+
+/// The points of the skin that hang on each bone, seen from it. Every piece is hard, so each point has one bone.
+priv fn hung_on(m: model.Model) -> Vec<Vec<math.Vec3>> {
+    let out: Vec<Vec<math.Vec3>> = [[] for _b in m.bones]
+    for p in m.parts { for i in 0..p.points.len() / model.POINT {
+        let b = p.points[i * model.POINT + 32].to_u64()
+        out[b].push(m.bones[b].undo.transform_point3(at_of(p, i, 0)))
+    } }
+    out
+}
+/// How high the lowest of them comes over `at` when the bone is turned so.
+fn lowest(skin: Vec<math.Vec3>, turn: math.Quat) -> f32 { let low = std.f32.INFINITY; for p in skin { low = low.min(turn.mul_vec3(p).y) }; low }
+/// Turned up just as far as it takes to keep `room` over the ground, and no farther. up: which way about x lifts it.
+priv fn raised(skin: Vec<math.Vec3>, at: math.Vec3, turn: math.Quat, up: f32, room: f32) -> math.Quat {
+    if at.y + lowest(skin, turn) >= room { return turn }
+    let (a, b) = (0.0f32, 1.2f32)
+    for _k in 0u64..14 { let c = (a + b) * 0.5; if at.y + lowest(skin, math.Quat.from_rotation_x(up * c).mul(turn)) >= room { b = c } else { a = c } }
+    math.Quat.from_rotation_x(up * b).mul(turn).normalize_or_identity()
+}
+
+/// One act of a finished chain, thirty times a second.
+pub fn Chain.goes(c: Chain, m: model.Model, a: Act) -> model.Move {
+    // where every bone lies as it was built
+    let at: Vec<math.Vec3> = []
+    let turn: Vec<math.Quat> = []
+    for b in m.bones {
+        if b.up is .Some(u) { at.push(at[u].add(turn[u].mul_vec3(b.rest.at))); turn.push(turn[u].mul(b.rest.turn).normalize_or_identity()) } else { at.push(b.rest.at); turn.push(b.rest.turn) }
+    }
+    let first = m.bone("Leg0L") ?? 0
+    let skin = hung_on(m)
+    let room = [(at[i].y + lowest(skin[i], turn[i])).min(CLEAR).max(0.0) for i in 0..m.bones.len()]
+    let up = c.stands()
+    let out = model.Move { name: a.name.clone(), seconds: a.seconds, loops: a.loops, hit: a.hit, tracks: [] }
+    for i in 0..m.bones.len() { out.tracks.push(model.Track { bone: i, turns: [], places: [], times: [] }) }
+    // a track in a file holds turns or places, never both: the segments are moved too, so they have one of each
+    for i in 0..c.many { out.tracks.push(model.Track { bone: i, turns: [], places: [], times: [] }) }
+    let walks = a.name == "Walk" || a.name == "Charge"
+    let fast = a.name == "Charge"
+    // the shortest legs say how long a step may be, for all go over the same ground
+    let step = if walks { c.leg * c.fat(c.many - 1) * (if c.round > 0 { if fast { 0.40f32 } else { 0.32 } } else if fast { 0.52 } else { 0.40 }) } else { 0.0f32 }
+    let swing = if fast { 0.50f32 } else { 0.38 }
+    let frames = (a.seconds * KEYS.to_f32()).round().to_u64()
+    for f in 0u64..=frames {
+        let u = f.to_f32() / frames.to_f32()
+        let t = u * a.seconds
+        let strike = hill(0.0, 0.7, 0.75, 0.9, t)
+        let lunge = if a.name == "Strike" { hill(0.78, 0.92, 1.1, 1.8, t) } else { 0.0f32 }
+        let back = if a.name == "Strike" { strike } else { 0.0f32 }
+        // the body: every segment as high as its own legs are long, swaying from side to side
+        let (place, face) = (at.clone(), turn.clone())
+        let sway = if fast { 0.14f32 } else if walks { 0.10 } else { 0.035 }
+        let spots: Vec<math.Vec3> = []
+        for k in 0..c.many {
+            let x = k.to_f32()
+            let near = (1.0 - x / 4.0).max(0.0)
+            spots.push(math.Vec3.new(sway * wave(u + x / 9.0) * (0.35 + 0.65 * (x / 3.0).min(1.0)), up * c.fat(k) + 0.02 * wave(2.0 * u + x * 0.2) - 0.03 + near * near * (0.38 * back + 0.10 * lunge), at[k].z + near * (0.30 * lunge - 0.22 * back)))
+        }
+        for k in 0..c.many {
+            let ahead = spots[if k == 0 { 0 } else { k - 1 }].sub(spots[std.num.min(k + 1, c.many - 1)])
+            let way = if c.many > 1 { ahead.normalize_or_zero() } else { math.Vec3.Z }
+            place[k] = spots[k]
+            face[k] = math.Quat.from_rotation_arc(math.Vec3.Z, way)
+            if c.round > 0 { face[k] = math.Quat.from_rotation_x(0.03 * wave(2.0 * u + 0.3) - 0.30 * back + 0.16 * lunge) }
+        }
+        // one that rears up mustn't sit down in the ground behind
+        if c.round > 0 { place[0].y += (room[0] - place[0].y - lowest(skin[0], face[0])).max(0.0) }
+        // whatever rides on another bone goes with it
+        for i in c.many..m.bones.len() {
+            let b: view model.Bone = m.bones[i]
+            let on_ = b.up ?? 0
+            face[i] = face[on_].mul(b.rest.turn).normalize_or_identity()
+            place[i] = place[on_].add(face[on_].mul_vec3(b.rest.at))
+            if b.name == "Skull" { face[i] = face[i].mul(math.Quat.from_rotation_y(0.10 * wave(u + 0.6))).mul(math.Quat.from_rotation_x(0.05 * wave(2.0 * u) - 0.25 * back + 0.04 * lunge)).normalize_or_identity() }
+            if b.name == "ClawL" || b.name == "ClawR" {
+                let side = if b.name == "ClawL" { 1.0f32 } else { -1.0 }
+                face[i] = math.Quat.from_rotation_y(side * (0.07 * wave(2.0 * u) + 0.55 * back - 0.30 * lunge)).mul(face[i]).normalize_or_identity()
+            }
+            if b.name == "Tail" { face[i] = face[i].mul(math.Quat.from_rotation_y(0.12 * wave(u + 0.2))).normalize_or_identity() }
+            // one body rears up as a whole and its bones ride along, for it is their root: so a sting behind and the claws ahead are held up, clear of the ground
+            if b.name == "Tail" { face[i] = raised(skin[i], place[i], face[i], 1.0, room[i]) }
+            if b.name == "ClawL" || b.name == "ClawR" || b.name == "Skull" { face[i] = raised(skin[i], place[i], face[i], -1.0, room[i]) }
+        }
+        for k in 0..c.pairs() { for side in 0u64..2 {
+            let i = first + (k * 2 + side) * 3
+            let long = c.leg * c.fat(k)
+            let v = std.f32.rem_euclid(u + (if c.round > 0 { ((k + side) % 2).to_f32() * 0.5 + k.to_f32() * 0.04 } else { k.to_f32() / WAVE + side.to_f32() * 0.5 }), 1.0)
+            let foot = if !walks { math.Vec3.ZERO } else if v < swing {
+                let s = v / swing
+                math.Vec3.new(0.0, long * 0.16 * std.f32.sin(std.f32.PI * s), step * (shapes.ramp(0.0, 1.0, s) - 0.5))
+            } else { math.Vec3.new(0.0, 0.0, step * (0.5 - (v - swing) / (1.0 - swing))) }
+            // the front pair of a spider goes up before it strikes, and comes down ahead
+            if c.round > 0 && k == 0 { foot = foot.add(math.Vec3.new(0.0, long * 0.42 * back, long * (0.12 * back + 0.22 * lunge))) }
+            // the lowest of the blade's own skin stands on the ground, however it was drawn; the blade keeps its slant
+            let ankle = math.Vec3.new(at[i + 2].x, -lowest(skin[i + 2], turn[i + 2]), at[i + 2].z).add(foot)
+            let (thigh, shin) = stepped(Leg { hip: at[i], knee: at[i + 1], ankle: at[i + 2], r: 0.0 }, place[i], ankle)
+            face[i] = thigh.mul(turn[i]).normalize_or_identity()
+            face[i + 1] = shin.mul(turn[i + 1]).normalize_or_identity()
+            face[i + 2] = turn[i + 2]
+        } }
+        for i in 0..m.bones.len() {
+            let own = if m.bones[i].up is .Some(p) { face[p].conjugate().mul(face[i]) } else { face[i] }
+            out.tracks[i].times.push(t)
+            out.tracks[i].turns.push(own.normalize_or_identity())
+            if i < c.many {
+                out.tracks[m.bones.len() + i].times.push(t)
+                out.tracks[m.bones.len() + i].places.push(if m.bones[i].up is .Some(p) { face[p].conjugate().mul_vec3(place[i].sub(place[p])) } else { place[i] })
+            }
+        }
+    }
+    move out
+}

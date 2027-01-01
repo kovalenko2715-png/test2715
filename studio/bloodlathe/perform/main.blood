@@ -1,0 +1,99 @@
+/// perform SHEET.json BODY.glb OUT.glb [SHOW.glb]: the creature acts out its character sheet. OUT gets the moves the sheet names, beside those it has.
+///   SHOW gets the scene to film, with the bag in it, and the same moves.
+/// perform sure SHEET.json BODY.glb: plays the scene to film at nine weights, 8% lighter to 8% heavier. One that stands by luck falls here.
+///   A sheet without a scene to show is tried on a few steps and a stop.
+/// perform sheet NAME KILOS BODY.glb: writes a first character sheet for it, somebody at ease who stands and walks in the time its legs and weight give it. Change it from there.
+/// The first two say what a good eye would: does it fall, sink, float, reach through itself, bend its wrists, tear its skin. The answer isn't 0 if so.
+namespace perform
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { if run()? { 0u8 } else { 2u8 } } catch {
+            moves.Bad { why } => { std.sys.Stdio.eprintln(why); 1u8 },
+            model.Bad { why } => { std.sys.Stdio.eprintln(why); 1u8 },
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("can't read or write $path"); 1u8 },
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("the sheet isn't JSON"); 1u8 },
+            std.json.Bad { field, .. } => { std.sys.Stdio.eprintln("the sheet isn't written as it should be, near ${field ?? "its beginning"}"); 1u8 },
+        }
+    }
+}
+
+priv fn run() -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { moves.Bad, model.Bad, std.sys.IoError, std.json.Bad, std.Malformed } {
+    let a = std.os.args()
+    if a.len() == 3 && a[0] == "sure" { return sure(std.json.decode<Sheet>(std.sys.Fs.read_text(a[1])?)?, model.read(std.sys.Fs.read(a[2])?)?)? }
+    if a.len() == 4 && a[0] == "sheet" {
+        let kilos = std.num.parse_f64(a[2]) catch { _ => fail moves.Bad { why: "${a[2]} isn't a weight" } }
+        std.sys.Stdio.write_out(first_sheet(a[1], kilos.to_f32(), model.read(std.sys.Fs.read(a[3])?)?)?)?
+        return true
+    }
+    if a.len() < 3 { fail moves.Bad { why: "say: perform SHEET.json BODY.glb OUT.glb [SHOW.glb], or: perform sure SHEET.json BODY.glb, or: perform sheet NAME KILOS BODY.glb" } }
+    let sheet = std.json.decode<Sheet>(std.sys.Fs.read_text(a[0])?)?
+    let m = model.read(std.sys.Fs.read(a[1])?)?
+    let good = true
+    let look = Look.of(m)?
+    let made: Vec<model.Move> = []
+    for scene in sheet.moves {
+        let p = sheet.play(m, scene, 1.0)?
+        let (seen, fine) = look.at(m, mut p)
+        std.sys.Stdio.write_out("$seen\n")?
+        good = good && fine
+        made.push(move p.made)
+    }
+    if a.len() > 3 && sheet.show is .Some(scene) {
+        let p = sheet.play(m, scene, 1.0)?
+        let film = model.read(std.sys.Fs.read(a[1])?)?
+        let bag: Option<u64> = if scene.bag is .Some(b) { .Some(hang(mut film, look.root, b.size)) } else { .None }
+        let (seen, fine) = look.at(film, mut p)
+        std.sys.Stdio.write_out("$seen\n")?
+        good = good && fine
+        film.moves = [move p.made]
+        // the other moves too, for a page that plays them all; there the bag waits far below the floor
+        for x in made {
+            let other = x.clone()
+            if bag is .Some(k) { other.tracks.push(model.Track { bone: k, turns: [], places: [math.Vec3.Y.scale(-50.0)], times: [0.0] }) }
+            film.moves.push(move other)
+        }
+        std.sys.Fs.write(a[3], film.write()?)?
+    }
+    for x in made { if m.move_named(x.name) is .Some(old) { m.moves[old] = x.clone() } else { m.moves.push(x.clone()) } }
+    std.sys.Fs.write(a[2], m.write()?)?
+    good
+}
+
+priv fn sure(sheet: Sheet, m: model.Model) -> bool needs { std.sys.Stdio } fails { moves.Bad, std.sys.IoError } {
+    let scene = sheet.show ?? sheet.stroll()
+    let falls = 0u64
+    for i in 0u64..9 {
+        let heavier = 0.92 + 0.02 * i.to_f32()
+        let p = sheet.play(m, scene, heavier)?
+        if p.fell is .Some(t) {
+            falls += 1
+            std.sys.Stdio.write_out("${(sheet.kilos * heavier).round()} kg: falls after $t s\n")?
+        } else { std.sys.Stdio.write_out("${(sheet.kilos * heavier).round()} kg: stands, ${p.steps} steps${if scene.bag is .Some(_) { ", the bag leaves at ${(p.bag * 10.0).round() / 10.0} m/s" } else { "" }}\n")? }
+    }
+    std.sys.Stdio.write_out("falls $falls of 9\n")?
+    falls == 0
+}
+
+/// Nothing to show: it stands, walks as fast as its own walk goes, and stops.
+priv fn Sheet.stroll(sheet: Sheet) -> Scene {
+    let speed = 1.0f32
+    for m in sheet.moves { if m.steps.len() > 0 { if m.steps[0].walk is .Some(w) { speed = w; break } } }
+    Scene { name: "Stroll", steps: [Step { stand: .Some(0.5) }, Step { walk: .Some(speed), seconds: 5.0 }, Step { stand: .Some(1.5), steady: true }] }
+}
+
+/// A leg swings like a pendulum: four times as long, it takes twice the time. So a small one trips along and a giant strides, and both cover the ground their legs allow.
+pub fn first_sheet(name: str, kilos: f32, m: model.Model) -> str fails { moves.Bad } {
+    let slow = (moves.Frame.of(m, moves.Names {})?.leg / moves.RIG_LEG).sqrt()
+    """
+    {
+      "name": "$name",
+      "kilos": $kilos,
+      "pace": ${hundredths(1.0 / slow)},
+      "moves": [
+        {"name": "Stand", "loops": true, "steps": [{"stand": 4}]},
+        {"name": "Walk", "loops": true, "steps": [{"walk": ${hundredths(1.2 * slow)}}]}
+      ]
+    }
+    """
+}

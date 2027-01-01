@@ -1,0 +1,410 @@
+/// All parts on one skeleton. Whatever the body has several of is one part of the file with one set of pictures: five heads cost their points, not five times the paint.
+namespace kit
+
+/// Points and triangles on their way into a part.
+struct Skin { points: std.bytes.Bytes, order: std.bytes.Bytes, low: math.Vec3, high: math.Vec3, many: u32, count: u64 }
+
+fn Skin.new() -> Skin { Skin { points: std.bytes.Bytes.new(), order: std.bytes.Bytes.new(), low: math.Vec3.splat(1.0e9), high: math.Vec3.splat(-1.0e9), many: 0, count: 0 } }
+
+/// shares: bones and how much each counts, in any order.
+fn Skin.point(mut s: Skin, p: math.Vec3, n: math.Vec3, uv: math.Vec2, shares: Vec<(u64, f32)>) {
+    s.low = s.low.min(p)
+    s.high = s.high.max(p)
+    for x in [p.x, p.y, p.z, n.x, n.y, n.z, uv.x, uv.y] { s.points.push_u32_le(x.to_bits()) }
+    // the four that count most
+    let best: Vec<(u64, f32)> = []
+    for one in shares {
+        if one.1 <= 0.002 { continue }
+        let found = false
+        for i in 0..best.len() { if best[i].0 == one.0 { best[i] = (one.0, best[i].1 + one.1); found = true } }
+        if !found { best.push(one) }
+    }
+    best.sort_by({ a, b => if a.1 > b.1 { std.Ordering.Less } else if a.1 < b.1 { std.Ordering.Greater } else { std.Ordering.Equal } })
+    while best.len() > 4 { let _gone = best.pop() ?? (0u64, 0.0f32) }
+    let sum = 0.0f32
+    for b in best { sum += b.1 }
+    let left = 255u32
+    let bytes: [u8; 4] = [0, 0, 0, 0]
+    for i in 0..best.len() {
+        let w = std.num.min(left, (best[i].1 / sum * 255.0).round().to_u32())
+        bytes[i] = w.to_u8()
+        left -= w
+    }
+    if best.len() > 0 { bytes[0] = (bytes[0].to_u32() + left).to_u8() }
+    for i in 0u64..4 { s.points.push_byte(if i < best.len() { best[i].0.to_u8() } else { 0 }) }
+    for i in 0u64..4 { s.points.push_byte(bytes[i]) }
+    for _i in 0u64..16 { s.points.push_byte(0) }
+    s.many += 1
+}
+fn Skin.face(mut s: Skin, a: u32, b: u32, c: u32) { for q in [a, b, c] { s.order.push_u32_le(q) }; s.count += 3 }
+
+fn Skin.part(move s: Skin, name: str, material: u64) -> model.Part {
+    model.Part { name: name.clone(), low: s.low, high: s.high, count: s.count, points: std.bytes.Bytes.into_vec(move s.points), order: std.bytes.Bytes.into_vec(move s.order), material: material, bends: true, on: .None, lies: math.Mat4.IDENTITY }
+}
+
+pub fn at_of(p: model.Part, i: u64, from: u64) -> math.Vec3 {
+    let k = i * model.POINT + from
+    math.Vec3.new(std.f32.from_bits(std.bytes.load_u32_le(p.points, k)), std.f32.from_bits(std.bytes.load_u32_le(p.points, k + 4)), std.f32.from_bits(std.bytes.load_u32_le(p.points, k + 8)))
+}
+fn uv_of(p: model.Part, i: u64) -> math.Vec2 {
+    let k = i * model.POINT + 24
+    math.Vec2.new(std.f32.from_bits(std.bytes.load_u32_le(p.points, k)), std.f32.from_bits(std.bytes.load_u32_le(p.points, k + 4)))
+}
+
+/// Where the bones of each stem and leg begin. chest and hips carry them.
+pub struct Rig { pub bones: Vec<model.Bone>, pub turn: Vec<math.Quat>, pub at: Vec<math.Vec3>, pub stem: Vec<u64>, pub head: Vec<u64>, pub jaw: Vec<u64>, pub leg: Vec<u64> }
+pub const HIPS: u64 = 1
+pub const CHEST: u64 = 2
+
+fn Rig.bone(mut r: Rig, name: str, up: Option<u64>, at: math.Vec3, turn: math.Quat) -> u64 {
+    let back = turn.conjugate()
+    let rest = model.Stand { turn: turn, at: at }
+    if up is .Some(u) {
+        let own = r.turn[u].conjugate()
+        rest = model.Stand { turn: own.mul(turn).normalize_or_identity(), at: own.mul_vec3(at.sub(r.at[u])) }
+    }
+    r.bones.push(model.Bone { name: name.clone(), up: up, rest: rest, undo: math.Mat4.from_rotation_translation(back, back.mul_vec3(at.neg())) })
+    r.at.push(at)
+    r.turn.push(turn)
+    r.bones.len() - 1
+}
+
+pub fn Rig.of(p: Plan, hinge: math.Vec3) -> Rig {
+    let r = Rig { bones: [], turn: [], at: [], stem: [], head: [], jaw: [], leg: [] }
+    let still = math.Quat.IDENTITY
+    let root = r.bone("Body", .None, math.Vec3.ZERO, still)
+    let hips = r.bone("Hips", .Some(root), math.Vec3.new(0.0, p.tall * 0.56, p.legs[2].hip.z), still)
+    let chest = r.bone("Chest", .Some(hips), math.Vec3.new(0.0, p.tall * 0.56, p.legs[0].hip.z), still)
+    for i in 0..p.legs.len() {
+        let name = ["FrontLeft", "FrontRight", "BackLeft", "BackRight"][i].clone()
+        let l: view Leg = p.legs[i]
+        let a = r.bone("${name}Thigh", .Some(if i < 2 { chest } else { hips }), l.hip, still)
+        let b = r.bone("${name}Shin", .Some(a), l.knee, still)
+        let _c = r.bone("${name}Foot", .Some(b), l.ankle, still)
+        r.leg.push(a)
+    }
+    for k in 0..p.stems.len() {
+        let s: view Stem = p.stems[k]
+        let up = if s.neck { chest } else { hips }
+        let first = r.bones.len()
+        for i in 0..=s.links {
+            // a tail ends with its last link
+            if i == s.links && !s.neck { break }
+            let name = if !s.neck { "Tail$i" } else if i == s.links { "Head${k + 1}" } else { "Neck${k + 1}_$i" }
+            up = r.bone(name, .Some(up), s.root.add(s.way.scale(s.long * i.to_f32())), s.turn)
+        }
+        r.stem.push(first)
+        if s.neck {
+            r.head.push(up)
+            r.jaw.push(r.bone("Jaw${k + 1}", .Some(up), s.root.add(s.way.scale(Plan.stem_long(s))).add(s.turn.mul_vec3(hinge)), s.turn))
+        }
+    }
+    move r
+}
+
+/// Which bones hold a spot of the body's own skin.
+priv fn held(p: Plan, r: Rig, at: math.Vec3) -> Vec<(u64, f32)> {
+    let out: Vec<(u64, f32)> = []
+    let left = 1.0f32
+    for k in 0..p.stems.len() {
+        let s: view Stem = p.stems[k]
+        let (a, far, _angle) = s.sees(at)
+        let f = shapes.ramp(0.25, 0.95, s.near(a, far)) * left
+        if f <= 0.0 { continue }
+        let (i, j, t) = s.links_at(a)
+        let last = r.stem[k] + s.links - 1
+        out.push((std.num.min(r.stem[k] + i, last), f * (1.0 - t)))
+        out.push((std.num.min(r.stem[k] + j, last), f * t))
+        left -= f
+    }
+    for i in 0..p.legs.len() {
+        let l: view Leg = p.legs[i]
+        if (at.x > 0.0) != (l.hip.x > 0.0) || (at.z > p.mid) != (l.hip.z > p.mid) { continue }
+        let far = std.f32.hypot(at.x - l.ankle.x, at.z - l.ankle.z)
+        // below the belly there is nothing but legs; further up they pass into the body
+        let low = 1.0 - shapes.ramp(p.belly * 1.02, p.tall * 0.62, at.y)
+        let f = left * shapes.mix(low * (1.0 - shapes.ramp(l.r * 1.0, l.r * 2.0, far)), 1.0, 1.0 - shapes.ramp(p.belly * 0.86, p.belly * 1.04, at.y))
+        let foot = 1.0 - shapes.ramp(l.ankle.y * 0.8, l.ankle.y * 1.9, at.y)
+        let shin = (1.0 - shapes.ramp(l.knee.y - p.tall * 0.08, l.knee.y + p.tall * 0.08, at.y)) * (1.0 - foot)
+        out.push((r.leg[i], f * (1.0 - foot - shin)))
+        out.push((r.leg[i] + 1, f * shin))
+        out.push((r.leg[i] + 2, f * foot))
+        left -= f
+    }
+    let ahead = shapes.ramp(p.legs[2].hip.z, p.legs[0].hip.z, at.z)
+    out.push((HIPS, left * (1.0 - ahead)))
+    out.push((CHEST, left * ahead))
+    out
+}
+
+priv fn further(q: Option<u64>, by: u64) -> Option<u64> { if q is .Some(k) { .Some(k + by) } else { .None } }
+
+/// Takes the pictures and materials of another file along. Gives where they begin now.
+fn borrowed(mut to: model.Model, from: model.Model) -> u64 {
+    let (pics, first) = (to.pictures.len(), to.materials.len())
+    for p in from.pictures { to.pictures.push(p.clone()) }
+    for s in from.materials {
+        let m = s.clone()
+        m.picture = further(s.picture, pics)
+        m.normal = further(s.normal, pics)
+        m.surface = further(s.surface, pics)
+        m.skin_picture = further(s.skin_picture, pics)
+        to.materials.push(move m)
+    }
+    first
+}
+
+priv fn plain(c: [u8; 3]) -> Vec<u8> fails { image.Error } {
+    let all: Vec<u8> = []
+    for _i in 0u64..16 { for v in c { all.push(v) }; all.push(255) }
+    image.png_encode(image.Image { w: 4, h: 4, pixels: move all })?
+}
+
+fn stuff(name: str, rough: f32, picture: u64) -> model.Material {
+    model.Material { name: name.clone(), colour: [1.0, 1.0, 1.0, 1.0], rough: rough, metal: 0.0, picture: .Some(picture), painted: [], normal: .None, bumps: 1.0, surface: .None, shuts: false, glow: [0.0, 0.0, 0.0], glow_picture: .None, skin: 0.0, thin: 0.0, thin_colour: [1.0, 1.0, 1.0], cut: 0.0 }
+}
+
+/// How far a neck runs on under the head's skin, in its own half widths at the body.
+pub const UNDER: f32 = 0.16
+
+/// The hide of one stem as a tube.
+priv fn tube(mut skin: Skin, s: Stem, strip: Strip, first: u64, rows: u64, sides: u64) {
+    let grow = 2.0 * s.thick / strip.girth
+    let all = Plan.stem_long(s)
+    let start = skin.many
+    for i in 0..=rows {
+        // a neck runs on a little way into its head
+        let far = if s.neck { all * i.to_f32() / (rows - 1).to_f32() } else { all * i.to_f32() / rows.to_f32() }
+        let last_row = s.neck && i == rows
+        if last_row { far = all + UNDER * s.thick }
+        let t = (far / all).min(1.0)
+        let h = strip.half(t).scale(grow * flare(t))
+        if last_row { h = h.scale(0.9) }
+        if !s.neck && i == rows { h = math.Vec2.new(0.001, 0.001) }
+        let on = strip.half((t + 0.02).min(1.0)).scale(grow * flare(t + 0.02))
+        let slope = (h.x - on.x) / (all * 0.02)
+        let (a, b, f) = s.links_at(far)
+        let last = if s.neck { s.links } else { s.links - 1 }
+        for j in 0..=sides {
+            let v = j.to_f32() / sides.to_f32()
+            let (sn, cs) = std.f32.sin_cos(v * 2.0 * std.f32.PI)
+            let p = s.root.add(s.turn.mul_vec3(math.Vec3.new(sn * h.x, -cs * h.y, far)))
+            let n = s.turn.mul_vec3(math.Vec3.new(sn * h.y, -cs * h.x, slope * h.x).normalize_or_zero())
+            skin.point(p, n, math.Vec2.new(0.0003 + 0.9994 * t, v), [(first + std.num.min(a, last), 1.0 - f), (first + std.num.min(b, last), f)])
+            if i < rows && j < sides {
+                let q = start + (i * (sides + 1) + j).to_u32()
+                let up = q + sides.to_u32() + 1
+                skin.face(q, q + 1, up)
+                skin.face(up, q + 1, up + 1)
+            }
+        }
+    }
+}
+
+/// The fin as a thin blade along the back: its outline is cut from the picture, so the thorns stay as sharp as drawn.
+priv fn blade(mut skin: Skin, s: Stem, strip: Strip, first: u64, from: f32, to: f32, high: f32) {
+    let all = Plan.stem_long(s)
+    let grow = 2.0 * s.thick / strip.girth
+    let (cols, rows) = (22u64, 3u64)
+    for side in [1.0f32, -1.0] {
+        let start = skin.many
+        for i in 0..=cols {
+            let u = i.to_f32() / cols.to_f32()
+            let t = shapes.mix(from, to, u)
+            let base = strip.half(t).y * grow
+            let (a, b, f) = s.links_at(t * all)
+            for j in 0..=rows {
+                let v = j.to_f32() / rows.to_f32()
+                let p = math.Vec3.new(side * s.thick * 0.06 * (1.0 - v * 0.92), base * 0.93 + v * high, t * all)
+                skin.point(s.root.add(s.turn.mul_vec3(p)), s.turn.mul_vec3(math.Vec3.new(side, 0.0, 0.0)), math.Vec2.new(0.002 + 0.996 * u, 0.998 - 0.996 * v), [(first + a, 1.0 - f), (first + b, f)])
+                if i < cols && j < rows {
+                    let q = start + (i * (rows + 1) + j).to_u32()
+                    let on = q + rows.to_u32() + 1
+                    if side > 0.0 { skin.face(q, on + 1, on); skin.face(q, q + 1, on + 1) } else { skin.face(q, on, on + 1); skin.face(q, on + 1, q + 1) }
+                }
+            }
+        }
+    }
+}
+
+/// One tooth: a bent cone. down: the way it points.
+fn tooth(mut skin: Skin, on: math.Vec3 -> math.Vec3, way: math.Vec3 -> math.Vec3, at: math.Vec3, down: math.Vec3, long: f32, wide: f32, shares: Vec<(u64, f32)>) {
+    let start = skin.many
+    let x = down.cross(math.Vec3.Z).normalize_or_zero()
+    let z = x.cross(down)
+    for i in 0u64..2 {
+        let t = i.to_f32() * 0.55
+        for k in 0u64..4 {
+            let (sn, cs) = std.f32.sin_cos(k.to_f32() * std.f32.PI / 2.0)
+            let out = x.scale(cs).add(z.scale(sn))
+            // it leans back towards the throat
+            let p = at.add(down.scale(long * t)).add(out.scale(wide * (1.0 - t * 0.85))).sub(math.Vec3.Z.scale(long * 0.28 * t * t))
+            skin.point(on(p), way(out), math.Vec2.new(k.to_f32() * 0.3, 0.05 + t), shares)
+            if i < 1 {
+                let q = start + (i * 4 + k).to_u32()
+                let r = start + (i * 4 + (k + 1) % 4).to_u32()
+                skin.face(q, q + 4, r)
+                skin.face(r, q + 4, r + 4)
+            }
+        }
+    }
+    let tip = skin.many
+    skin.point(on(at.add(down.scale(long)).sub(math.Vec3.Z.scale(long * 0.3))), way(down), math.Vec2.new(0.5, 0.97), shares)
+    for k in 0u32..4 { skin.face(start + 4 + k, tip, start + 4 + (k + 1) % 4) }
+}
+
+/// The stuff teeth are made of, and three plain pictures behind it: no bumps, the gloss of teeth, the gloss of fins. Gives its number.
+fn ivory(mut m: model.Model) -> u64 fails { image.Error } {
+    let white: Vec<u8> = []
+    for y in 0u64..32 { for _x in 0u64..4 {
+        let t = y.to_f32() / 31.0
+        for v in [0.42 + 0.42 * t, 0.34 + 0.44 * t, 0.2 + 0.46 * t, 1.0] { white.push(shapes.byte(v)) }
+    } }
+    m.pictures.push(image.png_encode(image.Image { w: 4, h: 32, pixels: move white })?)
+    // teeth and fins are smooth: one plain picture of no bumps and one of the gloss for each, no larger than they need to be
+    m.pictures.push(plain([128, 128, 255])?)
+    m.pictures.push(plain([255, 90, 0])?)
+    m.pictures.push(plain([255, 185, 0])?)
+    let smooth = m.pictures.len() - 3
+    let bone = stuff("Teeth", 1.0, smooth - 1)
+    bone.normal = .Some(smooth)
+    bone.surface = .Some(smooth + 1)
+    m.materials.push(move bone)
+    m.materials.len() - 1
+}
+
+/// Which bones hold a spot of head k, given in the head's own place.
+priv fn on_head(p: Plan, r: Rig, mouth: Mouth, k: u64, at: math.Vec3) -> Vec<(u64, f32)> {
+    let on = (0.5 + at.z / p.stems[k].long).max(0.0).min(1.0)
+    let jaw = mouth.jaw(at)
+    [(r.head[k], on * (1.0 - jaw)), (r.jaw[k], on * jaw), (r.head[k] - 1, 1.0 - on)]
+}
+
+/// Everything together, at rest: necks and tail straight out, the mouths as drawn.
+pub fn joined(p: Plan, r: Rig, trunk: model.Model, head: model.Model, mouth: Mouth, neck: Strip, tail: Strip, fin: Option<image.Image>) -> model.Model needs { std.tasks.Tasks } fails { image.Error, model.Bad } {
+    let m = model.Model { bones: [], parts: [], materials: [], pictures: [], moves: [] }
+    for b in r.bones { m.bones.push(b.clone()) }
+    let first = borrowed(mut m, trunk)
+    for q in trunk.parts {
+        let s = Skin.new()
+        for i in 0..q.points.len() / model.POINT {
+            let at = at_of(q, i, 0)
+            s.point(at, at_of(q, i, 12), uv_of(q, i), held(p, r, at))
+        }
+        for i in 0..q.count / 3 { s.face(std.bytes.load_u32_le(q.order, i * 12), std.bytes.load_u32_le(q.order, i * 12 + 4), std.bytes.load_u32_le(q.order, i * 12 + 8)) }
+        m.parts.push(Skin.part(move s, "Trunk", first + q.material))
+    }
+    for is_neck in [true, false] {
+        let name = if is_neck { "Necks" } else { "Tail" }
+        let strip: view Strip = if is_neck { neck } else { tail }
+        let k = m.pictures.len()
+        for d in (if is_neck { strip.sheets()? } else { strip.sheets(1024, 256)? }) { m.pictures.push(d.clone()) }
+        let hide = stuff(name, 1.0, k)
+        hide.normal = .Some(k + 1)
+        hide.surface = .Some(k + 2)
+        hide.shuts = true
+        m.materials.push(move hide)
+        let s = Skin.new()
+        for i in 0..p.stems.len() { if p.stems[i].neck == is_neck { tube(mut s, p.stems[i], strip, r.stem[i], if is_neck { 28 } else { 24 }, 16) } }
+        m.parts.push(Skin.part(move s, name, m.materials.len() - 1))
+    }
+    headed(mut m, p, r, head, mouth, neck, fin)?
+    m
+}
+
+/// The heads on the ends of their necks, with teeth and fins.
+fn headed(mut m: model.Model, p: Plan, r: Rig, head: model.Model, mouth: Mouth, neck: Strip, fin: Option<image.Image>) fails { image.Error, model.Bad } {
+    let start = borrowed(mut m, head)
+    for q in head.parts {
+        let s = Skin.new()
+        let eye = q.name.starts_with("eye")
+        for k in 0..r.head.len() {
+            let c: view Stem = p.stems[k]
+            let end = c.root.add(c.way.scale(Plan.stem_long(c)))
+            let from = s.many
+            for i in 0..q.points.len() / model.POINT {
+                let at = at_of(q, i, 0)
+                s.point(end.add(c.turn.mul_vec3(at)), c.turn.mul_vec3(at_of(q, i, 12)), uv_of(q, i), if eye { [(r.head[k], 1.0)] } else { on_head(p, r, mouth, k, at) })
+            }
+            for i in 0..q.count / 3 { s.face(from + std.bytes.load_u32_le(q.order, i * 12), from + std.bytes.load_u32_le(q.order, i * 12 + 4), from + std.bytes.load_u32_le(q.order, i * 12 + 8)) }
+        }
+        m.parts.push(Skin.part(move s, if eye { q.name } else { "Heads" }, start + q.material))
+    }
+    let white = ivory(mut m)?
+    // the three plain pictures lie behind the ivory's
+    let smooth = m.pictures.len() - 3
+    let bite = Skin.new()
+    let skull = head.parts.find_index { q => !q.name.starts_with("eye") } ?? fail model.Bad { why: "no head" }
+    for t in mouth.teeth([at_of(head.parts[skull], q, 0) for q in 0..head.parts[skull].points.len() / model.POINT]) {
+        for k in 0..r.head.len() {
+            let c: view Stem = p.stems[k]
+            let end = c.root.add(c.way.scale(Plan.stem_long(c)))
+            tooth(mut bite, { q => end.add(c.turn.mul_vec3(q)) }, { q => c.turn.mul_vec3(q) }, t.at, t.down, t.long, t.long * 0.2, [(if t.top { r.head[k] } else { r.jaw[k] }, 1.0)])
+        }
+    }
+    m.parts.push(Skin.part(move bite, "Teeth", white))
+    if fin is .Some(f) {
+        let (sheet, slim) = cut_out(f)
+        m.pictures.push(image.png_encode(sheet)?)
+        let s = stuff("Fins", 1.0, m.pictures.len() - 1)
+        s.normal = .Some(smooth)
+        s.surface = .Some(smooth + 2)
+        s.cut = 0.5
+        s.thin = 0.45
+        s.thin_colour = [1.0, 0.55, 0.25]
+        m.materials.push(move s)
+        let fins = Skin.new()
+        for k in 0..r.head.len() {
+            let c: view Stem = p.stems[k]
+            let (a, b) = (0.36f32, 0.99f32)
+            blade(mut fins, c, neck, r.stem[k], a, b, (b - a) * Plan.stem_long(c) * slim * 1.25)
+        }
+        m.parts.push(Skin.part(move fins, "Fins", m.materials.len() - 1))
+    }
+}
+
+/// The drawing of a fin without its backdrop, and how high it is for its length. The colours run on over the edge, so no backdrop shows there.
+priv fn cut_out(f: image.Image) -> (image.Image, f32) {
+    let w = f.w.to_u64()
+    let h = f.h.to_u64()
+    let back = Backdrop.of(f)
+    let (x0, x1, y0, y1) = (w, 0u64, h, 0u64)
+    for y in 0..h { for x in 0..w { if !back.at(f, y * w + x) { x0 = std.num.min(x0, x); x1 = std.num.max(x1, x); y0 = std.num.min(y0, y); y1 = std.num.max(y1, y) } } }
+    let (wide, high) = (1024u64, 256u64)
+    let hue: Vec<math.Vec3> = Vec.filled(wide * high, math.Vec3.ZERO)
+    let open: Vec<f32> = Vec.filled(wide * high, 0.0)
+    let known: Vec<bool> = Vec.filled(wide * high, false)
+    let n = 3u64
+    for y in 0..high { for x in 0..wide {
+        let many = 0.0f32
+        for q in 0..n * n {
+            let a = x0 + (((x * n + q % n).to_f32() + 0.5) / (wide * n).to_f32() * (x1 - x0).to_f32()).to_u64()
+            let b = y0 + (((y * n + q / n).to_f32() + 0.5) / (high * n).to_f32() * (y1 - y0).to_f32()).to_u64()
+            let k = b * w + a
+            if back.at(f, k) { continue }
+            let c = math.Vec3.new(f.pixels[k * 4].to_f32(), f.pixels[k * 4 + 1].to_f32(), f.pixels[k * 4 + 2].to_f32()).scale(1.0 / 255.0)
+            // the rim dots are half backdrop
+            if back.rim(f, k) { continue }
+            hue[y * wide + x] = hue[y * wide + x].add(c)
+            many += 1.0
+        }
+        open[y * wide + x] = many / (n * n).to_f32()
+        if many > 0.0 { hue[y * wide + x] = hue[y * wide + x].scale(1.0 / many); known[y * wide + x] = true }
+    } }
+    for _go in 0..24 {
+        let was = known.clone()
+        for y in 1..high - 1 { for x in 1..wide - 1 {
+            let k = y * wide + x
+            if was[k] { continue }
+            let (sum, many) = (math.Vec3.ZERO, 0.0f32)
+            for q in [k - 1, k + 1, k - wide, k + wide] { if was[q] { sum = sum.add(hue[q]); many += 1.0 } }
+            if many > 0.0 { hue[k] = sum.scale(1.0 / many); known[k] = true }
+        } }
+    }
+    let out: Vec<u8> = []
+    for k in 0..hue.len() {
+        let c = if known[k] { hue[k] } else { math.Vec3.new(0.35, 0.24, 0.12) }
+        for v in [c.x, c.y, c.z, open[k]] { out.push(shapes.byte(v)) }
+    }
+    (image.Image { w: wide.to_u32(), h: high.to_u32(), pixels: move out }, (y1 - y0).to_f32() / (x1 - x0).to_f32())
+}

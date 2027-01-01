@@ -1,0 +1,29 @@
+namespace spin
+
+/// Stripes in both colours, one dot like the next only along x.
+priv fn striped(x: u64) -> math.Vec3 { if x / 4 % 2 == 0 { math.Vec3.new(0.8, 0.2, 0.2) } else { math.Vec3.new(0.2, 0.2, 0.2) } }
+
+test "a hole in a pattern is closed with the pattern, not with its average" {
+    provide { std.tasks.PoolTasks } {
+        let (w, h) = (96u64, 64u64)
+        let c: Vec<math.Vec3> = []
+        let gone: Vec<bool> = []
+        for y in 0..h * 2 { for x in 0..w {
+            let hole = y >= 20 && y < 44 && x >= 30 && x < 62
+            gone.push(hole)
+            c.push(if hole { math.Vec3.ZERO } else { striped(x) })
+        } }
+        let q = Quilt.laid(w, h, c, Vec.filled(w * h * 2, true), gone)
+        q.sewn()
+        let (right, all) = (0u64, 0u64)
+        for i in 0..w * h { if gone[i] { all += 1; if q.c[i].distance(striped(i % w)) < 0.2 { right += 1 } } }
+        assert right * 10 > all * 8
+        // and what was there is left alone
+        for i in 0..w * h { if !gone[i] { assert q.c[i] == c[i] } }
+    }
+}
+
+test "without good paint to take from, nothing is painted" {
+    let q = Quilt.laid(20, 20, Vec.filled(800, math.Vec3.ZERO), Vec.filled(800, true), Vec.filled(800, true))
+    assert q.all.len() == 0
+}

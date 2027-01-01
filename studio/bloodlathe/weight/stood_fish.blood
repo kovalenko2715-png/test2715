@@ -1,0 +1,82 @@
+/// Hangs a body that swims on the bones of a free fish (library/parts/fish) and hands it that one's stroke. Names, order and turns of the bones stay; each joint goes to the same share of its own length, of its height there, and of its width.
+namespace weight
+
+/// long: from the tip of the tail to the snout. wide: how far each fin reaches out, .L and .R, and at which spot. cut: its outline in the plane through the middle.
+struct Swimmer { low: sinew.V, high: sinew.V, wide: [sinew.V; 2], cut: Four }
+fn Skin.swimmer(s: Skin) -> Swimmer {
+    let (low, high) = (sinew.v(FAR, FAR, FAR), sinew.v(-FAR, -FAR, -FAR))
+    for i in 0..s.at.len() { if s.main[i] { let p = s.at[i]; low = sinew.v(low.x.min(p.x), low.y.min(p.y), low.z.min(p.z)); high = sinew.v(high.x.max(p.x), high.y.max(p.y), high.z.max(p.z)) } }
+    let mid = (low.x + high.x) * 0.5
+    let wide = [sinew.v(mid, 0.0, 0.0), sinew.v(mid, 0.0, 0.0)]
+    let end = low.z + (high.z - low.z) * 0.25
+    for i in 0..s.at.len() {
+        let p = s.at[i]
+        // the flukes of a whale aren't its flippers
+        if !s.main[i] || p.z < end { continue }
+        if p.x > wide[0].x { wide[0] = p }
+        if p.x < wide[1].x { wide[1] = p }
+    }
+    let nothing = Ridge { at: [], round: [] }
+    Swimmer { low, high, wide, cut: Four { legs: [], tall: high.y - low.y, mid, neck: nothing.clone(), tail: nothing, eyes: 0.0, notes: [], outline: s.outline(mid + (high.y - low.y) * 0.0037) } }
+}
+fn Swimmer.long(s: Swimmer) -> f64 { s.high.z - s.low.z }
+/// A spot of the one as a spot of the other. fin: it goes with the tip of the fin on its side.
+priv fn Swimmer.on(s: Swimmer, p: sinew.V, to: Swimmer, fin: bool) -> sinew.V {
+    let z = to.low.z + (p.z - s.low.z) / s.long() * to.long()
+    let ((l0, h0), (l1, h1)) = (s.cut.trunk(p.z), to.cut.trunk(z))
+    let y = if h0 - l0 > s.cut.tall * 0.02 && h1 - l1 > to.cut.tall * 0.02 { l1 + (p.y - l0) / (h0 - l0) * (h1 - l1) } else { to.low.y + (p.y - s.low.y) / s.cut.tall * to.cut.tall }
+    if !fin { return sinew.v(to.cut.mid, y, z) }
+    let side = if p.x > s.cut.mid { 0u64 } else { 1 }
+    let (a, b) = (s.wide[side], to.wide[side])
+    // from the middle of the body out to the tip, by its share
+    let out = (p.x - s.cut.mid) / (a.x - s.cut.mid)
+    let k = to.long() / s.long()
+    sinew.v(to.cut.mid + out * (b.x - to.cut.mid), y + ((b.y - (to.low.y + (a.y - s.low.y) * k)) * out), z + (b.z - (to.low.z + (a.z - s.low.z) * k)) * out)
+}
+priv fn is_fin(name: str) -> bool { name.contains("Flipper") || name.starts_with("Fin") || name.starts_with("Bone") }
+/// A rig of library/parts/fish, and not one with legs.
+pub fn swims(rig: model.Model) -> bool { rig.bone("Spine1") is .Some(_) && rig.bone("BackLeg.L") is .None }
+
+/// long: from snout to tail, in metres.
+pub fn stood_fish(move body: model.Model, rig: model.Model, long: f64, dress: Dress) -> (model.Model, Vec<str>) fails { Unknown } {
+    let its = skin(rig, 0)
+    let was = joints(rig)
+    let from = its.swimmer()
+    let first = skin(body, 0).swimmer()
+    let k = long / first.long()
+    let shift = sinew.v(-first.cut.mid * k, -first.low.y * k, -(first.low.z + first.high.z) * 0.5 * k)
+    baked(mut body, math.Mat4.from_rotation_translation(math.Quat.IDENTITY, narrow(shift)).mul(math.Mat4.from_scale(math.Vec3.splat(k.to_f32()))))
+    let net = skin(body, 0)
+    let to = net.swimmer()
+    let count = rig.bones.len()
+    let rest: Vec<sinew.V> = [from.on(was[i], to, is_fin(rig.bones[i].name)) for i in 0..count]
+    let rods: Vec<Rod> = []
+    for i in 0..count {
+        let name = rig.bones[i].name.clone()
+        if name.lower() == "root" { continue }
+        let next: Option<u64> = .None
+        for j in i + 1..count { if next is .None && rig.bones[j].up == .Some(i) && is_fin(rig.bones[j].name) == is_fin(name) { next = .Some(j) } }
+        let end = if next is .Some(j) { rest[j] } else if name == "Tail" { from.on(sinew.v(from.cut.mid, was[i].y, from.low.z), to, false) } else if is_fin(name) { to.wide[if was[i].x > from.cut.mid { 0u64 } else { 1 }] } else { from.on(sinew.v(from.cut.mid, was[i].y, from.high.z - from.long() * 0.02), to, false) }
+        rods.push(Rod { bone: i, from: rest[i], to: end })
+        if is_fin(name) || name == "Head" || name == "Face" { continue }
+        // a deep body hangs on the spine in it, from its belly to its back
+        for u in [0.0f64, 0.33, 0.67] {
+            let p = mix(rest[i], end, u)
+            let (belly, top) = to.cut.trunk(p.z)
+            if top - belly > to.cut.tall * 0.05 { rods.push(Rod { bone: i, from: sinew.v(p.x, belly + (top - belly) * 0.15, p.z), to: sinew.v(p.x, top - (top - belly) * 0.15, p.z) }) }
+        }
+    }
+    let shares = net.shares(rods)
+    let head = rig.bone("Head") ?? known(rig, "Face")?
+    let parts = clad(body, net, shares, rig, head, dress)?
+    let bones = boned(rig, rest)
+    let moves: Vec<model.Move> = []
+    for old in rig.moves {
+        let mv = old.clone()
+        for t in mut mv.tracks { if t.places.len() > 0 { let (a, b) = (rig.bones[t.bone].rest.at, bones[t.bone].rest.at); t.places = [b.add(p.sub(a).scale((to.long() / from.long()).to_f32())) for p in t.places] } }
+        moves.push(mv)
+    }
+    (model.Model { bones, parts, materials: body.materials.clone(), pictures: body.pictures.clone(), moves }, [])
+}
+/// What it can strike with: its mouth.
+pub fn snaps(m: model.Model, kilos: f32) -> model.Attack { model.Attack { kilos, parts: [model.Strike { from: if m.bone("Head") is .Some(_) { "Head" } else { "Face" }, to: if m.bone("Head") is .Some(_) { "Head" } else { "Face" }, kilos: kilos * 0.1, does: ["bite"] }] } }

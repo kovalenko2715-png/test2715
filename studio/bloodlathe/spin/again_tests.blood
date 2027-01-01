@@ -1,0 +1,37 @@
+/// A plain ball is photographed, its picture gets a dark band and slips a little. The band has to land where it was drawn.
+namespace spin
+
+test "a new drawing that slipped still lands on its own spot" {
+    provide { std.tasks.PoolTasks } {
+        let m = shapes.mesh_of(Doll {}, shapes.v3(-90.0, -6.0, -90.0), shapes.v3(90.0, 170.0, 115.0), 2.0)
+        let far = shapes.v3(900.0, 900.0, 900.0)
+        // from his left, so that the nose points to the left of the picture
+        let page = Page { name: "ball", across: 1, w: 400, h: 400, windows: [Window { toward: math.Vec3.X, up: math.Vec3.Y, mid: shapes.v3(0.0, 80.0, 0.0), tall: 220.0, low: far.scale(-1.0), high: far }] }
+        let tint: Vec<math.Vec3> = Vec.filled(m.at.len(), math.Vec3.splat(0.4))
+        let old = photograph(m, tint, page)
+        assert !backdrop(old, 40.0, 200.0)
+        assert backdrop(old, 380.0, 200.0)
+        let new = old.clone()
+        for y in 0..400u64 {
+            for x in 0..400u64 {
+                // eight dots to the right and four up of where it was, with a band four units wide at the ball's middle height
+                let from = (std.num.min(y + 4, 399) * 400 + (if x > 8 { x - 8 } else { 0 })) * 4
+                for e in 0..3u64 { new.pixels[(y * 400 + x) * 4 + e] = if y + 4 > 196 && y + 4 < 204 && !backdrop(old, (if x > 8 { x - 8 } else { 0 }).to_f32(), (y + 4).to_f32()) { 20 } else { old.pixels[from + e] } }
+            }
+        }
+        let skin = shapes.Mesh { at: m.at.clone(), tri: m.tri.clone() }
+        let laid = laid_again(mut skin, m.ups(), mut tint, page, new, 0.0)
+        assert std.f32.abs(laid[0].x - 8.0) <= 1.0
+        assert std.f32.abs(laid[0].y + 4.0) <= 1.0
+        for i in 0..m.at.len() {
+            let p = m.at[i]
+            if p.x < 75.0 {
+                // nothing changes on the side the camera can't see
+                if p.x < -10.0 { assert tint[i].x == 0.4 }
+                continue
+            }
+            if std.f32.abs(p.y - 80.0) < 1.0 { assert tint[i].x < 0.2 }
+            if std.f32.abs(p.y - 80.0) > 6.0 { assert tint[i].x > 0.3 }
+        }
+    }
+}

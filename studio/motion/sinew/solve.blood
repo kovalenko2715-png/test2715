@@ -1,0 +1,366 @@
+/// The search. A move is a row of poses, and the forces under the soles in each. Newton's law is asked of the whole body in every
+/// frame, muscles may pull only as hard as they are, feet that stand stand still; within that the search looks for the least effort.
+/// Nobody sets the timing of a swing or a settling: it comes out of what every part weighs.
+///
+/// (Spacetime constraints, Witkin and Kass 1988, for a whole body with contact forces.)
+namespace sinew
+
+/// What one frame asks of one sole point. load: how much of the body's weight it may carry at most.
+@derive(Copy)
+pub struct Tread { pub down: bool = false, pub kept: bool = false, pub load: f64 = 0.0, pub clear: f64 = 0.0, pub even: f64 = 0.0, pub at: V = V {}, pub sure: f64 = 0.0 }
+
+/// Something wanted at a moment. what: 0 a spot of a part lies there, 1 it moves that fast, 2 a part's own direction points that way, 3 an angle has this value.
+@derive(Copy)
+pub struct Want { pub frame: u64, pub what: u64, pub part: u64, pub spot: V = V {}, pub to: V = V {}, pub weight: V = V { x: 1.0, y: 1.0, z: 1.0 } }
+
+/// A push from outside, on a spot of a part.
+@derive(Copy)
+pub struct Push { pub frame: u64, pub part: u64, pub spot: V, pub force: V }
+
+/// How much each thing counts.
+@derive(Copy)
+pub struct Taste {
+    pub law: f64 = 60.0
+    pub effort: f64 = 1.0
+    pub soft: f64 = 0.0006      // against jerking: for each radian per second per second
+    pub legs: f64 = 0.10        // pull towards the posture it was made in
+    pub trunk: f64 = 0.7
+    pub loose: f64 = 0.6
+    pub lean: f64 = 1.0         // the same for joints that say themselves how much they keep to the pose
+    pub whole: f64 = 1.0        // and for the body as a whole
+    pub ahead: f64 = 0.05       // how far along it is counts less, unless a finished clip is followed
+    pub temper: f64 = 0.8       // the share of its strength it is willing to use
+}
+
+pub struct Score {
+    pub frames: u64
+    pub step: f64               // seconds between frames
+    pub round: bool             // the last frame leads into the first
+    pub way: f64                // how far ahead it gets in one round
+    pub treads: Vec<Tread>      // frames x soles
+    pub wants: Vec<Want>
+    pub pushes: Vec<Push>
+    /// The pose it leans towards, frame by frame.
+    pub like: Vec<f64>
+    /// Frames that may not change.
+    pub fixed: Vec<bool>
+    /// The share of its strength that is left, frame by frame: a dying one has less and less.
+    pub power: Vec<f64>
+    pub taste: Taste
+}
+
+pub struct Take { pub q: Vec<f64>, pub f: Vec<f64> }
+
+const EPS: f64 = 1.0e-6
+
+/// Every part's place for a pose and for each of its small changes.
+priv struct Stands { s: Vec<Stand>, a: Vec<V> }
+
+pub struct Solver { pub b: Beast, pub nq: u64, pub nf: u64, pub n: u64, pub rows: u64, most: u64 }
+
+pub fn solver(move b: Beast, wants: u64) -> Solver {
+    let nq = b.angles
+    let nf = b.soles.len() * 3
+    let h = b.hinges.len()
+    // law 6, then for each angle effort, limit, posture and softness, for each sole 11, and the wants of the frame
+    Solver { nq, nf, n: nq + nf, rows: 6 + h * 5 + 12 + b.parts.len() + b.soles.len() * 11 + wants * 3, most: wants, b: move b }
+}
+
+@inline
+fn over(x: f64) -> f64 { if x > 0.0 { x } else { 0.0 } }
+
+/// What is wrong in frame t. before and after are the neighbours' stands, moved by where they are in a walk that goes round.
+fn Solver.wrong(k: Solver, w: Score, t: u64, s0: [Stand], s1: [Stand], s2: [Stand], a1: [V], q0: [f64], q1: [f64], q2: [f64], o0: V, o2: V, f0: [f64], f1: [f64], mut out: [f64], mut tau: [f64]) {
+    let b = k.b
+    let np = b.parts.len()
+    let h = w.step
+    let ih = 1.0 / h
+    let weight = b.mass * G
+    let nh = b.hinges.len()
+    let force: [V; 48] = [V {}; 48]
+    let turn: [V; 48] = [V {}; 48]
+    for i in 0..np {
+        let m = b.parts[i].mass
+        if m <= 0.0 { continue }
+        let c1 = s1[i].c
+        let v0 = c1.sub(s0[i].c.add(o0))
+        let v1 = s2[i].c.add(o2).sub(c1)
+        let acc = v1.sub(v0).scale(ih * ih)
+        let push = v(acc.x * m, (acc.y + G) * m, acc.z * m)
+        let l0 = s0[i].h.half(s1[i].h).of(between(s0[i].r, s1[i].r))
+        let l1 = s1[i].h.half(s2[i].h).of(between(s1[i].r, s2[i].r))
+        force[i] = push
+        turn[i] = c1.sub(s1[i].p).cross(push).add(l1.sub(l0).scale(ih * ih))
+    }
+    let ns = b.soles.len()
+    for i in 0..ns {
+        let o = b.soles[i]
+        let f = v(f1[i * 3], f1[i * 3 + 1], f1[i * 3 + 2]).scale(weight)
+        let r = s1[o.part].r.of(o.at)
+        force[o.part] = force[o.part].sub(f)
+        turn[o.part] = turn[o.part].sub(r.cross(f))
+    }
+    for p in w.pushes {
+        if p.frame == t {
+            force[p.part] = force[p.part].sub(p.force)
+            turn[p.part] = turn[p.part].sub(s1[p.part].r.of(p.spot).cross(p.force))
+        }
+    }
+    let i = np - 1
+    while i > 0 {
+        let u = b.parts[i].up ?? 0
+        force[u] = force[u].add(force[i])
+        turn[u] = turn[u].add(turn[i]).add(s1[i].p.sub(s1[u].p).cross(force[i]))
+        i -= 1
+    }
+    // nothing holds the body but the ground
+    let taste = w.taste
+    let kf = taste.law / weight
+    let kt = taste.law / (weight * b.hip)
+    out[0] = force[0].x * kf
+    out[1] = force[0].y * kf
+    out[2] = force[0].z * kf
+    out[3] = turn[0].x * kt
+    out[4] = turn[0].y * kt
+    out[5] = turn[0].z * kt
+    let at = 6u64
+    for j in 0..nh {
+        let g = b.hinges[j]
+        let q = q1[6 + j]
+        let need = (if g.slide { force[g.part] } else { turn[g.part] }).dot(a1[6 + j])
+        let speed = (q2[6 + j] - q0[6 + j]) * 0.5 * ih
+        let pull = need + g.spring * q + g.damp * speed - g.carry
+        tau[j] = pull
+        let much = pull / (g.strong * taste.temper * w.power[t])
+        out[at] = much * taste.effort
+        out[at + 1] = (over(much - 1.0) - over(-much - 1.0)) * 12.0
+        out[at + 2] = (over(q - g.high) - over(g.low - q)) * 60.0
+        let hold = if g.keep > 0.0 { g.keep * taste.lean } else if g.carry != 0.0 { taste.loose } else if b.parts[g.part].rest.x == 0.0 { taste.trunk } else { taste.legs }
+        out[at + 3] = (q - w.like[t * k.nq + 6 + j]) * hold
+        out[at + 4] = (q2[6 + j] - 2.0 * q + q0[6 + j]) * ih * ih * taste.soft
+        at += 5
+    }
+    // the trunk itself: carried level at its own height
+    for j in 0u64..6 {
+        let like = w.like[t * k.nq + j]
+        out[at + j] = (q1[j] - like) * (if j < 3 { 0.8 } else { 1.0 }) * (if j == 2 { taste.ahead } else { 1.0 }) * taste.whole
+        let c0 = if j == 0 { o0.x } else if j == 2 { o0.z } else { 0.0 }
+        let c2 = if j == 0 { o2.x } else if j == 2 { o2.z } else { 0.0 }
+        out[at + 6 + j] = (q2[j] + c2 - 2.0 * q1[j] + q0[j] + c0) * ih * ih * taste.soft * 4.0
+    }
+    at += 12
+    for i in 0..ns {
+        let o = b.soles[i]
+        let d = w.treads[t * ns + i]
+        let x = s1[o.part].p.add(s1[o.part].r.of(o.at))
+        let f = v(f1[i * 3], f1[i * 3 + 1], f1[i * 3 + 2])
+        for c in 0u64..11 { out[at + c] = 0.0 }
+        if d.down {
+            out[at] = x.y * 300.0
+            if d.kept {
+                let was = s0[o.part].p.add(o0).add(s0[o.part].r.of(o.at))
+                out[at + 1] = (x.x - was.x) * 900.0
+                out[at + 2] = (x.z - was.z) * 900.0
+            }
+            out[at + 3] = over(-f.y) * 400.0
+            out[at + 4] = over(std.f64.sqrt(f.x * f.x + f.z * f.z + 1.0e-10) - 0.6 * f.y) * 200.0
+            out[at + 5] = over(f.y - d.load) * 120.0
+            out[at + 6] = (f.x - f0[i * 3]) * 4.0
+            out[at + 7] = (f.y - f0[i * 3 + 1]) * 4.0
+            out[at + 8] = (f.z - f0[i * 3 + 2]) * 4.0
+            out[at + 9] = (x.x - d.at.x) * d.sure
+            out[at + 10] = (x.z - d.at.z) * d.sure
+        } else {
+            out[at] = over(d.clear - x.y) * 25.0
+            out[at + 1] = over(-x.y) * 200.0
+            out[at + 2] = (x.y - d.clear) * d.even
+            out[at + 6] = f.x * 100.0
+            out[at + 7] = f.y * 100.0
+            out[at + 8] = f.z * 100.0
+            out[at + 9] = (x.x - d.at.x) * d.sure
+            out[at + 10] = (x.z - d.at.z) * d.sure
+        }
+        at += 11
+    }
+    for i in 0..np {
+        let g = b.parts[i].fat
+        out[at + i] = if g > 0.0 { over(g - low(s1[i].c.y, s1[i].p.y)) * 30.0 } else { 0.0 }
+    }
+    at += np
+    for z in at..k.rows { out[z] = 0.0 }
+    for g in w.wants {
+        if g.frame != t { continue }
+        let s = s1[g.part]
+        let r = if g.what == 0 {
+            s.p.add(s.r.of(g.spot)).sub(g.to)
+        } else if g.what == 1 {
+            s2[g.part].p.add(o2).add(s2[g.part].r.of(g.spot)).sub(s0[g.part].p.add(o0)).sub(s0[g.part].r.of(g.spot)).scale(0.5 * ih).sub(g.to)
+        } else if g.what == 2 {
+            s.r.of(g.spot).sub(g.to)
+        } else {
+            v(q1[g.part] - g.to.x, 0.0, 0.0)
+        }
+        out[at] = r.x * g.weight.x
+        out[at + 1] = r.y * g.weight.y
+        out[at + 2] = r.z * g.weight.z
+        at += 3
+    }
+}
+
+priv fn around(w: Score, t: u64) -> (u64, u64, V, V) {
+    let back = if t == 0 { w.frames - 1 } else { t - 1 }
+    let next = if t + 1 == w.frames { 0u64 } else { t + 1 }
+    (back, next, if t == 0 { v(0.0, 0.0, -w.way) } else { V {} }, if t + 1 == w.frames { v(0.0, 0.0, w.way) } else { V {} })
+}
+priv fn counts(w: Score, t: u64) -> bool { w.round || (t > 0 && t + 1 < w.frames) }
+
+/// All of it added up, squared. `tau` gets the pull of every muscle in every frame.
+pub fn Solver.cost(k: Solver, w: Score, x: Take, mut tau: Vec<f64>) -> f64 needs { std.tasks.Tasks } {
+    let np = k.b.parts.len()
+    let st: Vec<Stand> = Vec.filled(np * w.frames, Stand {})
+    let ax: Vec<V> = Vec.filled(k.nq * w.frames, V {})
+    for t in 0..w.frames { k.b.stand(x.q[t * k.nq..(t + 1) * k.nq], mut st.slice_mut(t * np, (t + 1) * np), mut ax.slice_mut(t * k.nq, (t + 1) * k.nq)) }
+    let nh = k.b.hinges.len()
+    let long = k.rows + nh
+    let all: Vec<f64> = Vec.filled(w.frames * long, 0.0)
+    std.tasks.par_for_chunks_mut(mut all.view_of_mut(), long, { (t: u64, mut out: [f64]) -> () =>
+        if counts(w, t) {
+            let (a, c, oa, oc) = around(w, t)
+            let pull: Vec<f64> = Vec.filled(nh, 0.0)
+            k.wrong(w, t, st[a * np..(a + 1) * np], st[t * np..(t + 1) * np], st[c * np..(c + 1) * np], ax[t * k.nq..(t + 1) * k.nq],
+                x.q[a * k.nq..(a + 1) * k.nq], x.q[t * k.nq..(t + 1) * k.nq], x.q[c * k.nq..(c + 1) * k.nq], oa, oc,
+                x.f[a * k.nf..(a + 1) * k.nf], x.f[t * k.nf..(t + 1) * k.nf], mut out, mut pull.view_of_mut())
+            for j in 0..nh { out[k.rows + j] = pull[j] }
+        }
+    })
+    tau.clear()
+    let sum = 0.0f64
+    for t in 0..w.frames {
+        for i in 0..k.rows { sum += all[t * long + i] * all[t * long + i] }
+        for j in 0..nh { tau.push(all[t * long + k.rows + j]) }
+    }
+    sum
+}
+
+/// How each number of three neighbouring frames changes what is wrong in the middle one: rows x 3n, and the rows themselves at the end.
+fn Solver.slopes(k: Solver, w: Score, x: Take, mut all: Vec<f64>) needs { std.tasks.Tasks } {
+    let np = k.b.parts.len()
+    let nq = k.nq
+    let nf = k.nf
+    // every pose with each of its angles moved a little
+    let one = np * (nq + 1)
+    let st: Vec<Stand> = Vec.filled(one * w.frames, Stand {})
+    std.tasks.par_for_chunks_mut(mut st.view_of_mut(), one, { (t: u64, mut out: [Stand]) -> () =>
+        let q = x.q[t * nq..(t + 1) * nq].to_vec()
+        let ax: Vec<V> = Vec.filled(nq, V {})
+        k.b.stand(q, mut out[0..np], mut ax.view_of_mut())
+        for j in 0..nq {
+            q[j] += EPS
+            k.b.stand(q, mut out[(j + 1) * np..(j + 2) * np], mut ax.view_of_mut())
+            q[j] = x.q[t * nq + j]
+        }
+    })
+    let n3 = k.n * 3
+    let long = k.rows * (n3 + 1)
+    std.tasks.par_for_chunks_mut(mut all.view_of_mut(), long, { (t: u64, mut out: [f64]) -> () =>
+        for i in 0..long { out[i] = 0.0 }
+        if counts(w, t) {
+            let (a, c, oa, oc) = around(w, t)
+            let ts: [u64; 3] = [a, t, c]
+            let qs = [x.q[a * nq..(a + 1) * nq].to_vec(), x.q[t * nq..(t + 1) * nq].to_vec(), x.q[c * nq..(c + 1) * nq].to_vec()]
+            let fs = [x.f[a * nf..(a + 1) * nf].to_vec(), x.f[t * nf..(t + 1) * nf].to_vec()]
+            let ax: Vec<V> = Vec.filled(nq, V {})
+            let sc: Vec<Stand> = Vec.filled(np, Stand {})
+            let pull: Vec<f64> = Vec.filled(k.b.hinges.len(), 0.0)
+            let r0: Vec<f64> = Vec.filled(k.rows, 0.0)
+            let r1: Vec<f64> = Vec.filled(k.rows, 0.0)
+            k.b.stand(qs[1], mut sc.view_of_mut(), mut ax.view_of_mut())
+            k.wrong(w, t, st[a * one..a * one + np], st[t * one..t * one + np], st[c * one..c * one + np], ax, qs[0], qs[1], qs[2], oa, oc, fs[0], fs[1], mut r0.view_of_mut(), mut pull.view_of_mut())
+            for i in 0..k.rows { out[k.rows * n3 + i] = r0[i] }
+            for s in 0u64..3 {
+                for j in 0..nq {
+                    qs[s][j] += EPS
+                    if s == 1 { k.b.stand(qs[1], mut sc.view_of_mut(), mut ax.view_of_mut()) }
+                    let from: [u64; 3] = [a * one, t * one, c * one]
+                    from[s] += (j + 1) * np
+                    k.wrong(w, t, st[from[0]..from[0] + np], st[from[1]..from[1] + np], st[from[2]..from[2] + np], ax, qs[0], qs[1], qs[2], oa, oc, fs[0], fs[1], mut r1.view_of_mut(), mut pull.view_of_mut())
+                    qs[s][j] = x.q[ts[s] * nq + j]
+                    for i in 0..k.rows { out[i * n3 + s * k.n + j] = (r1[i] - r0[i]) / EPS }
+                }
+                if s == 1 { k.b.stand(qs[1], mut sc.view_of_mut(), mut ax.view_of_mut()) }
+                if s == 2 { continue }
+                for j in 0..nf {
+                    fs[s][j] += EPS
+                    k.wrong(w, t, st[a * one..a * one + np], st[t * one..t * one + np], st[c * one..c * one + np], ax, qs[0], qs[1], qs[2], oa, oc, fs[0], fs[1], mut r1.view_of_mut(), mut pull.view_of_mut())
+                    fs[s][j] = x.f[ts[s] * nf + j]
+                    for i in 0..k.rows { out[i * n3 + s * k.n + nq + j] = (r1[i] - r0[i]) / EPS }
+                }
+            }
+        }
+    })
+}
+
+/// Improves the move, `rounds` times at most. Tells how it goes.
+pub fn Solver.solve(k: Solver, w: Score, mut x: Take, rounds: u64) -> f64 needs { std.tasks.Tasks, blas.Blas, std.sys.Stdio } fails { blas.Error } {
+    let tau: Vec<f64> = []
+    let best = k.cost(w, x, mut tau)
+    std.sys.Stdio.eprintln("begins at ${best.round()}")
+    let n = k.n
+    let n3 = n * 3
+    let nt = w.frames
+    let all: Vec<f64> = Vec.filled(nt * k.rows * (n3 + 1), 0.0)
+    let square: Vec<f64> = Vec.filled(n3 * n3, 0.0)
+    let small = 0.001f64
+    let calm = 0u64
+    for r in 0..rounds {
+        k.slopes(w, x, mut all)
+        let h = sparse(nt, n, w.round)
+        let g: Vec<f64> = Vec.filled(nt * n, 0.0)
+        for t in 0..nt {
+            if !counts(w, t) { continue }
+            let (a, c, _, _) = around(w, t)
+            let ts: [u64; 3] = [a, t, c]
+            let from = t * k.rows * (n3 + 1)
+            let j = all[from..from + k.rows * n3]
+            let e = all[from + k.rows * n3..from + k.rows * (n3 + 1)]
+            blas.Blas.dgemm(.Trans, .NoTrans, n3, n3, k.rows, 1.0, j, n3, j, n3, 0.0, mut square.view_of_mut(), n3)?
+            for p in 0u64..3 {
+                for q in 0u64..3 { if ts[p] >= ts[q] { h.add(ts[p], ts[q], square, p * n * n3 + q * n, n3) } }
+            }
+            for i in 0..k.rows {
+                if e[i] == 0.0 { continue }
+                for p in 0u64..3 { for q in 0..n { g[ts[p] * n + q] += j[i * n3 + p * n + q] * e[i] } }
+            }
+        }
+        for t in 0..nt { if w.fixed[t] { h.lock(t, mut g) } }
+        let took = false
+        for _ in 0u64..8 {
+            let d = h.solved(g, small)?
+            let y = Take { q: x.q.clone(), f: x.f.clone() }
+            let far = 0.0f64
+            for t in 0..nt { for i in 0..k.nq { if std.f64.abs(d[t * n + i]) > far { far = std.f64.abs(d[t * n + i]) } } }
+            // no leaps: what is true nearby isn't true far off. The whole step gets shorter, or feet would leave their place
+            let part = if far > 0.35 { 0.35 / far } else { 1.0 }
+            for t in 0..nt {
+                for i in 0..k.nq { y.q[t * k.nq + i] -= d[t * n + i] * part }
+                for i in 0..k.nf { y.f[t * k.nf + i] -= d[t * n + k.nq + i] * part }
+            }
+            let now = k.cost(w, y, mut tau)
+            if now < best {
+                let gain = (best - now) / best
+                calm = if gain < 0.002 { calm + 1 } else { 0 }
+                if r % 5 == 0 || calm > 2 { std.sys.Stdio.eprintln("  round $r: ${(now * 100.0).round() / 100.0}  (largest step ${(far * 1000.0).round() / 1000.0}, held back $small)") }
+                best = now
+                x = move y
+                small = small * 0.3
+                if small < 1.0e-9 { small = 1.0e-9 }
+                took = true
+                break
+            }
+            small = small * 6.0
+        }
+        if !took || calm > 2 { break }
+    }
+    let _ = k.cost(w, x, mut tau)
+    best
+}

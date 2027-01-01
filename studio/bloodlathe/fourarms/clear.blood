@@ -1,0 +1,290 @@
+/// Keeps four weapons and four arms out of the body, out of each other and off the floor. Whatever meets pushes apart a little, at every moment of a move; each push is spread over the moments before and after it,
+/// so an arm swings round an obstacle and doesn't jump. That goes on until nothing meets.
+namespace fourarms
+
+/// How far apart things stay, in metres.
+const GAP: f32 = 0.018
+
+/// The nearest spots of two lengths.
+fn nearest(p: Rod, q: Rod) -> (math.Vec3, math.Vec3, f32) {
+    let (d, e, r) = (p.b.sub(p.a), q.b.sub(q.a), p.a.sub(q.a))
+    let (a, c, f) = (d.dot(d).max(1.0e-9), e.dot(e).max(1.0e-9), e.dot(r))
+    let (g, b) = (d.dot(r), d.dot(e))
+    let under = a * c - b * b
+    let s = if under > 1.0e-9 { ((b * f - g * c) / under).max(0.0).min(1.0) } else { 0.5 }
+    let t = (b * s + f) / c
+    if t < 0.0 { t = 0.0; s = (-g / a).max(0.0).min(1.0) } else if t > 1.0 { t = 1.0; s = ((b - g) / a).max(0.0).min(1.0) }
+    (p.a.add(d.scale(s)), q.a.add(e.scale(t)), s)
+}
+
+/// The body without its arms, as rods that hang on bones, seen from those bones at rest.
+struct Hide { on: Vec<(u64, Rod)> }
+fn share(all: Vec<f32>, part: f32) -> f32 {
+    if all.is_empty() { return 0.0 }
+    let s = all.clone()
+    s.sort_by { a, b => if a < b { std.Ordering.Less } else if a > b { std.Ordering.Greater } else { std.Ordering.Equal } }
+    s[((s.len() - 1).to_f32() * part).to_u64()]
+}
+fn hide(m: model.Model, at: Vec<model.Stand>) -> Hide fails { model.Bad } {
+    let out: Vec<(u64, Rod)> = []
+    // each spot of the skin with the bone that holds most of it
+    let spots: Vec<(u64, math.Vec3)> = []
+    for p in m.parts {
+        if !p.bends || p.name.contains("_low_") { continue }
+        for i in 0..p.points.len() / model.POINT {
+            let best = 0u64
+            for k in 1u64..4 { if p.points[i * model.POINT + 36 + k] > p.points[i * model.POINT + 36 + best] { best = k } }
+            spots.push((p.points[i * model.POINT + 32 + best].to_u64(), load3(p, i, 0)))
+        }
+    }
+    let (pelvis, one_, two_, three) = (there(m, "pelvis")?, there(m, "spine_01")?, there(m, "spine_02")?, there(m, "spine_03")?)
+    let (neck, head) = (there(m, "neck_01")?, there(m, "Head")?)
+    // the trunk is wider than deep: two rods side by side for each length of it
+    for (bone, others, from, to) in [(pelvis, [pelvis, pelvis], at[pelvis].at.y - 0.05, at[one_].at.y), (two_, [one_, two_], at[one_].at.y, at[three].at.y), (three, [three, three], at[three].at.y, at[neck].at.y - 0.03)] {
+        let (wide, fore, hind): (Vec<f32>, Vec<f32>, Vec<f32>) = ([], [], [])
+        for (b, p) in spots { if (b == others[0] || b == others[1]) && p.y > from - 0.02 && p.y < to + 0.02 { wide.push(p.x.abs()); if p.z > at[bone].at.z { fore.push(p.z) } else { hind.push(p.z) } } }
+        if wide.len() < 8 { continue }
+        let (w, f, h) = (share(wide, 0.88), share(fore, 0.85), share(hind, 0.15))
+        let r = ((f - h) * 0.5).max(0.04)
+        let x = (w - r).max(0.0)
+        for s in [-1.0f32, 1.0] { out.push((bone, Rod { a: v(s * x, from, (f + h) * 0.5).sub(at[bone].at), b: v(s * x, to, (f + h) * 0.5).sub(at[bone].at), r })) }
+    }
+    for (bone, end) in [(head, Option<str>.None), (there(m, "thigh_l")?, Option.Some("calf_l")), (there(m, "thigh_r")?, .Some("calf_r")), (there(m, "calf_l")?, .Some("foot_l")), (there(m, "calf_r")?, .Some("foot_r"))] {
+        let mine: Vec<math.Vec3> = []
+        for (b, p) in spots { if b == bone { mine.push(p.sub(at[bone].at)) } }
+        if mine.len() < 8 { continue }
+        let far = match end { .Some(n) => at[there(m, n)?].at.sub(at[bone].at), .None => { let top = 0.0f32; for p in mine { top = top.max(p.y) }; v(0.0, top * 0.62, 0.0) } }
+        let way = far.normalize_or_zero()
+        let off = [p.sub(way.scale(p.dot(way))).length() for p in mine]
+        out.push((bone, Rod { a: if end is .None { way.scale(0.05) } else { math.Vec3.ZERO }, b: far, r: share(off, 0.85) }))
+    }
+    Hide { on: move out }
+}
+
+/// One arm as it stands: shoulder, elbow, wrist, how the hand is turned from rest, and which way the elbow bulges.
+@derive(Copy)
+struct Pose { from: math.Vec3, elbow: math.Vec3, wrist: math.Vec3, hand: math.Quat, bulge: math.Vec3 }
+/// How far the weapon may lean against the forearm: with a straight wrist it leaves the fist at fifty degrees.
+const STRAIGHT: f32 = 0.876
+const WRIST: f32 = 0.75
+fn Arm.pose(a: Arm, from: math.Vec3, w: Want) -> Pose {
+    let whole = a.long[0] + a.long[1]
+    let way = w.at.sub(from)
+    let far = way.length().max(0.001)
+    let wrist = from.add(way.scale(far.min(whole * 0.985).max(whole * 0.42) / far))
+    let elbow = moves.bend(from, wrist, a.long[0], a.long[1], w.pole)
+    let f = wrist.sub(elbow).normalize_or_zero()
+    let hand = match w.base {
+        .Some((turn, was)) => math.Quat.from_rotation_arc(was, w.way).mul(turn),
+        .None => {
+            if a.held == .Shield {
+                // it faces where it is told, as far as the wrist lets it, with its top up
+                let angle = std.f32.acos(f.dot(w.way).max(-1.0).min(1.0))
+                let to = if angle > WRIST { math.Quat.IDENTITY.slerp(math.Quat.from_rotation_arc(f, w.way), WRIST / angle).mul_vec3(f) } else { w.way }
+                aim(a.along, a.thumb, to, v(0.0, 1.0, 0.25))
+            } else {
+                let angle = std.f32.acos(f.dot(w.way).max(-1.0).min(1.0))
+                let axis = f.cross(w.way).normalize_or_zero()
+                let bent = angle.max(STRAIGHT - WRIST).min(STRAIGHT + WRIST)
+                let blade = math.Quat.from_axis_angle(axis, bent).mul_vec3(f)
+                let along = math.Quat.from_axis_angle(axis, bent - STRAIGHT).mul_vec3(f)
+                aim(a.blade(), a.along, blade, along)
+            }
+        },
+    }
+    Pose { from, elbow, wrist, hand, bulge: elbow.sub(from.lerp(wrist, 0.5)) }
+}
+
+/// Everything about one moment that doesn't change while arms give way.
+struct Moment { from: [math.Vec3; 4], body: Vec<Rod>, ahead: math.Vec3 }
+/// Pushes of one round: how far to move a wrist, and how to turn its weapon.
+@derive(Copy)
+struct Push { by: math.Vec3, turn: math.Vec3 }
+
+/// Hand h, whose wrist is at `wrist`, is pushed by `deep` along `way` at `spot`: partly moved and partly turned, the more the farther out it is met.
+fn give(mut to: [Push; 4], h: u64, wrist: math.Vec3, spot: math.Vec3, way: math.Vec3, deep: f32, turns: bool, big: f32) {
+    let arm = spot.sub(wrist)
+    let lever = arm.dot(arm)
+    let k = if turns { lever / (lever + 0.05 * big * big) } else { 0.0 }
+    to[h].by = to[h].by.add(way.scale(deep * (1.0 - k)))
+    if turns && lever > 0.0004 { to[h].turn = to[h].turn.add(arm.cross(way).scale(deep * k / lever)) }
+}
+
+/// The deepest that anything is in anything else, once it is over, and where: seconds are for whoever calls. `hand` is the one that can best go another way, `other` the one it meets, or itself again.
+struct Left { deep: f32, moment: u64, what: str, hand: u64, other: u64 }
+
+/// Two weapons can end up on the wrong sides of each other, and then every push holds them there. So if something is left, it begins again with that hand led round it
+/// for a quarter of a second, by front, back, above, below, left and right. If that isn't enough, with the other hand, then both in a wider bow. Of the ways that leave nothing it takes the one on which the hands turn most evenly.
+/// In a loop the hand is held that much elsewhere all the time, so that the end still meets the beginning.
+/// One blow can get stuck in two places: what is left after the best way round is looked at again in the same way.
+fn cleared(arms: [Arm; 4], moments: Vec<Moment>, mut want: Vec<[Want; 4]>, loops: bool, rounds: u64) -> Left needs { std.tasks.Tasks } {
+    let first = want.clone()
+    let best = settled(arms, moments, mut want, loops, rounds, 1.0)
+    // who is larger has to be led farther, and gives way in larger steps
+    let big = arms[0].size.max(1.0)
+    for _again in 0u64..3 {
+        if best.deep <= STUCK { return best }
+        let (stuck, hands, before) = (best.moment, [best.hand, best.other], best.deep)
+        let ahead = moments[stuck].ahead
+        let side = math.Vec3.Y.cross(ahead).normalize_or_zero()
+        let led = first.clone()
+        for (k, wide) in [(0u64, 0.10f32), (1, 0.10), (0, 0.18), (1, 0.18)] {
+            if best.deep <= STUCK || (k == 1 && hands[1] == hands[0]) { continue }
+            let h = hands[k]
+            let tries: Vec<Try> = []
+            for way in [ahead, ahead.neg(), math.Vec3.Y, math.Vec3.Y.neg(), side, side.neg()] {
+                let from = first.clone()
+                for i in 0..from.len() {
+                    let off = if loops { 0.0 } else { (i.to_f32() - stuck.to_f32()).abs() / 15.0 }
+                    if off < 1.0 { from[i][h].at = from[i][h].at.add(way.scale(wide * big * (1.0 + std.f32.cos(off * std.f32.PI)))) }
+                }
+                tries.push(Try { want: from.clone(), from: move from, left: best.clone(), rough: 0.0 })
+            }
+            std.tasks.par_for_chunks_mut(mut tries.view_of_mut(), 1, { (_i: u64, mut one: [Try]) -> () =>
+                one[0].left = settled(arms, moments, mut one[0].want, loops, rounds, big)
+                one[0].rough = rough(arms, moments, one[0].want)
+            })
+            let even = std.f32.INFINITY
+            for t in tries {
+                let clean = t.left.deep <= STUCK
+                if if clean { t.rough < even } else { t.left.deep < best.deep } {
+                    best = t.left.clone()
+                    want = t.want.clone()
+                    led = t.from.clone()
+                    if clean { even = t.rough }
+                }
+            }
+        }
+        if best.deep >= before { break }
+        first = led
+    }
+    best
+}
+/// One way round: where the hands were sent, where they ended up, what was left, and how unevenly they turn.
+priv struct Try { from: Vec<[Want; 4]>, want: Vec<[Want; 4]>, left: Left, rough: f32 }
+/// How far the hands turn from one moment to the next, the sudden ones counting most.
+priv fn rough(arms: [Arm; 4], moments: Vec<Moment>, want: Vec<[Want; 4]>) -> f32 {
+    let sum = 0.0f32
+    for h in 0u64..4 {
+        let was = arms[h].pose(moments[0].from[h], want[0][h]).hand
+        for i in 1..moments.len() {
+            let now = arms[h].pose(moments[i].from[h], want[i][h]).hand
+            let turn = 1.0 - was.dot(now).abs().min(1.0)
+            sum += turn * turn
+            was = now
+        }
+    }
+    sum
+}
+/// More than this left, in metres, and it tries another way round.
+const STUCK: f32 = 0.004
+
+fn settled(arms: [Arm; 4], moments: Vec<Moment>, mut want: Vec<[Want; 4]>, loops: bool, rounds: u64, big: f32) -> Left {
+    let gear = [a.rods() for a in arms]
+    let fist = [Rod { a: a.along.scale(0.03 * a.size), b: a.fist().add(a.along.scale(0.02 * a.size)), r: 0.055 * a.size } for a in arms]
+    let n = moments.len()
+    let left = Left { deep: 0.0, moment: 0, what: "", hand: 0, other: 0 }
+    for round in 0..rounds {
+        let last = round + 1 == rounds
+        let push: Vec<[Push; 4]> = [[Push { by: math.Vec3.ZERO, turn: math.Vec3.ZERO }; 4] for _i in 0..n]
+        for i in 0..n {
+            let mo: view Moment = moments[i]
+            let poses = [arms[h].pose(mo.from[h], want[i][h]) for h in 0u64..4]
+            let held = [[Rod { a: poses[h].wrist.add(poses[h].hand.mul_vec3(r.a)), b: poses[h].wrist.add(poses[h].hand.mul_vec3(r.b)), r: r.r } for r in gear[h]] for h in 0u64..4]
+            let limbs_ = [[Rod { a: poses[h].from.lerp(poses[h].elbow, 0.2), b: poses[h].elbow, r: arms[h].thick[0] }, Rod { a: poses[h].elbow, b: poses[h].wrist, r: arms[h].thick[1] }, Rod { a: poses[h].wrist.add(poses[h].hand.mul_vec3(fist[h].a)), b: poses[h].wrist.add(poses[h].hand.mul_vec3(fist[h].b)), r: fist[h].r }] for h in 0u64..4]
+            for h in 0u64..4 {
+                for g in held[h] {
+                    for b in mo.body {
+                        let (p, q, _) = nearest(g, b)
+                        let gone = p.sub(q)
+                        let deep = g.r + b.r + GAP - gone.length()
+                        if deep <= 0.0 { continue }
+                        if last && deep - GAP > left.deep { left = Left { deep: deep - GAP, moment: i, what: "hand $h's weapon and the body", hand: h, other: h } }
+                        // right inside, the nearest skin may be the wrong side: then towards the front, where the arm came from
+                        let sure = (gone.length() / b.r).min(1.0)
+                        let way = gone.normalize_or_zero().scale(sure).add(mo.ahead.scale(1.0 - sure)).normalize_or_zero()
+                        give(mut push[i], h, poses[h].wrist, p, way, deep, true, big)
+                    }
+                    for e in [g.a, g.b] {
+                        let deep = g.r + GAP - e.y
+                        if deep <= 0.0 { continue }
+                        if last && deep - GAP > left.deep { left = Left { deep: deep - GAP, moment: i, what: "hand $h's weapon and the floor", hand: h, other: h } }
+                        give(mut push[i], h, poses[h].wrist, e, math.Vec3.Y, deep, true, big)
+                    }
+                    for o in 0u64..4 {
+                        // other arms, and its own upper arm
+                        for k in 0u64..3 {
+                            if o == h && k > 0 { continue }
+                            let (p, q, _) = nearest(g, limbs_[o][k])
+                            let gone = p.sub(q)
+                            let deep = g.r + limbs_[o][k].r + GAP - gone.length()
+                            if deep <= 0.0 { continue }
+                            if last && deep - GAP > left.deep { left = Left { deep: deep - GAP, moment: i, what: "hand $h's weapon and arm $o", hand: h, other: o } }
+                            let way = if gone.length() > 0.004 { gone.normalize_or_zero() } else { mo.ahead }
+                            let part = if o == h { 1.0f32 } else { want[i][o].firm / (want[i][o].firm + want[i][h].firm) }
+                            give(mut push[i], h, poses[h].wrist, p, way, deep * part, true, big)
+                            if o != h { give(mut push[i], o, poses[o].wrist, q, way.neg(), deep * (1.0 - part), false, big) }
+                        }
+                        if o <= h { continue }
+                        for w in held[o] {
+                            let (p, q, _) = nearest(g, w)
+                            let gone = p.sub(q)
+                            let deep = g.r + w.r + GAP - gone.length()
+                            if deep <= 0.0 { continue }
+                            if last && deep - GAP > left.deep { left = Left { deep: deep - GAP, moment: i, what: "the weapons of hands $h and $o", hand: if want[i][h].firm > want[i][o].firm { o } else { h }, other: if want[i][h].firm > want[i][o].firm { h } else { o } } }
+                            let way = if gone.length() > 0.004 { gone.normalize_or_zero() } else { poses[h].wrist.sub(poses[o].wrist).normalize_or_zero() }
+                            let part = want[i][o].firm / (want[i][o].firm + want[i][h].firm)
+                            give(mut push[i], h, poses[h].wrist, p, way, deep * part, true, big)
+                            give(mut push[i], o, poses[o].wrist, q, way.neg(), deep * (1.0 - part), true, big)
+                        }
+                    }
+                }
+                // the arms themselves
+                for b in mo.body {
+                    let (p, q, _) = nearest(limbs_[h][1], b)
+                    let gone = p.sub(q)
+                    let deep = limbs_[h][1].r + b.r - gone.length()
+                    if deep > 0.0 { give(mut push[i], h, poses[h].wrist, p, gone.normalize_or_zero(), deep, false, big) }
+                }
+                for o in h + 1..4 { for k in 0u64..3 { for j in 0u64..3 {
+                    let (p, q, _) = nearest(limbs_[h][k], limbs_[o][j])
+                    let gone = p.sub(q)
+                    let deep = limbs_[h][k].r + limbs_[o][j].r - gone.length()
+                    if deep <= 0.0 { continue }
+                    let part = want[i][o].firm / (want[i][o].firm + want[i][h].firm)
+                    give(mut push[i], h, poses[h].wrist, p, gone.normalize_or_zero(), deep * part, false, big)
+                    give(mut push[i], o, poses[o].wrist, q, gone.normalize_or_zero().neg(), deep * (1.0 - part), false, big)
+                } } }
+            }
+        }
+        if last { break }
+        let reach = 5i64
+        for i in 0..n { for h in 0u64..4 {
+            let (by, turn, all) = (math.Vec3.ZERO, math.Vec3.ZERO, 0.0f32)
+            for k in -reach..=reach {
+                let j = i.to_i64() + k
+                if loops { let round_ = (n - 1).to_i64(); j = (j + round_ * 3) % round_ }
+                if j < 0 || j >= n.to_i64() { continue }
+                let w = (1.0 + std.f32.cos(k.to_f32() / (reach + 1).to_f32() * std.f32.PI)) * 0.5
+                all += w
+                by = by.add(push[j.to_u64()][h].by.scale(w))
+                turn = turn.add(push[j.to_u64()][h].turn.scale(w))
+            }
+            let w = want[i][h]
+            // never so much at once that it lands on the far side of something
+            by = by.scale(1.3 / all.max(1.0))
+            turn = turn.scale(1.3 / all.max(1.0))
+            if by.length() > 0.05 * big { by = by.scale(0.05 * big / by.length()) }
+            if turn.length() > 0.15 { turn = turn.scale(0.15 / turn.length()) }
+            w.at = w.at.add(by)
+            if turn.length() > 1.0e-6 { w.way = math.Quat.from_axis_angle(turn.normalize_or_zero(), turn.length()).mul_vec3(w.way).normalize_or_zero() }
+            // no farther off than the arm reaches, or it would keep pushing at nothing
+            let (from, whole) = (moments[i].from[h], arms[h].long[0] + arms[h].long[1])
+            let gone = w.at.sub(from)
+            let far = gone.length().max(0.001)
+            w.at = from.add(gone.scale(far.min(whole * 0.985).max(whole * 0.42) / far))
+            want[i][h] = w
+        } }
+    }
+    left
+}

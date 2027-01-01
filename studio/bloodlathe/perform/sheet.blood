@@ -1,0 +1,169 @@
+/// The character sheet: who a creature is and what it does, in one JSON file. Everything has a default for an ordinary body on two legs,
+/// so a sheet only says what is different about this one. The page for people is docs/movement.md.
+///
+/// Angles are degrees from the pose it was modelled in, arms stretched out: [nods, turns, tips]. More than 0 bends forward, turns to its left,
+/// tips to its right. For an arm say them as if it were the LEFT one, whichever it is: the same numbers look the same on both sides.
+/// Lengths of the body's own are metres, those of the walk are leg lengths. Times are seconds.
+namespace perform
+
+@derive(std.Json)
+pub struct Sheet {
+    pub name: str
+    pub kilos: f32 = 75.0
+    /// how fast its body goes by itself beside a human's: 2 for legs a quarter as long. Its steps and its joints at ease follow it; the beats of an act don't.
+    pub pace: f32 = 1.0
+    pub carries: Vec<Load> = []
+    pub joints: Vec<Joint> = []
+    /// how far the fingers are curled, joint by joint
+    pub curl: f32 = 0.0
+    pub walk: Gait = Gait {}
+    pub hangs: Vec<Hang> = []
+    pub acts: Vec<Act> = []
+    /// what is saved in the model, each a move of its own
+    pub moves: Vec<Scene> = []
+    /// what is filmed, with the bag, in a file of its own
+    pub show: Option<Scene> = .None
+}
+@derive(std.Json)
+pub struct Load { pub on: str, pub kilos: f32, pub at: Vec<f32> }
+
+/// One joint. A name without _l or _r means both sides.
+/// quick: how eagerly it goes where it wants, 3 dangles, 7 is an easy arm, 12 is firm. damp: 0.3 swings past, 1 doesn't.
+/// holds: how much of what hangs from it is carried without being asked, 0 to 1. most: how far it goes. takes: in a beat, its own time instead of the beat's.
+@derive(std.Json)
+pub struct Joint {
+    pub joint: str
+    pub turn: Option<Vec<f32>> = .None
+    pub quick: Option<f32> = .None
+    pub damp: Option<f32> = .None
+    pub holds: Option<f32> = .None
+    pub most: Option<f32> = .None
+    pub takes: Option<f32> = .None
+    pub sways: Vec<Sways> = []
+}
+/// Breath, groping, unrest: this much to and fro, once in `every` seconds. from: where in its round it begins, 0 to 1.
+@derive(std.Json)
+pub struct Sways { pub turn: Vec<f32>, pub every: f32, pub from: f32 = 0.0 }
+
+/// How it walks. The words are those of moves.Tramp.
+@derive(std.Json)
+pub struct Gait {
+    pub both: Foot = Foot {}
+    pub left: Foot = Foot {}
+    pub right: Foot = Foot {}
+    pub wide: f32 = 0.12
+    pub tall: f32 = 0.965
+    pub springs: f32 = 11.0
+    pub damps: f32 = 0.6
+    pub firm: f32 = 4.0
+    pub twist: f32 = 7.0
+    pub drop: f32 = 4.0
+    pub stoop: f32 = 0.0
+    pub braced: f32 = 0.12
+    pub starts: f32 = 0.45
+}
+/// One foot, see moves.Tread. A limp is two feet that differ.
+@derive(Copy, std.Json)
+pub struct Foot {
+    pub takes: Option<f32> = .None
+    pub both: Option<f32> = .None
+    pub share: Option<f32> = .None
+    pub lift: Option<f32> = .None
+    pub tip: Option<f32> = .None
+    pub lands: Option<f32> = .None
+    pub stamp: Option<f32> = .None
+    pub out: Option<f32> = .None
+}
+
+/// What dangles: a chain of bones NAME_01, NAME_02 and on. clings: dragged along with the hips and not whipped about, as wet things are.
+/// tied: its far end is screwed to these bones, `tail` metres past its last joint.
+@derive(std.Json)
+pub struct Hang {
+    pub name: str
+    pub quick: f32 = 4.0
+    pub damp: f32 = 0.5
+    pub holds: f32 = 0.0
+    pub most: f32 = 50.0
+    pub wrings: f32 = 15.0
+    pub clings: f32 = 0.0
+    pub tied: Vec<str> = []
+    pub tail: f32 = 0.0
+}
+
+/// Something it does: a few beats, one after the other. Each says where the joints want to go; how they get there is worked out from the weight.
+/// at: what it strikes at when there is no bag: metres to its left, above the ground and ahead of its hips.
+@derive(std.Json)
+pub struct Act { pub name: str, pub beats: Vec<Beat>, pub at: Vec<f32> = [0.0, 1.25, 1.2] }
+/// takes: over how long it goes there, gently begun and ended; the whole beat if nothing is said. 0 is as fast as the muscles are: a blow.
+/// Give that to an arm and seldom to the trunk: what the feet can't hold against throws the hips, and it falls.
+/// aims: the hands that go for the middle of the bag in this beat, `hand_r`, `hand_l` or `hand` for both. Their arms still bend as the pose says,
+/// but the shoulder turns until the palm is on its way there.
+/// leans: how far it shifts its weight while it stands, to its left and ahead.
+@derive(std.Json)
+pub struct Beat { pub lasts: f32, pub takes: Option<f32> = .None, pub pose: Vec<Joint> = [], pub leans: Vec<f32> = [0.0, 0.0], pub curl: Option<f32> = .None, pub aims: str = "" }
+
+/// A move. loops: one round of its only step, standing or walking on the spot.
+@derive(std.Json)
+pub struct Scene { pub name: str, pub loops: bool = false, pub steps: Vec<Step>, pub bag: Option<Bag> = .None }
+/// One thing after the other: `stand` for so many seconds, `walk` at so many metres a second, or an `act` by its name.
+/// until: walk until the hips are this near the bag; else for `seconds`. steady: and not before it has its feet under it again.
+/// go: where an act throws it, rows of a moment and metres a second ahead. starts: how soon the first foot leaves the ground.
+/// lifts: after so long somebody pulls the bag away.
+@derive(std.Json)
+pub struct Step {
+    pub stand: Option<f32> = .None
+    pub walk: Option<f32> = .None
+    pub act: Option<str> = .None
+    pub seconds: f32 = 3.0
+    pub until: Option<f32> = .None
+    pub steady: bool = false
+    pub go: Vec<Vec<f32>> = []
+    pub starts: Option<f32> = .None
+    pub lifts: Option<f32> = .None
+}
+/// A sandbag on a rope: where it hangs, to its left and ahead, how high its middle is, how heavy, and how big beside one of 70 cm.
+@derive(std.Json)
+pub struct Bag { pub at: Vec<f32> = [0.0, 3.4], pub high: f32 = 1.25, pub kilos: f32 = 9.0, pub size: f32 = 1.0 }
+
+/// Somebody strong and at ease.
+priv fn anybody() -> Vec<Joint> { [
+    like("pelvis", [], 11.0, 0.8, 0.0, 180.0),
+    like("spine_01", [3.0, 0.0, 0.0], 11.0, 0.7, 0.95, 180.0),
+    like("spine_02", [3.0, 0.0, 0.0], 12.0, 0.7, 0.95, 180.0),
+    like("spine_03", [0.0, 0.0, 0.0], 13.0, 0.7, 0.95, 180.0),
+    like("neck_01", [0.0, 0.0, 0.0], 11.0, 0.6, 0.95, 34.0),
+    like("Head", [0.0, 0.0, 0.0], 12.0, 0.6, 0.95, 32.0),
+    like("upperarm", [0.0, -8.0, -74.0], 6.0, 0.4, 0.7, 83.0),
+    like("lowerarm", [0.0, -24.0, 0.0], 7.0, 0.4, 0.7, 69.0),
+    // the hand goes on where the forearm points
+    like("hand", [0.0, 0.0, 0.0], 22.0, 0.6, 1.0, 4.0),
+] }
+priv fn like(name: str, turn: Vec<f32>, quick: f32, damp: f32, holds: f32, most: f32) -> Joint {
+    Joint { joint: name.clone(), turn: .Some(turn.clone()), quick: .Some(quick), damp: .Some(damp), holds: .Some(holds), most: .Some(most), takes: .None, sways: [] }
+}
+
+pub fn Foot.tread(f: Foot, both: Foot) -> moves.Tread {
+    let t = moves.Tread {}
+    for x in [both, f] {
+        t.takes = x.takes ?? t.takes
+        t.both = x.both ?? t.both
+        t.share = x.share ?? t.share
+        t.lift = x.lift ?? t.lift
+        t.tip = (x.tip ?? t.tip / DEGREES) * DEGREES
+        t.lands = (x.lands ?? t.lands / DEGREES) * DEGREES
+        t.stamp = x.stamp ?? t.stamp
+        t.out = (x.out ?? t.out / DEGREES) * DEGREES
+    }
+    t
+}
+pub fn Gait.tramp(g: Gait) -> moves.Tramp {
+    moves.Tramp {
+        left: g.left.tread(g.both), right: g.right.tread(g.both), wide: g.wide, tall: g.tall, springs: g.springs, damps: g.damps, firm: g.firm,
+        twist: g.twist * DEGREES, drop: g.drop * DEGREES, stoop: g.stoop * DEGREES, braced: g.braced, starts: g.starts,
+    }
+}
+priv const DEGREES: f32 = 0.017453293
+priv fn three(v: [f32], what: str) -> math.Vec3 fails { moves.Bad } {
+    if v.len() != 3 { fail moves.Bad { why: "$what needs three numbers and has ${v.len()}" } }
+    math.Vec3.new(v[0], v[1], v[2])
+}

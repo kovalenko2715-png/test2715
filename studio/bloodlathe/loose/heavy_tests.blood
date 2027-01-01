@@ -1,0 +1,39 @@
+/// The same swing with something light and something heavy in the hand.
+namespace loose
+
+priv fn bucket(wide: f32) -> model.Model {
+    let (points, order): (Vec<u8>, Vec<u8>) = ([], [])
+    for y in [0.25f32, 0.60] {
+        for (x, z) in [(-wide, -wide), (wide, -wide), (wide, wide), (-wide, wide)] {
+            for v in [x, y, z] { points.push_u32_le(v.to_bits()) }
+            for _ in 12..model.POINT { points.push(0) }
+        }
+    }
+    for k in [0u32, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 5, 1, 0, 4, 5, 1, 6, 2, 1, 5, 6, 2, 7, 3, 2, 6, 7, 3, 4, 0, 3, 7, 4] { order.push_u32_le(k) }
+    let part = model.Part { name: "maul", points, order, count: 36, material: 0, bends: false, on: .None, lies: math.Mat4.IDENTITY, low: math.Vec3.splat(-0.6), high: math.Vec3.splat(0.6) }
+    model.Model { bones: [], parts: [move part], materials: [], pictures: [], moves: [] }
+}
+
+test "a heavy head takes longer to wind up and to come back, and a light one changes nothing" {
+    provide { std.sys.Host } {
+        let m = model.read(std.sys.Fs.read(moves.MANNEQUINS[0])?)?
+        let book = moves.library(std.sys.Fs.read(moves.HUMAN_MOVES)?, m)?
+        m.moves.push(book.all[book.find("Sword_Attack") ?? fail Wrong { why: "no swing" }].act.clone())
+        let on = there(m, "hand_r")?
+        let (light, heavy) = (m.clone(), m)
+        given(mut light, bucket(0.02), "hand", [])?
+        given(mut heavy, bucket(0.20), "hand", [])?
+        assert heft(light, on)? == 0.0 && heft(heavy, on)? > 0.6
+        let was = light.moves[0].tracks.clone()
+        let hits = beats(std.json.Value.parse_bytes(std.sys.Fs.read("library/parts/humanoid/moves.json")?)?, "Sword_Attack")
+        assert hits.len() == 1
+        assert laden(mut light, heft(light, on)?, ["Sword_Attack"], [hits.clone()])?[0] == hits && light.moves[0].seconds < 1.54
+        for i in 0..was.len() { assert light.moves[0].tracks[i].turns == was[i].turns }
+        let before = heavy.moves[0].seconds
+        let lands = laden(mut heavy, 1.0, ["Sword_Attack"], [hits.clone()])?[0][0]
+        assert lands > hits[0] * 1.2 && heavy.moves[0].seconds - lands > (before - hits[0]) * 1.2
+        // it begins and ends as before, and the file says when the blow lands now
+        let again = model.read(heavy.write()?)?
+        assert (again.moves[0].hits[0] - lands).abs() < 0.0001 && again.moves[0].seconds == heavy.moves[0].seconds
+    }
+}

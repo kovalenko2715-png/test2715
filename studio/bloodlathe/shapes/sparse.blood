@@ -1,0 +1,134 @@
+/// Surface nets for a big body with small parts: space is cut into blocks of eight cells, and only the
+/// blocks the surface could pass through are looked at closely. Memory and time go with the skin, not the room.
+namespace shapes
+
+const SIDE: u64 = 8
+const EDGE: u64 = 9
+const ALL: u64 = 729
+
+/// loose: how much further than it is the field may say the surface lies, 1 for a true distance.
+/// Also says how many holes were left because a block was wrongly skipped: should be 0.
+pub fn mesh_sparse<F: Field + std.Shareable>(f: F, lo: math.Vec3, hi: math.Vec3, step: f32, loose: f32) -> (Mesh, u64) needs { std.tasks.Tasks } {
+    let wide = step * SIDE.to_f32()
+    let bx = ((hi.x - lo.x) / wide).to_u64() + 1
+    let by = ((hi.y - lo.y) / wide).to_u64() + 1
+    let bz = ((hi.z - lo.z) / wide).to_u64() + 1
+    let near: Vec<bool> = Vec.filled(bx * by * bz, false)
+    let reach = wide * 0.8661 * loose + step
+    std.tasks.par_for_chunks_mut(mut near.view_of_mut(), bx, { (r: u64, mut out: [bool]) -> () =>
+        let y = lo.y + ((r % by).to_f32() + 0.5) * wide
+        let z = lo.z + ((r / by).to_f32() + 0.5) * wide
+        for i in 0..bx { out[i] = std.f32.abs(f.form(v3(lo.x + (i.to_f32() + 0.5) * wide, y, z))) < reach }
+    })
+    let slot: Vec<u32> = Vec.filled(bx * by * bz, NONE)
+    let home: Vec<u64> = []
+    for b in 0..near.len() {
+        if near[b] {
+            slot[b] = home.len().to_u32()
+            home.push(b)
+        }
+    }
+    let v: Vec<f32> = Vec.filled(home.len() * ALL, 0.0)
+    std.tasks.par_for_chunks_mut(mut v.view_of_mut(), ALL, { (h: u64, mut out: [f32]) -> () =>
+        let b = home[h]
+        let x0 = b % bx * SIDE
+        let y0 = b / bx % by * SIDE
+        let z0 = b / bx / by * SIDE
+        for q in 0..out.len() {
+            out[q] = f.form(v3(lo.x + (x0 + q % EDGE).to_f32() * step, lo.y + (y0 + q / EDGE % EDGE).to_f32() * step, lo.z + (z0 + q / EDGE / EDGE).to_f32() * step))
+        }
+    })
+    let at: Vec<math.Vec3> = []
+    let cell: Vec<u32> = Vec.filled(home.len() * ALL, NONE)
+    let off: [u64; 8] = [0, 1, EDGE, EDGE + 1, 81, 82, 90, 91]
+    let ea: [u64; 12] = [0, 2, 4, 6, 0, 1, 4, 5, 0, 1, 2, 3]
+    let eb: [u64; 12] = [1, 3, 5, 7, 2, 3, 6, 7, 4, 5, 6, 7]
+    for h in 0..home.len() {
+        let b = home[h]
+        let x0 = b % bx * SIDE
+        let y0 = b / bx % by * SIDE
+        let z0 = b / bx / by * SIDE
+        for k in 0..SIDE {
+            for j in 0..SIDE {
+                for i in 0..SIDE {
+                    let c = h * ALL + k * 81 + j * EDGE + i
+                    let inside: u32 = 0
+                    for q in 0..8 { if v[c + off[q]] < 0.0 { inside += 1 } }
+                    if inside == 0 || inside == 8 { continue }
+                    let s = math.Vec3.ZERO
+                    let n: f32 = 0.0
+                    for e in 0..12 {
+                        let va = v[c + off[ea[e]]]
+                        let vb = v[c + off[eb[e]]]
+                        if (va < 0.0) != (vb < 0.0) {
+                            let t = va / (va - vb)
+                            let pa = corner(ea[e])
+                            s = s.add(pa.add(corner(eb[e]).sub(pa).scale(t)))
+                            n += 1.0
+                        }
+                    }
+                    cell[c] = at.len().to_u32()
+                    let m = s.scale(1.0 / n)
+                    at.push(v3(lo.x + ((x0 + i).to_f32() + m.x) * step, lo.y + ((y0 + j).to_f32() + m.y) * step, lo.z + ((z0 + k).to_f32() + m.z) * step))
+                }
+            }
+        }
+    }
+    let tri: Vec<u32> = []
+    let holes: u64 = 0
+    let g = Grid { bx: bx, by: by, slot: move slot, cell: move cell }
+    for h in 0..home.len() {
+        let b = home[h]
+        let x0 = b % bx * SIDE
+        let y0 = b / bx % by * SIDE
+        let z0 = b / bx / by * SIDE
+        for q in 0..SIDE * SIDE * SIDE {
+            let i = q % SIDE
+            let j = q / SIDE % SIDE
+            let k = q / SIDE / SIDE
+            let x = x0 + i
+            let y = y0 + j
+            let z = z0 + k
+            if x == 0 || y == 0 || z == 0 { continue }
+            let c = h * ALL + k * 81 + j * EDGE + i
+            let a = v[c] < 0.0
+            for w in 0..3 {
+                let o = if w == 0 { 1u64 } else { if w == 1 { EDGE } else { 81u64 } }
+                if a == (v[c + o] < 0.0) { continue }
+                let p0 = if w == 0 { g.find(x, y - 1, z - 1) } else { if w == 1 { g.find(x - 1, y, z - 1) } else { g.find(x - 1, y - 1, z) } }
+                let p1 = if w == 0 { g.find(x, y, z - 1) } else { if w == 1 { g.find(x - 1, y, z) } else { g.find(x, y - 1, z) } }
+                let p2 = g.find(x, y, z)
+                let p3 = if w == 0 { g.find(x, y - 1, z) } else { if w == 1 { g.find(x, y, z - 1) } else { g.find(x - 1, y, z) } }
+                if p0 == NONE || p1 == NONE || p2 == NONE || p3 == NONE {
+                    holes += 1
+                    continue
+                }
+                quad(mut tri, p0, p1, p2, p3, a)
+            }
+        }
+    }
+    settle(f, mut at, step)
+    (Mesh { at: move at, tri: move tri }, holes)
+}
+
+priv struct Grid { bx: u64, by: u64, slot: Vec<u32>, cell: Vec<u32> }
+
+/// The point of a cell anywhere, by its place in the whole grid.
+priv fn Grid.find(g: Grid, x: u64, y: u64, z: u64) -> u32 {
+    let b = (z / SIDE * g.by + y / SIDE) * g.bx + x / SIDE
+    if b >= g.slot.len() || g.slot[b] == NONE { NONE } else { g.cell[g.slot[b].to_u64() * ALL + z % SIDE * 81 + y % SIDE * EDGE + x % SIDE] }
+}
+
+/// Pulls every point onto the true surface.
+pub fn settle<F: Field + std.Shareable>(f: F, mut at: Vec<math.Vec3>, step: f32) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut at.view_of_mut(), 2048, { (_k: u64, mut out: [math.Vec3]) -> () =>
+        for i in 0..out.len() {
+            let p = out[i]
+            for _r in 0..2 {
+                let d = std.f32.min(std.f32.max(f.form(p), -step * 0.5), step * 0.5)
+                p = p.sub(lean(f, p, step * 0.25).scale(d))
+            }
+            out[i] = p
+        }
+    })
+}

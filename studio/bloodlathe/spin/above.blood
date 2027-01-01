@@ -1,0 +1,291 @@
+/// The drawings go once round a body and never look down on it. What lies flat on top, a back, a scalp, a shoulder, stands in them as a line or not at all, and the paint of that line used to run across it in streaks.
+/// Here the body is looked at from above, and what no side sees well is laid on patch by patch from its own drawings, so that it goes on as it began at the rim.
+namespace spin
+
+/// How squarely some side has to face the skin for its paint to stay: below this it is drawn out to three times its length.
+priv const PLAIN: f32 = 0.35
+/// A patch reaches this far to each side.
+priv const PATCH: i64 = 3
+
+/// The view from above, `h` rows of it, and under it the sheet that patches are taken from. skin: what belongs to the body or to a drawing. gone: what is to be painted. good: the middles of patches that lie whole in good paint.
+struct Quilt { w: u64, h: u64, c: Vec<math.Vec3>, skin: Vec<bool>, gone: Vec<bool>, good: Vec<bool>, all: Vec<u32> }
+
+fn Quilt.laid(w: u64, h: u64, c: Vec<math.Vec3>, skin: Vec<bool>, gone: Vec<bool>) -> Quilt {
+    let tall = c.len() / w
+    let good: Vec<bool> = Vec.filled(c.len(), false)
+    let all: Vec<u32> = []
+    let r = PATCH.to_u64()
+    if w > 2 * r && tall > 2 * r { for y in r..tall - r { for x in r..w - r {
+        if y + r >= h && y < h + r { continue }
+        let whole = true
+        for k in 0..49u64 {
+            let i = (y + k / 7 - r) * w + x + k % 7 - r
+            if !skin[i] || gone[i] { whole = false; break }
+        }
+        if whole { good[y * w + x] = true; all.push((y * w + x).to_u32()) }
+    } } }
+    Quilt { w, h, c: c.clone(), skin: skin.clone(), gone: gone.clone(), good: move good, all: move all }
+}
+
+/// Half as fine. h stays even, so that the seam between the view and the sheet lies between two rows.
+priv fn Quilt.half(q: Quilt) -> Quilt {
+    let (w, tall) = (q.w / 2, q.c.len() / q.w / 2)
+    let c: Vec<math.Vec3> = Vec.with_capacity(w * tall)
+    let skin: Vec<bool> = Vec.with_capacity(w * tall)
+    let gone: Vec<bool> = Vec.with_capacity(w * tall)
+    for y in 0..tall { for x in 0..w {
+        let (sum, on, off) = (math.Vec3.ZERO, 0u64, 0u64)
+        for k in 0..4u64 {
+            let i = (y * 2 + k / 2) * q.w + x * 2 + k % 2
+            if !q.skin[i] { continue }
+            if q.gone[i] { off += 1 } else { on += 1; sum = sum.add(q.c[i]) }
+        }
+        c.push(if on > 0 { sum.scale(1.0 / on.to_f32()) } else { sum })
+        skin.push(on + off > 1)
+        gone.push(on + off > 1 && off >= on)
+    } }
+    Quilt.laid(w, q.h / 2, c, skin, gone)
+}
+
+/// How much the patch round a differs from the one round b, up to `most`.
+priv fn Quilt.differs(q: Quilt, a: u64, b: u64, most: f32) -> f32 {
+    let (x, y) = ((a % q.w).to_i64(), (a / q.w).to_i64())
+    let (sum, of) = (0.0f32, 0.0f32)
+    let row: i64 = -PATCH
+    while row <= PATCH {
+        let col: i64 = -PATCH
+        while col <= PATCH {
+            let (u, v) = (x + col, y + row)
+            if u >= 0 && v >= 0 && u < q.w.to_i64() && v < q.h.to_i64() {
+                let i = v.to_u64() * q.w + u.to_u64()
+                if q.skin[i] {
+                    let much: f32 = if q.gone[i] { 1.0 } else { 3.0 }
+                    let e = q.c[i].sub(q.c[(b.to_i64() + row * q.w.to_i64() + col).to_u64()])
+                    sum += e.dot(e) * much
+                    of += much
+                }
+            }
+            col += 1
+        }
+        if sum > most * 147.0 { return most }
+        row += 1
+    }
+    if of > 0.0 { sum / of } else { most }
+}
+
+priv fn dice(a: u64, b: u64, c: u64) -> u64 {
+    let x = (a * 73856093 + b * 19349663 + c * 83492791 + 12345) % 4294967291
+    x = x * 48271 % 2147483647
+    x = x * 48271 % 2147483647
+    x
+}
+
+/// Looks for a better patch for every spot, and lays them over each other. from: which patch lies on which spot so far.
+priv fn Quilt.round(mut q: Quilt, spots: Vec<u32>, mut from: Vec<u32>, go: u64, last: bool) needs { std.tasks.Tasks } {
+    let found: Vec<(u32, f32)> = Vec.filled(spots.len(), (0u32, 0.0f32))
+    let own: view Quilt = q
+    let old: view Vec<u32> = from
+    std.tasks.par_for_chunks_mut(mut found.view_of_mut(), 256, { (part: u64, mut some: [(u32, f32)]) -> () =>
+        for e in 0..some.len() {
+            let a = spots[part * 256 + e].to_u64()
+            let best = old[a].to_u64()
+            let least = own.differs(a, best, 1.0e9)
+            // what fits a neighbour fits here, one step on
+            for step in [1i64, 4] { for k in 0..4u64 {
+                let by = (if k < 2 { 1i64 } else { own.w.to_i64() }) * (if k % 2 == 0 { step } else { -step })
+                let n = a.to_i64() + by
+                if n < 0 || n >= (own.w * own.h).to_i64() || !own.gone[n.to_u64()] { continue }
+                let b = old[n.to_u64()].to_i64() - by
+                if b < 0 || b >= own.good.len().to_i64() || !own.good[b.to_u64()] { continue }
+                let d = own.differs(a, b.to_u64(), least)
+                if d < least { least = d; best = b.to_u64() }
+            } }
+            let reach: u64 = own.w / 4
+            let tries: u64 = 0
+            while reach > 0 {
+                let far = dice(a, go, tries)
+                let x = (best % own.w + far % (reach * 2 + 1)).to_i64() - reach.to_i64()
+                let y = (best / own.w + far / 4096 % (reach * 2 + 1)).to_i64() - reach.to_i64()
+                if x >= 0 && y >= 0 && x < own.w.to_i64() && y < (own.c.len() / own.w).to_i64() {
+                    let b = y.to_u64() * own.w + x.to_u64()
+                    if own.good[b] { let d = own.differs(a, b, least); if d < least { least = d; best = b } }
+                }
+                reach /= 2
+                tries += 1
+            }
+            for k in 0..2u64 {
+                let b = own.all[dice(a, go, 100 + k) % own.all.len()].to_u64()
+                let d = own.differs(a, b, least)
+                if d < least { least = d; best = b }
+            }
+            some[e] = (best.to_u32(), least)
+        }
+    })
+    let sum: Vec<math.Vec3> = Vec.filled(q.w * q.h, math.Vec3.ZERO)
+    let of: Vec<f32> = Vec.filled(q.w * q.h, 0.0)
+    for e in 0..spots.len() {
+        let (b, d) = found[e]
+        from[spots[e].to_u64()] = b
+        let (x, y) = ((spots[e].to_u64() % q.w).to_i64(), (spots[e].to_u64() / q.w).to_i64())
+        let row: i64 = -PATCH
+        while row <= PATCH {
+            let col: i64 = -PATCH
+            while col <= PATCH {
+                let (u, v) = (x + col, y + row)
+                if u >= 0 && v >= 0 && u < q.w.to_i64() && v < q.h.to_i64() {
+                    let i = v.to_u64() * q.w + u.to_u64()
+                    if q.gone[i] {
+                        // at the end each spot is painted by the patches that lie most squarely on it, or all of it would be soft
+                        let near = std.f32.exp(-(row * row + col * col).to_f32() / (if last { 1.0f32 } else { 6.0 }))
+                        let much = near / (d + 0.0004)
+                        sum[i] = sum[i].add(q.c[(b.to_i64() + row * q.w.to_i64() + col).to_u64()].scale(much))
+                        of[i] += much
+                    }
+                }
+                col += 1
+            }
+            row += 1
+        }
+    }
+    for i in 0..of.len() { if of[i] > 0.0 { q.c[i] = sum[i].scale(1.0 / of[i]) } }
+}
+
+/// Paints all that is gone, coarse first and then finer.
+fn Quilt.sewn(mut q: Quilt) needs { std.tasks.Tasks } {
+    let steps: Vec<Quilt> = [q.clone()]
+    while steps.len() < 4 {
+        let next = steps[steps.len() - 1].half()
+        if next.all.len() < 200 { break }
+        steps.push(move next)
+    }
+    let from: Vec<u32> = []
+    for back in 0..steps.len() {
+        let k = steps.len() - 1 - back
+        let now = steps[k].clone()
+        if now.all.len() == 0 { return }
+        let spots: Vec<u32> = []
+        let next: Vec<u32> = Vec.filled(now.w * now.h, 0)
+        for i in 0..now.w * now.h {
+            if !now.gone[i] { continue }
+            spots.push(i.to_u32())
+            next[i] = now.all[dice(i, 7, 3) % now.all.len()]
+            if back == 0 { continue }
+            let c: view Quilt = steps[k + 1]
+            let (x, y) = (std.num.min(i % now.w / 2, c.w - 1), std.num.min(i / now.w / 2, c.h - 1))
+            let j = y * c.w + x
+            now.c[i] = c.c[j]
+            if !c.gone[j] { continue }
+            let b = from[j].to_u64()
+            let on_ = (b / c.w * 2 + i / now.w % 2) * now.w + b % c.w * 2 + i % now.w % 2
+            if on_ < now.good.len() && now.good[on_] { next[i] = on_.to_u32() }
+        }
+        if back == 0 { now.spread(spots) }
+        from = move next
+        let goes: u64 = if back == 0 { 14 } else { 5 }
+        for go in 0..goes { now.round(spots, mut from, go + k * 50, k == 0 && go + 1 == goes) }
+        steps[k] = move now
+    }
+    q.c = steps[0].c.clone()
+}
+
+/// A first guess: the colours of the rim flow inwards until they are even.
+priv fn Quilt.spread(mut q: Quilt, spots: Vec<u32>) {
+    let on: Vec<bool> = [q.skin[i] && !q.gone[i] for i in 0..q.skin.len()]
+    for _go in 0..200 { for s in spots {
+        let i = s.to_u64()
+        let (sum, of) = (math.Vec3.ZERO, 0.0f32)
+        if i % q.w > 0 && on[i - 1] { sum = sum.add(q.c[i - 1]); of += 1.0 }
+        if i % q.w + 1 < q.w && on[i + 1] { sum = sum.add(q.c[i + 1]); of += 1.0 }
+        if i >= q.w && on[i - q.w] { sum = sum.add(q.c[i - q.w]); of += 1.0 }
+        if i / q.w + 1 < q.h && on[i + q.w] { sum = sum.add(q.c[i + q.w]); of += 1.0 }
+        if of > 0.0 { q.c[i] = sum.scale(1.0 / of); on[i] = true }
+    } }
+}
+
+/// For each column, the row where the upper part of what is drawn there ends.
+priv fn View.upper(v: View, share: f32) -> Vec<u64> {
+    let out: Vec<u64> = Vec.filled(v.w, 0)
+    for x in 0..v.w {
+        let (first, last) = (v.h, 0u64)
+        for y in 0..v.h { if v.d[y * v.w + x] < 0.0 { if first == v.h { first = y }; last = y + 1 } }
+        if first < last { out[x] = first + ((last - first).to_f32() * share).to_u64() }
+    }
+    out
+}
+
+priv fn eye_of(c: math.Vec3) -> math.Vec3 { math.Vec3.new(std.f32.sqrt(c.x.max(0.0)), std.f32.sqrt(c.y.max(0.0)), std.f32.sqrt(c.z.max(0.0))) }
+
+/// m stands as its sheet sees it. Gives back how many points were painted. Colours that a side sees well stay as they are.
+pub fn Coat.topped(mut coat: Coat, m: shapes.Mesh, views: Vec<View>, paint: image.Image) -> u64 needs { std.tasks.Tasks } {
+    if coat.broad.len() != m.at.len() { return 0 }
+    let across: u64 = if views.len() > 4 { 4 } else { 2 }
+    let (vw, vh) = (views[0].w, views[0].h)
+    // as fine as the drawing, but not finer than the skin has points
+    let fine = std.f32.clamp(paint.w.to_f32() / (vw * across).to_f32(), 1.0, 2.0)
+    let (lo, hi) = (math.Vec3.splat(1.0e9), math.Vec3.splat(-1.0e9))
+    for p in m.at { lo = lo.min(p); hi = hi.max(p) }
+    let (sw, sh) = (((vw * across).to_f32() * fine).to_u64(), ((vh * 2).to_f32() * fine).to_u64())
+    let w = std.num.max(((hi.x - lo.x) * fine).to_u64() + 10, sw) / 8 * 8 + 8
+    let h = (((hi.z - lo.z) * fine).to_u64() + 10) / 8 * 8 + 8
+    let laid = shapes.Mesh { at: [math.Vec3.new((p.x - lo.x) * fine, (lo.z - p.z) * fine, p.y) for p in m.at], tri: m.tri.clone() }
+    let cam = Cam { yaw: 0.0, cx: 5.0, cy: 5.0 }
+    let top = shot(laid, coat.broad, cam, w, h)
+    let n = w * (h + sh / 8 * 8 + 8)
+    let c: Vec<math.Vec3> = Vec.filled(n, math.Vec3.ZERO)
+    let of: Vec<f32> = Vec.filled(w * h, 0.0)
+    let bad: Vec<f32> = Vec.filled(w * h, 0.0)
+    let spot: Vec<u64> = Vec.filled(m.at.len(), n)
+    for i in 0..m.at.len() {
+        let p = cam.see(laid.at[i])
+        let k = (p.y + 0.5).to_u64() * w + (p.x + 0.5).to_u64()
+        if top.near[k] > p.z + 2.0 { continue }
+        spot[i] = k
+        let b = coat.broad[i].normalize_or_zero()
+        if coat.sure[i] < 0.01 || (b.y > 0.0 && std.f32.hypot(b.x, b.z) < PLAIN) { bad[k] += 1.0 } else { of[k] += 1.0; c[k] = c[k].add(eye_of(coat.c[i])) }
+    }
+    let skin: Vec<bool> = Vec.filled(n, false)
+    let gone: Vec<bool> = Vec.filled(n, false)
+    let many: u64 = 0
+    for k in 0..w * h {
+        if top.near[k] <= EMPTY { continue }
+        skin[k] = true
+        if of[k] > bad[k] { c[k] = c[k].scale(1.0 / of[k]) } else { gone[k] = true; many += 1 }
+    }
+    if many < 60 { return 0 }
+    // the drawings, but for their rims and what was healed. Only what lies high in each column: a back goes on as its flanks do, and a pale belly once lay on a tyrannosaur's back
+    let low: Vec<Vec<u64>> = [v.upper(0.4) for v in views]
+    for y in 0..sh { for x in 0..sw {
+        let (a, b) = (x.to_f32() / fine, y.to_f32() / fine)
+        let (vx, vy) = (std.num.min(a.to_u64(), vw * across - 1), std.num.min(b.to_u64(), vh * 2 - 1))
+        let k = vy / vh * across + vx / vw
+        if k >= views.len() { continue }
+        let i = vy % vh * vw + vx % vw
+        if low[k][vx % vw] <= vy % vh || views[k].d[i] > -4.0 || (views[k].quiet.len() > 0 && views[k].quiet[i]) { continue }
+        let o = (h + y) * w + x
+        skin[o] = true
+        c[o] = eye_of(hue_at(paint, (x.to_f32() + 0.5) * paint.w.to_f32() / sw.to_f32() - 0.5, (y.to_f32() + 0.5) * paint.h.to_f32() / sh.to_f32() - 0.5))
+    } }
+    let q = Quilt.laid(w, h, c, skin, gone)
+    if q.all.len() < 200 { return 0 }
+    q.sewn()
+    let done: u64 = 0
+    for i in 0..spot.len() {
+        if spot[i] >= w * h || !gone[spot[i]] { continue }
+        let p = cam.see(laid.at[i])
+        let (sum, all) = (math.Vec3.ZERO, 0.0f32)
+        for e in 0..4u64 {
+            let (x, y) = (p.x.to_u64() + e % 2, p.y.to_u64() + e / 2)
+            let k = y * w + x
+            if !skin[k] { continue }
+            let much = (1.0 - std.f32.abs(p.x - x.to_f32())) * (1.0 - std.f32.abs(p.y - y.to_f32())) + 0.0001
+            sum = sum.add(q.c[k].scale(much))
+            all += much
+        }
+        if all <= 0.0 { continue }
+        let e = sum.scale(1.0 / all)
+        coat.c[i] = math.Vec3.new(e.x * e.x, e.y * e.y, e.z * e.z)
+        coat.sure[i] = 0.004
+        done += 1
+    }
+    done
+}

@@ -1,0 +1,67 @@
+/// Where the bones are at a moment of a move.
+namespace model
+
+/// Fills `now` with every bone's own turn and place, `seconds` into the move. A loop goes round, any other move stays at its end.
+pub fn Model.pose(m: Model, which: u64, seconds: f32, mut now: Vec<Stand>) {
+    now.clear()
+    for b in m.bones { now.push(b.rest) }
+    m.moves[which].pose(seconds, mut now)
+}
+
+/// The same for a move that belongs to no model: changes in `now` what it moves and leaves the rest as it was.
+pub fn Move.pose(mv: Move, seconds: f32, mut now: Vec<Stand>) {
+    let t = if mv.loops && mv.seconds > 0.0 { std.f32.rem_euclid(seconds, mv.seconds) } else { seconds.max(0.0).min(mv.seconds) }
+    for k in mv.tracks {
+        let (i, next, u) = k.when(t)
+        if k.turns.len() > 0 { now[k.bone].turn = k.turns[i].slerp(k.turns[next], u) }
+        if k.places.len() > 0 { now[k.bone].at = k.places[i].lerp(k.places[next], u) }
+    }
+}
+/// The keys on both sides of `t`, and how far it is between them.
+pub fn Track.when(k: Track, t: f32) -> (u64, u64, f32) {
+    let last = k.times.len() - 1
+    let i = 0u64
+    let end = last
+    while i + 1 < end {
+        let mid = (i + end) / 2
+        if k.times[mid] <= t { i = mid } else { end = mid }
+    }
+    let next = if i < last { i + 1 } else { last }
+    let gap = k.times[next] - k.times[i]
+    (i, next, if gap > 0.0 { ((t - k.times[i]) / gap).max(0.0).min(1.0) } else { 0.0 })
+}
+
+/// Goes from `from` towards `now`: how a new move begins without a jump. 0 is all `from`, 1 all `now`.
+pub fn blend(from: Vec<Stand>, mut now: Vec<Stand>, much: f32) {
+    let w = much * much * (3.0 - 2.0 * much)
+    for i in 0..(if now.len() < from.len() { now.len() } else { from.len() }) {
+        now[i] = Stand { turn: from[i].turn.slerp(now[i].turn, w), at: from[i].at.lerp(now[i].at, w) }
+    }
+}
+
+/// Where each bone stands in the model's own space. `skin` goes from the resting body to the moved one, for the points.
+pub fn Model.stand(m: Model, now: Vec<Stand>, mut at: Vec<math.Mat4>, mut skin: Vec<math.Mat4>) {
+    at.clear()
+    skin.clear()
+    for i in 0..m.bones.len() {
+        let own = math.Mat4.from_rotation_translation(now[i].turn, now[i].at)
+        let all = match m.bones[i].up {
+            .Some(u) => at[u].mul(own),
+            .None => own,
+        }
+        at.push(all)
+        skin.push(all.mul(m.bones[i].undo))
+    }
+}
+
+/// Turns one bone, and all that hangs from it, by `by` as seen from outside, on top of what the move does.
+pub fn Model.turn(m: Model, mut now: Vec<Stand>, bone: u64, by: math.Quat) {
+    let up = math.Quat.IDENTITY
+    let next = m.bones[bone].up
+    loop {
+        let .Some(u) = next else { break }
+        up = now[u].turn.mul(up)
+        next = m.bones[u].up
+    }
+    now[bone].turn = up.conjugate().mul(by).mul(up).mul(now[bone].turn)
+}

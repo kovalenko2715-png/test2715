@@ -1,0 +1,102 @@
+/// How a wing gives way. The flight knows it as a stiff plate; what one sees is a sheet on springs, stiff at the shoulder and soft at the tip and along its hind edge.
+/// It hangs behind the beat, bends up under the load of a stroke and whips through where the beat turns, as real feathers do. Only for the eye: the push of the air is still that of the plate.
+///
+///     let n = b.vane(k); let w = b.wings[k]
+///     w.sags(n, u, c)          // how far the sheet lies off the stiff plate, metres: u of the way to the tip, c metres behind the arm
+namespace limbs
+
+pub const RIBS: u64 = 8
+
+/// The sheet of one wing: at each rib how far the arm is off its place (along the beat), how steeply the feathers behind it hang off, and how fast both change.
+@derive(Copy)
+pub struct Flex {
+    pub off: [f32; 8] = [0.0; 8]
+    pub hangs: [f32; 8] = [0.0; 8]
+    going: [f32; 8] = [0.0; 8]
+    swings: [f32; 8] = [0.0; 8]
+    /// how far the hand is drawn in: it follows elbow and wrist a little later
+    pub hand: f32 = 0.0
+    /// how far it bends at the wrist, down positive, in radians: a real one lets the hand hang on the way up and flicks it open at the top
+    pub wrist: f32 = 0.0
+    out: math.Vec3 = math.Vec3.ZERO
+    was: math.Vec3 = math.Vec3.ZERO
+    clock: f32 = 0.0
+}
+/// How far the tip gives way, as a share of the span, and how steeply its hind edge, when a hard beat goes through the air. An insect's skin is stiffer along and softer across.
+const GIVES: f32 = 0.20
+const HANGS: f32 = 0.42
+/// How much of the bat's wrist ours has: the soft tip does some of it already.
+const BENDS: f32 = 0.60
+/// where the wrist is, on the way to the tip
+const WRIST: f32 = 0.46
+
+fn Flex.steps(mut f: Flex, w: Wing, n: Vane, s: Segment) {
+    if f.out.length() < 0.5 { f.out = n.out }
+    let spin = n.out.sub(f.out).scale(1.0 / TICK)
+    f.out = n.out
+    f.clock += TICK
+    f.hand += (w.drawn - f.hand) * (1.0 - std.f32.exp(-13.0 * TICK))
+    f.wrist += (w.draws * soft(0.12, 0.7, w.works) * (1.0 - w.fold) * real(DROOPS, w.stroke) * BENDS - f.wrist) * (1.0 - std.f32.exp(-60.0 * TICK))
+    let own = s.goes(n.hinge)
+    // a hard beat's tip goes this fast, and this many radians a second
+    let q = 2.0 * std.f32.PI * w.quick
+    let hard = 0.55 * w.span * q
+    let long = w.span * (1.0 - 0.45 * w.drawn)
+    // what the shoulder does by itself pulls the sheet along too
+    let jolt = spin.sub(f.was).scale(1.0 / TICK)
+    f.was = spin
+    let jolts = (jolt.dot(n.rise) * long).max(-40.0 * w.span).min(40.0 * w.span)
+    let gives = GIVES * (0.5 + 0.25 * w.draws)
+    let was = f
+    for i in 1u64..RIBS {
+        let u = i.to_f32() / (RIBS - 1).to_f32()
+        // a cut wing has no soft tip any more
+        if u > w.left + 0.15 { f.off[i] = f.off[i - 1]; f.hangs[i] = f.hangs[i - 1]; continue }
+        let goes = own.add(spin.scale(u * long))
+        // along the arm: stiff at the shoulder, soft at the tip
+        let stiff = q * (3.0 - 1.9 * u)
+        let soft_ = 1.21 * q * q
+        let wind = (goes.dot(n.rise) + was.going[i]) / hard
+        let next = if i + 1 < RIBS { was.off[i + 1] } else { 2.0 * was.off[i] - was.off[i - 1] }
+        let push = -wind * wind.abs().min(2.5) * gives * w.span * soft_ - 0.10 * jolts * u + (was.off[i - 1] + next - 2.0 * was.off[i]) * q * q * 3.0
+        // the farther it is bent, the stiffer it gets
+        let far = was.off[i] / (0.34 * w.span * u)
+        f.going[i] += (push - stiff * stiff * (1.0 + 1.2 * far * far) * was.off[i] - 0.7 * stiff * was.going[i]) * TICK
+        f.off[i] = (was.off[i] + f.going[i] * TICK).max(-0.34 * w.span * u).min(0.34 * w.span * u)
+    }
+    for i in 0u64..RIBS {
+        let u = i.to_f32() / (RIBS - 1).to_f32()
+        if u > w.left + 0.15 { continue }
+        let goes = own.add(spin.scale(u * long))
+        // behind the arm: the feathers hang after it, a wave runs outward, and wind makes them tremble
+        let stiff = q * (2.3 - 0.8 * u)
+        let wind = (goes.dot(n.face) + was.going[i] * n.face.dot(n.rise) + was.swings[i] * w.chord * 0.5) / hard
+        let breeze = (goes.length() / hard).min(1.3)
+        let trembles = (0.03 + 0.16 * breeze) * std.f32.sin(f.clock * q * 1.9 - 4.5 * u + w.hinge.x * 9.0) + 0.06 * breeze * std.f32.sin(f.clock * q * 4.3 - 9.0 * u)
+        let (a, e) = (was.hangs[if i > 0 { i - 1 } else { 0 }], was.hangs[if i + 1 < RIBS { i + 1 } else { i }])
+        let push = (-HANGS * wind * wind.abs().min(2.2) + 0.35 * HANGS * trembles) * stiff * stiff + (a + e - 2.0 * was.hangs[i]) * q * q * 1.5
+        f.swings[i] += (push - stiff * stiff * was.hangs[i] - 0.55 * stiff * was.swings[i]) * TICK
+        f.hangs[i] = (was.hangs[i] + f.swings[i] * TICK).max(-0.75).min(0.75)
+    }
+}
+fn along(a: [f32; 8], u: f32) -> f32 {
+    let x = u.max(0.0) * (RIBS - 1).to_f32()
+    let i = x.min((RIBS - 2).to_f32()).to_u64()
+    let t = x - i.to_f32()
+    // past the tip it goes on as it was
+    if t > 1.0 { return a[i + 1] + (a[i + 1] - a[i]) * (t - 1.0).min(1.5) }
+    // a curve through the ribs, without corners
+    let (p, n) = (if i > 0 { a[i - 1] } else { 2.0 * a[0] - a[1] }, if i + 2 < RIBS { a[i + 2] } else { 2.0 * a[i + 1] - a[i] })
+    a[i] + 0.5 * t * (a[i + 1] - p + t * (2.0 * p - 5.0 * a[i] + 4.0 * a[i + 1] - n + t * (3.0 * (a[i] - a[i + 1]) + n - p)))
+}
+/// How far the sheet lies off the stiff plate at a spot of it: u of the way to the tip, c metres behind the arm.
+pub fn Wing.sags(w: Wing, n: Vane, u: f32, c: f32) -> math.Vec3 {
+    let deep = c.max(0.0)
+    // beyond the wrist all of it turns down, over a hand's breadth so that nothing kinks
+    let past = u - WRIST
+    let far = (if past > 0.12 { past - 0.02 } else { (past + 0.08).max(0.0) * (past + 0.08).max(0.0) * 2.5 }) * n.long.max(w.span * 0.55)
+    let (sn, cs) = std.f32.sin_cos(w.flex.wrist)
+    let hand = n.rise.scale(-far * sn).sub(n.out.scale(far * (1.0 - cs)))
+    // softer the farther back
+    hand.add(n.rise.scale(along(w.flex.off, u))).add(n.face.scale(along(w.flex.hangs, u) * deep * (0.45 + 0.75 * deep / w.chord)))
+}

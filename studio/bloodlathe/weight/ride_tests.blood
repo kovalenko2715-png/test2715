@@ -1,0 +1,70 @@
+namespace weight
+
+/// The kick as the Python that made the first goblin worked it out: where every joint is, 36 times in the round.
+/// One thing in it is mended: the first film drew head and ears back to their first pose at the end of a round, up to 7 cm; here the round runs on.
+@derive(std.Json)
+priv struct Known { names: Vec<str>, up: Vec<u64>, rest: Vec<Vec<f64>>, seconds: f64, frames: Vec<Vec<f64>> }
+
+priv fn doll(k: Known) -> model.Model {
+    let bones: Vec<model.Bone> = []
+    for i in 0..k.names.len() {
+        let p: view Vec<f64> = k.rest[i]
+        bones.push(model.Bone { name: k.names[i].clone(), up: if i == 0 { .None } else { .Some(k.up[i]) }, rest: model.Stand { at: math.Vec3.new(p[0].to_f32(), p[1].to_f32(), p[2].to_f32()) }, undo: math.Mat4.IDENTITY })
+    }
+    model.Model { bones, parts: [], materials: [], pictures: [], moves: [] }
+}
+
+test "a round of keys closes and never passes a key" {
+    let k = Keys.new([0.0, 1.0, 2.0, 3.0], [[0.0], [2.0], [2.0], [-1.0]], 4.0)?
+    assert k.at(1.5)[0] == 2.0
+    assert (k.at(3.999999)[0] - k.at(0.0)[0]).abs() < 0.0001
+    for i in 0u64..400 { assert k.at(i.to_f64() * 0.01)[0] <= 2.0 && k.at(i.to_f64() * 0.01)[0] >= -1.0 }
+}
+
+test "a turn survives the way to the model file" {
+    for i in 0u64..40 {
+        let a = turned(i.to_f64() * 37.0, i.to_f64() * 71.0, i.to_f64() * 113.0)
+        let b = turn_of(quat(a))
+        assert a.a.sub(b.a).long() + a.b.sub(b.b).long() + a.c.sub(b.c).long() < 0.000005
+    }
+}
+
+test "the goblin's kick matches the Python one, joint by joint" {
+    provide { std.sys.Host } {
+        let known = std.json.decode<Known>(std.sys.Fs.read_text("studio/bloodlathe/weight/goblin/kick-python.json")?)?
+        let ride = std.json.decode<Ride>(std.sys.Fs.read_text("studio/bloodlathe/weight/goblin/kick.json")?)?
+        let m = doll(known)
+        let (made, gap) = ride.made(m)?
+        let worst: f64 = 0.0
+        let sum: f64 = 0.0
+        let name = ""
+        let hands: f64 = 0.0
+        let now: Vec<model.Stand> = []
+        let at: Vec<math.Mat4> = []
+        let skin: Vec<math.Mat4> = []
+        let mount = m.bone("missile") ?? 0
+        for f in 0..known.frames.len() {
+            now.clear()
+            for b in m.bones { now.push(b.rest) }
+            made.pose((f.to_f64() * known.seconds / known.frames.len().to_f64()).to_f32(), mut now)
+            m.stand(now, mut at, mut skin)
+            for b in 0..m.bones.len() {
+                let p = wide(at[b].transform_point3(math.Vec3.ZERO))
+                let q = sinew.v(known.frames[f][b * 3], known.frames[f][b * 3 + 1], known.frames[f][b * 3 + 2])
+                let off = p.sub(q).long()
+                sum += off
+                if off > worst { worst = off; name = "${m.bones[b].name} at $f" }
+                if m.bones[b].name.starts_with("hand") {
+                    let o = wide(at[mount].transform_point3(math.Vec3.ZERO))
+                    let x = turn_of(now[mount].turn)
+                    let home = skeleton(m, "missile")?.joints[b].at
+                    hands = hands.max(undone(x).of(p.sub(o)).sub(home).long())
+                }
+            }
+        }
+        std.sys.Stdio.eprintln("furthest ${worst * 1000.0} mm ($name), mean ${sum / (known.frames.len() * m.bones.len()).to_f64() * 1000.0} mm, hands slip ${hands * 1000.0} mm, rounds ${gap * 1000.0} mm")
+        assert worst < 0.0005
+        assert hands < 0.001
+        assert gap < 0.005
+    }
+}

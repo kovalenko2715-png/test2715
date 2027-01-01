@@ -1,0 +1,581 @@
+/// A head whose shape is known is drawn as both sheets. The machine has to give the same head back.
+namespace spin
+
+/// A ball 160 high with a nose 44 wide. In dots, chin at the ground.
+priv struct Doll {}
+
+impl shapes.Field for Doll {
+    fn dist(_f: Self, p: math.Vec3) -> f32 { shapes.melt(p.distance(shapes.v3(0.0, 80.0, 0.0)) - 80.0, p.distance(shapes.v3(0.0, 80.0, 84.0)) - 22.0, 6.0) }
+    fn form(f: Self, p: math.Vec3) -> f32 { f.dist(p) }
+    fn paint(_f: Self, _p: math.Vec3, _n: math.Vec3) -> shapes.Paint { shapes.Paint { c: math.Vec3.splat(0.5) } }
+}
+
+/// The sheet with four sides of the doll: grey clay, or coloured by the way the skin looks.
+priv fn sheet(slanted: bool) -> image.Image needs { std.tasks.Tasks } {
+    let m = shapes.mesh_of(Doll {}, shapes.v3(-90.0, -6.0, -90.0), shapes.v3(90.0, 170.0, 115.0), 2.0)
+    let dots: Vec<u8> = Vec.filled(600 * 600 * 4, 255)
+    for k in 0..4u64 {
+        let s = shot(m, m.ups(), Cam { yaw: k.to_f32() * 90.0 * DEGREE, cx: 150.0, cy: 230.5 }, 300, 300)
+        for i in 0..s.near.len() {
+            let o = ((k / 2 * 300 + i / 300) * 600 + k % 2 * 300 + i % 300) * 4
+            let n = s.face[i].normalize_or_zero()
+            let on = s.near[i] > EMPTY
+            let c = if slanted {
+                if on { n.scale(0.5).add(math.Vec3.splat(0.5)) } else { shapes.v3(0.5, 0.5, 1.0) }
+            } else if on { math.Vec3.splat(0.3 + 0.4 * std.f32.max(n.y * 0.6 + n.z * 0.8, 0.0)) } else { shapes.v3(0.22, 0.26, 0.32) }
+            dots[o] = shapes.byte(c.x)
+            dots[o + 1] = shapes.byte(c.y)
+            dots[o + 2] = shapes.byte(c.z)
+        }
+    }
+    image.Image { w: 600, h: 600, pixels: move dots }
+}
+
+test "the way the skin looks makes the nose as wide as it is, not as wide as the head" {
+    provide { std.tasks.PoolTasks } {
+        let views = views_of(sheet(false)) catch { _ => { assert false; return } }
+        let cams = ordered(views)
+        let (half, high) = room(views, cams)
+        let lo = shapes.v3(-95.0, -8.0, -115.0)
+        let hi = shapes.v3(95.0, high + 8.0, 115.0)
+        let (solid, alike) = body_of(views, cams, lo, hi, half, 2.5)
+        let (deep, _how, _looks) = shaped(solid, sheet(true), views, alike, [0, 1, 2, 3], [0, 1, 2, 3], [], [], cams, half, 0.4)
+        let worst: f32 = 0.0
+        // round the nose and over the cheeks, half way up
+        for a in 0..13 {
+            let (x, z) = std.f32.sin_cos((a.to_f32() - 6.0) * 10.0 * DEGREE)
+            let r: f32 = 40.0
+            while (Doll {}).dist(shapes.v3(x * r, 80.0, z * r)) < 0.0 { r += 0.25 }
+            worst = std.f32.max(worst, std.f32.abs(deep.at(shapes.v3(x * r, 80.0, z * r))))
+        }
+        assert worst < 3.5
+    }
+}
+
+test "a sheet gives back its four outlines" {
+    provide { std.tasks.PoolTasks } {
+        let views = views_of(sheet(false)) catch { _ => { assert false; return } }
+        assert views.len() == 4
+        // the middle of the head lies 80 dots from the outline
+        for v in views { assert std.f32.abs(v.d[150 * 300 + 150] + 80.0) < 3.0 }
+    }
+}
+
+test "reserved art cannot set dimensions or paint even a front-facing point" {
+    provide { std.tasks.PoolTasks } {
+        let pic = sheet(false)
+        let views = views_of(pic) catch { _ => { assert false; return } }
+        let cams = ordered(views)
+        let (half, high) = room_for(views,cams,[1,2,3])
+        cams[0].cy += 400.0
+        cams[0].cx += 400.0
+        assert room_for(views,cams,[1,2,3]) == (half, high)
+        cams = ordered(views)
+        let m = shapes.Mesh { at:[shapes.v3(0.0,80.0,0.0)],tri:[] }
+        let ups: Vec<math.Vec3> = [math.Vec3.Z]
+        assert coat_of(m,ups,cams,views,pic,1.0).sure[0] > 0.9
+        assert coat_except(m,ups,cams,views,pic,1.0,0).sure[0] < 0.00001
+    }
+}
+
+/// The doll with two magenta sockets in front.
+priv fn eyed() -> image.Image needs { std.tasks.Tasks } {
+    let p = sheet(false)
+    for s in 0..2u64 {
+        for j in 0..24u64 {
+            for i in 0..30u64 {
+                let x = (i.to_f32() - 14.5) / 15.0
+                let y = (j.to_f32() - 11.5) / 12.0
+                if x * x + y * y > 1.0 { continue }
+                let k = ((118 + j) * 600 + 100 + s * 70 + i) * 4
+                p.pixels[k] = 255
+                p.pixels[k + 1] = 0
+                p.pixels[k + 2] = 255
+            }
+        }
+    }
+    p
+}
+
+test "two empty sockets get two balls under their lids, and no magenta is left" {
+    provide { std.tasks.PoolTasks } {
+        let pic = eyed()
+        let views = views_of(grown_over(pic)) catch { _ => { assert false; return } }
+        let cams = ordered(views)
+        let m = shapes.mesh_of(Doll {}, shapes.v3(-90.0, -6.0, -90.0), shapes.v3(90.0, 170.0, 115.0), 2.0)
+        let eyes = sockets_of(pic, cams, shots(m, m.ups(), cams, 300, 300))
+        assert eyes.len() == 2
+        let skin = m.at.clone()
+        let hollow = hollowed(mut skin, pic, cams, 300, 300, eyes)
+        let sunk: u64 = 0
+        for on in hollow { if on { sunk += 1 } }
+        assert sunk > 100
+        for e in eyes {
+            assert std.f32.abs(e.size - 17.4) < 1.5
+            assert std.f32.abs(std.f32.abs(e.at.x) - 35.0) < 2.0
+            // all the skin in the middle of the opening is sunk
+            for i in 0..skin.len() { if skin[i].z > 0.0 && std.f32.abs(skin[i].x - e.at.x) < 8.0 && std.f32.abs(skin[i].y - e.at.y) < 5.0 { assert hollow[i] } }
+            // in the opening the ball lies in front of the skin
+            for i in 0..skin.len() { if hollow[i] && skin[i].z > 0.0 { assert skin[i].distance(eyes[0].at) < e.size * 1.001 || skin[i].distance(eyes[1].at) < e.size * 1.001 } }
+        }
+        // a pair is one size, and both look straight ahead
+        assert eyes[0].size == eyes[1].size && eyes[0].turn == 0.0 && eyes[1].turn == 0.0
+        for on in marked(grown_over(pic)) { assert !on }
+        for on in marked(sheet(false)) { assert !on }
+    }
+}
+
+/// The doll with one socket so wide on each cheek, and none in front. both: on the far cheek too.
+priv fn cheeks(wide: u64, both: bool) -> image.Image needs { std.tasks.Tasks } {
+    let p = sheet(false)
+    for (x0, y0, there) in [(300u64, 0u64, true), (300, 300, both)] {
+        if !there { continue }
+        for j in 0..24u64 { for i in 0..wide {
+            let k = ((y0 + 118 + j) * 600 + x0 + 150 - wide / 2 + i) * 4
+            p.pixels[k] = 255
+            p.pixels[k + 1] = 0
+            p.pixels[k + 2] = 255
+        } }
+    }
+    p
+}
+
+test "large sockets on both cheeks of a slim head are two eyes, not one" {
+    provide { std.tasks.PoolTasks } {
+        // wider than the head is thick between them: seen by how near they lie, they would be one
+        for wide in [30u64, 70, 110] {
+            let pic = cheeks(wide, true)
+            let views = views_of(grown_over(pic)) catch { _ => { assert false; return } }
+            let cams = ordered(views)
+            let m = shapes.mesh_of(Doll {}, shapes.v3(-90.0, -6.0, -90.0), shapes.v3(90.0, 170.0, 115.0), 2.0)
+            let faces = shots(m, m.ups(), cams, 300, 300)
+            let open = marked(pic)
+            let eyes = sockets_of(pic, cams, faces, open)
+            let part = room_made(mut open, 600, cams, eyes)
+            assert (part == 1.0) == (wide < 110)
+            // and then neither ball reaches over the middle
+            eyes = sockets_of(pic, cams, faces, open)
+            assert eyes.len() == 2
+            assert eyes[0].at.distance(eyes[1].at) > (eyes[0].size + eyes[1].size) * 0.97
+            assert eyes[0].at.x * eyes[1].at.x < 0.0 && eyes[0].ahead.dot(eyes[1].ahead) < -0.99
+        }
+    }
+}
+
+test "a profile drawn without its socket gets the other one's, mirrored, unless the front shows a single eye" {
+    provide { std.tasks.PoolTasks } {
+        for single in [false, true] {
+            let pic = cheeks(30, false)
+            if single { for j in 0..24u64 { for i in 0..30u64 { let k = ((118 + j) * 600 + 100 + i) * 4; pic.pixels[k] = 255; pic.pixels[k + 1] = 0; pic.pixels[k + 2] = 255 } } }
+            let views = views_of(grown_over(pic)) catch { _ => { assert false; return } }
+            let cams = ordered(views)
+            let open = marked(pic)
+            // as if a profile owned it
+            for i in 0..open.len() { if i % 600 < 300 && i / 600 < 300 { open[i] = false } }
+            assert paired_up(mut open, pic, cams, 300, 300) == !single
+            let m = shapes.mesh_of(Doll {}, shapes.v3(-90.0, -6.0, -90.0), shapes.v3(90.0, 170.0, 115.0), 2.0)
+            let eyes = sockets_of(pic, cams, shots(m, m.ups(), cams, 300, 300), open)
+            assert eyes.len() == if single { 1 } else { 2 }
+            if !single {
+                assert std.f32.abs(eyes[0].at.y - eyes[1].at.y) < 2.0 && std.f32.abs(eyes[0].at.z - eyes[1].at.z) < 3.0
+                // a second time there is nothing left to add
+                assert !paired_up(mut open, pic, cams, 300, 300)
+            }
+        }
+    }
+}
+
+test "a person's iris fills two fifths of the opening, and the lid throws a shadow on the ball" {
+    let (ball, hue) = eyeball(Eye {}, 1.72, 0.69)
+    let (iris, lit, dark) = (0.0f32, 0.0f32, 0.0f32)
+    for i in 0..ball.at.len() {
+        let q = ball.at[i]
+        if q.z < 0.5 { continue }
+        // the white is much brighter than the iris
+        if std.f32.abs(q.y) < 0.03 && hue[i].x < 0.3 && std.f32.abs(q.x) < 0.6 { iris = std.f32.max(iris, std.f32.abs(q.x)) }
+        if std.f32.abs(std.f32.abs(q.x) - 0.5) < 0.05 { if std.f32.abs(q.y) < 0.03 { lit = std.f32.max(lit, hue[i].y) } else if std.f32.abs(q.y - 0.3) < 0.03 { dark = std.f32.max(dark, hue[i].y) } }
+    }
+    let share = iris * 2.0 / 1.72
+    assert share > 0.38 && share < 0.5
+    assert dark < lit * 0.5
+}
+
+test "an eye drawn from the front and again from the side belongs to the front" {
+    provide { std.tasks.PoolTasks } {
+        let pic = eyed()
+        for j in 0..24u64 {
+            for i in 0..12u64 {
+                let k = ((118 + j) * 600 + 460 + i) * 4
+                pic.pixels[k] = 255
+                pic.pixels[k + 1] = 0
+                pic.pixels[k + 2] = 255
+            }
+        }
+        let views = views_of(grown_over(pic)) catch { _ => { assert false; return } }
+        eyes_owned(mut views, pic)
+        assert views[0].quiet.len() == 0
+        assert views[1].quiet[130 * 300 + 166]
+        assert !views[1].quiet[130 * 300 + 220]
+        // the paint there is skin again, right over the lids
+        let skin = eyes_healed(pic, views)
+        for on in marked(skin) { assert !on }
+    }
+}
+
+test "an eye healed at the outline takes no colour of the backdrop" {
+    provide { std.tasks.PoolTasks } {
+        let pic = eyed()
+        let plain = views_of(pic) catch { _ => { assert false; return } }
+        let rim = 0u64
+        while rim < 290 && plain[1].d[130 * 300 + rim] >= -1.0 { rim += 1 }
+        // the side's eye right at the edge of the body, so half of what is healed lies on the backdrop
+        for j in 0..24u64 { for i in 0..12u64 { let k = ((118 + j) * 600 + 300 + rim + i) * 4; pic.pixels[k] = 255; pic.pixels[k + 1] = 0; pic.pixels[k + 2] = 255 } }
+        let views = views_of(grown_over(pic)) catch { _ => { assert false; return } }
+        eyes_owned(mut views, pic)
+        let skin = eyes_healed(pic, views)
+        let some = 0u64
+        for y in 100u64..160 { for x in 300u64..600 {
+            let i = y * 300 + x - 300
+            if !views[1].quiet[i] || views[1].d[i] > -2.0 { continue }
+            let k = (y * 600 + x) * 4
+            some += 1
+            assert skin.pixels[k + 2].to_u64() < skin.pixels[k].to_u64() + 40
+        } }
+        assert some > 50
+    }
+}
+
+test "an eye halfway to the side stays the front's, and only a much wider one goes to the profile" {
+    provide { std.tasks.PoolTasks } {
+        for (wide, front) in [(27u64, true), (56, false)] {
+            let pic = eyed()
+            for j in 0..24u64 { for i in 0..wide { let k = ((118 + j) * 600 + 466 - wide / 2 + i) * 4; pic.pixels[k] = 255; pic.pixels[k + 1] = 0; pic.pixels[k + 2] = 255 } }
+            let views = views_of(grown_over(pic)) catch { _ => { assert false; return } }
+            eyes_owned(mut views, pic)
+            assert (views[0].quiet.len() == 0) == front
+            assert (views[1].quiet.len() == 0) != front
+            // there the front paints first, what was healed in the profile last
+            assert views[1].last == front
+            // a dot over at each edge, as many ordered sheets have, and nothing of the magenta is left
+            let odd = image.Image { w: pic.w + 1, h: pic.h + 1, pixels: [] }
+            for y in 0..odd.h.to_u64() { for x in 0..odd.w.to_u64() { let k = (std.num.min(y, pic.h.to_u64() - 1) * pic.w.to_u64() + std.num.min(x, pic.w.to_u64() - 1)) * 4; for c in 0u64..4 { odd.pixels.push(pic.pixels[k + c]) } } }
+            for on in marked(eyes_healed(odd, views)) { assert !on }
+        }
+    }
+}
+
+test "one side owns a spot: a mark drawn at two places does not show twice" {
+    provide { std.tasks.PoolTasks } {
+        // a dark mark on the cheek at 30 degrees, as the front has it, and three dots beside that on the profile
+        let pic = sheet(false)
+        let views = views_of(pic) catch { _ => { assert false; return } }
+        let cams = ordered(views)
+        let m = shapes.mesh_of(Doll {}, shapes.v3(-90.0, -6.0, -90.0), shapes.v3(90.0, 170.0, 115.0), 2.0)
+        let paint = pic.clone()
+        for k in 0..2u64 {
+            let way = if k == 0 { 30.0f32 } else { 24.0 }
+            let spot = cams[k].see(shapes.v3(std.f32.sin(way * DEGREE) * 80.0, 110.0, std.f32.cos(way * DEGREE) * 80.0))
+            for q in 0..49u64 {
+                let i = (((spot.y + 0.5).to_u64() + q / 7 - 3) * 600 + k * 300 + (spot.x + 0.5).to_u64() + q % 7 - 3) * 4
+                for c in 0..3u64 { paint.pixels[i + c] = 0 }
+            }
+        }
+        let with = coat_of(m, m.ups(), cams, views, paint, 2.0)
+        let plain = coat_of(m, m.ups(), cams, views, pic, 2.0)
+        let own: f32 = 0.0
+        let ghost: f32 = 0.0
+        for i in 0..m.at.len() {
+            if m.at[i].z < 0.0 || std.f32.abs(m.at[i].y - 110.0) > 3.0 { continue }
+            let way = std.f32.atan2(m.at[i].x, m.at[i].z) / DEGREE
+            let less = 1.0 - with.c[i].y / std.f32.max(plain.c[i].y, 0.001)
+            if std.f32.abs(way - 30.0) < 2.0 { own = std.f32.max(own, less) }
+            if way > 22.0 && way < 25.0 { ghost = std.f32.max(ghost, less) }
+        }
+        assert own > 0.8
+        assert ghost < 0.15
+    }
+}
+
+/// Edges with a triangle on one side only.
+priv fn rims(m: shapes.Mesh) -> u64 {
+    let edges: Map<u64, u64> = Map.new()
+    for t in 0..m.tri.len() { edges.insert(m.tri[t].to_u64() * 4294967296 + m.tri[if t % 3 == 2 { t - 2 } else { t + 1 }].to_u64(), 1) }
+    let many: u64 = m.tri.len() - edges.len()
+    for k in edges.keys_view() { if !edges.contains(k % 4294967296 * 4294967296 + k / 4294967296) { many += 1 } }
+    many
+}
+
+test "a finer skin stays closed" {
+    provide { std.tasks.PoolTasks } {
+        let m = shapes.mesh_of(Doll {}, shapes.v3(-90.0, -6.0, -90.0), shapes.v3(90.0, 170.0, 115.0), 8.0)
+        let f = finer(m, [p.y > 80.0 for p in m.at])
+        assert f.tri.len() > m.tri.len() * 2
+        assert rims(f) == rims(m)
+    }
+}
+
+test "a splinter of another drawing in the middle of a side's skin goes, a large patch stays" {
+    // a flat sheet of 40 by 40 squares: side 0 owns it, side 1 the right quarter, sides 1 and 2 a splinter each, next to each other
+    let m = shapes.Mesh { at: [], tri: [] }
+    for i in 0..1681u64 { m.at.push(shapes.v3((i % 41).to_f32(), (i / 41).to_f32(), 0.0)) }
+    for i in 0..1600u32 {
+        let a = i / 40 * 41 + i % 40
+        for q in [a, a + 1, a + 42, a, a + 42, a + 41] { m.tri.push(q) }
+    }
+    let calm: Vec<f32> = Vec.filled(1681 * 3, 0.0)
+    for i in 0..1681u64 {
+        let (x, y) = (i % 41, i / 41)
+        if x >= 30 { calm[i * 3 + 1] = 1.0; continue }
+        calm[i * 3] = 0.5
+        if y >= 10 && y < 20 && x == 12 { calm[i * 3] = 0.0; calm[i * 3 + 1] = 0.9 }
+        if y >= 10 && y < 20 && x == 13 { calm[i * 3 + 2] = 0.9 }
+    }
+    no_splinters(m, ties_of(m), 3, 60.0, mut calm)
+    let at = 15u64 * 41
+    // what side 0 doesn't see is left to be filled in, what it sees is its own again
+    assert calm[(at + 12) * 3] == 0.0 && calm[(at + 12) * 3 + 1] == 0.0
+    assert calm[(at + 13) * 3] == 0.5 && calm[(at + 13) * 3 + 2] == 0.0
+    assert calm[(at + 5) * 3] == 0.5 && calm[(at + 35) * 3 + 1] == 1.0
+}
+
+test "the wrist is where a hand begins to widen, not where the forearm is thinnest" {
+    // fingertips at 0, forearm cut off at 100: 21 wide there, 19 at 85, 20 at the wrist at 66, from there on the hand
+    let s = Solid { lo: math.Vec3.new(-30.0, 0.0, -2.0), step: 1.0, nx: 61, ny: 104, nz: 5, v: [] }
+    for o in 0..s.nx * s.ny * s.nz {
+        let p = s.spot(o % s.nx, o / s.nx % s.ny, o / (s.nx * s.ny))
+        let half = if p.y > 100.0 { -5.0f32 } else if p.y > 85.0 { 9.5 + (p.y - 85.0) / 15.0 } else if p.y > 66.0 { 9.5 + (85.0 - p.y) / 38.0 } else { 10.0 + (66.0 - p.y).min(20.0) * 0.5 }
+        s.v.push(std.f32.max(p.x.abs() - half, p.z.abs() - 1.5))
+    }
+    assert (wrist(s, 100.0) - 64.0).abs() < 3.0
+}
+
+test "purple cloth is no eye socket, a small dull one still is" {
+    let p = image.Image { w: 20, h: 10, pixels: Vec.filled(800, 255u8) }
+    // left purple sequins, right a socket whose rim is mixed with skin
+    for i in 0u64..200 {
+        let c = if i % 20 < 8 { [140u8, 60, 200] } else if i % 20 == 12 { [200u8, 70, 190] } else if i % 20 == 13 { [190u8, 100, 175] } else { [200u8, 150, 120] }
+        for q in 0u64..3 { p.pixels[i * 4 + q] = c[q] }
+    }
+    let on = marked(p)
+    for i in 0u64..200 { assert on[i] == (i % 20 == 12 || i % 20 == 13) }
+}
+
+test "a person's drawn sockets close to the size of real ones, the other sides and a creature's stay" {
+    let p = image.Image { w: 400, h: 200, pixels: Vec.filled(400 * 200 * 4, 150u8) }
+    // two openings on the front, 40 apart, each 20 wide and 16 high, and one on the next side
+    for (x, y) in [(20u64, 30u64), (60, 30), (130, 30)] { for j in 0u64..16 { for i in 0u64..20 {
+        let o = ((y + j) * 400 + x + i) * 4
+        p.pixels[o] = 255
+        p.pixels[o + 1] = 0
+        p.pixels[o + 2] = 255
+    } } }
+    let was = marked(p)
+    let same = lidded(p, Eye {})
+    for i in 0..was.len() { assert was[i] == same[i] }
+    let on = lidded(p, Eye { wide: 0.42, high: 0.34 })
+    let (wide, high, low) = (0u64, 0u64, 0u64)
+    for x in 20u64..40 { if on[42 * 400 + x] { wide += 1 } }
+    for y in 30u64..46 { if on[y * 400 + 30] { high += 1; low = y } }
+    // 0.42 of 40 across, 0.34 of that up and down, and it is the upper lid that came down
+    assert wide >= 16 && wide <= 18
+    assert high >= 5 && high <= 7
+    assert low >= 42
+    for y in 30u64..46 { for x in 130u64..150 { assert on[y * 400 + x] } }
+    for i in 0..on.len() { assert !on[i] || was[i] }
+}
+
+test "a nose that only the profiles draw long keeps its tip" {
+    // eight drawings of a face, 100 dots each way. The front is 40 wide, both profiles have a nose 20 long and 8 high, the slanted ones have none
+    let views: Vec<View> = []
+    for k in 0..8u64 {
+        let d: Vec<f32> = []
+        for y in 0..100u64 {
+            for x in 0..100u64 {
+                let (u, v) = (x.to_f32() - 50.0, (y.to_f32() - 50.0).abs())
+                let face = u.abs().max(v) - 20.0
+                // he looks to the left in side 2 and to the right in side 6
+                let out = if k == 2 { -u } else { u }
+                let nose = (out - 40.0).max(v - 4.0).max(-out)
+                d.push(if k == 2 || k == 6 { face.min(nose) } else { face })
+            }
+        }
+        views.push(View { w: 100, h: 100, d, light: [] })
+    }
+    let cams: Vec<Cam> = [Cam { yaw: k.to_f32() * 45.0 * DEGREE, cx: 50.0, cy: 50.0 } for k in 0..8u64]
+    let (lo, hi) = (math.Vec3.splat(-48.0), math.Vec3.splat(48.0))
+    let tip = math.Vec3.new(0.0, 0.0, 35.0)
+    provide { std.tasks.PoolTasks } {
+        let room = room_of([views[1].clone(), views[3].clone(), views[5].clone(), views[7].clone()], [cams[1], cams[3], cams[5], cams[7]], lo, hi, 1.0)
+        assert room.at(tip) > 0.0
+        room.spared(views, cams, 6.0)
+        assert room.at(tip) < 0.0
+        // as thick as it is high there, no more, and nothing in front of it
+        assert room.at(tip.add(math.Vec3.X.scale(6.0))) > 0.0
+        assert room.at(tip.add(math.Vec3.Z.scale(8.0))) > 0.0
+        assert room.at(tip.add(math.Vec3.Y.scale(8.0))) > 0.0
+    }
+}
+
+test "a bright blue lamp on a blue backdrop is part of the figure, the backdrop and its soft edge are not" {
+    let back = shapes.v3(0.12, 0.25, 0.82)
+    let visor = shapes.v3(0.05, 0.7, 1.0)
+    let steel = shapes.v3(0.9, 0.9, 0.9)
+    let dots: Vec<u8> = []
+    for y in 0..600u64 { for x in 0..600u64 {
+        let (u, v) = (x % 300, y % 300)
+        let on = u >= 100 && u < 200 && v >= 50 && v < 250
+        let c = if on && v >= 100 && v < 130 { visor } else if on { steel } else if u == 200 && v >= 50 && v < 250 { back.scale(0.75).add(steel.scale(0.25)) } else { back }
+        for one in [c.x, c.y, c.z] { dots.push(shapes.byte(one)) }
+        dots.push(255)
+    } }
+    let views = views_of(image.Image { w: 600, h: 600, pixels: move dots }) catch { _ => { assert false; return } }
+    for v in views {
+        assert v.d[115 * 300 + 150] < -10.0
+        assert v.d[115 * 300 + 200] > 0.0
+        assert v.d[20 * 300 + 20] > 10.0
+    }
+}
+
+test "a rod whose foot hangs free finds the nearest spot of the shape, and none when there is none in reach" {
+    // a floor: everything below 10 is inside
+    let v: Vec<f32> = []
+    for i in 0u64..8000 { v.push(((i / 20) % 20).to_f32() * 2.0 - 10.0) }
+    let floor = Solid { lo: math.Vec3.ZERO, step: 2.0, nx: 20, ny: 20, nz: 20, v }
+    let from = math.Vec3.new(19.0, 20.0, 19.0)
+    let end = nearest(floor, from, 1.0, 20.0) ?? from
+    assert end.y < 9.5 && end.y > 6.0 && from.distance(end) < 14.0
+    assert nearest(floor, from, 1.0, 5.0) is .None
+    let rod = Mast { top: from, foot: end, wide: 1.0 }
+    assert rod.dist(from.add(math.Vec3.new(0.0, 4.0, 0.0))) > 2.9 && rod.dist(end) < 0.0
+}
+
+test "of a long body the side that shows the eye wider owns it: the profile of a shark, the front of a wolf" {
+    provide { std.tasks.PoolTasks } {
+        // the front's eyes are 30 dots wide; the profile's a little wider, or narrower
+        for (across, long, side_owns) in [(34u64, false, false), (34, true, true), (20, true, false)] {
+            let pic = eyed()
+            for j in 0..20u64 { for i in 0..across { let k = ((120 + j) * 600 + 450 + i) * 4; pic.pixels[k] = 255; pic.pixels[k + 1] = 0; pic.pixels[k + 2] = 255 } }
+            let views = views_of(grown_over(pic)) catch { _ => { assert false; return } }
+            eyes_owned(mut views, pic, long)
+            assert (views[0].quiet.len() > 0) == side_owns
+            let open = marked(pic)
+            given_up(mut open, 600, views)
+            let (front, side) = (0u64, 0u64)
+            for i in 0..open.len() { if open[i] { if i % 600 < 300 { front += 1 } else { side += 1 } } }
+            assert (front == 0) == side_owns
+            assert side > 100
+        }
+    }
+}
+
+test "the one arm a profile shows before the chest is set in left and right" {
+    let views: Vec<View> = []
+    let cams: Vec<Cam> = []
+    for k in 0..8u64 {
+        let on: Vec<f32> = Vec.filled(400 * 240, 0.0)
+        for y in 0..240u64 { for x in 0..400u64 {
+            let (u, up) = (x.to_f32() - 200.0, 220.0 - y.to_f32())
+            // a trunk, long from the side; legs; and an arm that hangs ahead of it
+            let trunk = if k % 4 == 0 { std.f32.hypot(u, up - 130.0) < 45.0 } else { std.f32.hypot(u / 3.0, up - 130.0) < 45.0 }
+            let legs = if k % 4 == 0 { up > 0.0 && up < 120.0 && std.f32.abs(std.f32.abs(u) - 28.0) < 10.0 } else { up > 0.0 && up < 120.0 && std.f32.abs(u) < 12.0 }
+            let ahead = if k == 6 { -u } else { u }
+            let arm = k % 4 == 2 && std.f32.abs(ahead + 100.0) < 5.0 && up > 70.0 && up < 125.0
+            if trunk || legs || arm { on[y * 400 + x] = 1.0 }
+        } }
+        views.push(View { w: 400, h: 240, d: distances(on, 400, 240), light: [] })
+        cams.push(Cam { yaw: k.to_f32() * 45.0 * DEGREE, cx: 200.0, cy: 220.0 })
+    }
+    let s = Solid { lo: math.Vec3.new(-80.0, -10.0, -160.0), step: 3.0, nx: 54, ny: 70, nz: 107, v: Vec.filled(54 * 70 * 107, 20.0) }
+    let r = s.two_arms(views, cams, 200.0)
+    assert r > 3.0 && r < 8.0
+    let (left, middle, right) = (0u64, 0u64, 0u64)
+    for i in 0..s.v.len() {
+        if s.v[i] >= 0.0 { continue }
+        let x = s.spot(i % 54, 0, 0).x
+        if x < -15.0 { right += 1 } else if x > 15.0 { left += 1 } else { middle += 1 }
+    }
+    assert left > 20 && right > 20 && middle == 0
+}
+
+/// A head seen from one side in a cell of 100 dots: a block behind, and ahead of it a snout and, if `open`, a jaw under a gap. ahead: 1 if it looks to the right, -1 to the left, 0 if it looks at us or away.
+priv fn jawed_side(ahead: i64, open: bool) -> View {
+    let on: Vec<f32> = Vec.filled(10000, 0.0)
+    for y in 20u64..80 { for x in 5u64..95 {
+        let z = if ahead == 1 { x.to_i64() - 50 } else { 50 - x.to_i64() }
+        on[y * 100 + x] = if ahead == 0 { if x >= 25 && x < 75 { 1.0 } else { 0.0 } } else if z < 5 { 1.0 } else if y < 45 || (y >= 65 || !open) { 1.0 } else { 0.0 }
+    } }
+    View { w: 100, h: 100, d: distances(on, 100, 100), light: [] }
+}
+
+test "a jaw drawn free of the snout is a broad scoop, and a shut mouth stays as it is" {
+    let cams: Vec<Cam> = [Cam { yaw: k.to_f32() * 45.0 * DEGREE, cx: 50.0, cy: 80.0 } for k in 0u64..8]
+    for open in [true, false] {
+        let views: Vec<View> = [jawed_side(if k == 2 { -1 } else if k == 6 { 1 } else { 0 }, open) for k in 0u64..8]
+        // nothing there yet
+        let s = Solid { lo: math.Vec3.new(-50.0, -10.0, -50.0), step: 2.0, nx: 50, ny: 50, nz: 50, v: Vec.filled(125000, 30.0) }
+        let long = s.scooped(views, cams)
+        assert (long > 30.0) == open
+        // in the jaw's middle and well to its side, but not in the gap over it
+        assert (s.at(math.Vec3.new(0.0, 7.0, 25.0)) < 0.0) == open
+        assert (s.at(math.Vec3.new(10.0, 7.0, 25.0)) < 0.0) == open
+        assert s.at(math.Vec3.new(0.0, 25.0, 25.0)) > 0.0
+        assert s.at(math.Vec3.new(24.0, 7.0, 42.0)) > 0.0
+    }
+}
+
+test "the flat face of a cut neck is no skin, a painted one is" {
+    let pic = image.Image { w: 400, h: 200, pixels: Vec.filled(400 * 200 * 4, 255) }
+    for i in 0u64..80000 {
+        let (x, y) = (i % 400, i / 400)
+        let (u, v) = (x % 100, y % 100)
+        let c = if u < 20 || u >= 80 || v < 20 || v >= 80 { [31u8, 63, 208] } else if x < 100 && y < 100 && u >= 50 { [128u8, 116, 104] } else { let n = ((x * 7 + y * 13) % 5 * 20).to_u8(); [60u8 + n, 50 + n, 40 + n] }
+        for k in 0u64..3 { pic.pixels[i * 4 + k] = c[k] }
+    }
+    let on: Vec<f32> = [if i % 100 >= 20 && i % 100 < 80 && i / 100 >= 20 && i / 100 < 80 { 1.0f32 } else { 0.0 } for i in 0u64..10000]
+    let views: Vec<View> = [View { w: 100, h: 100, d: distances(on, 100, 100), light: [] } for _k in 0u64..8]
+    assert cut_off(mut views, pic) > 500
+    assert views[0].bare[50 * 100 + 65] && !views[0].bare[50 * 100 + 30]
+    for k in 1u64..8 { assert views[k].bare.len() == 0 }
+}
+
+/// Grey stripes that run across, each 24 dots wide, with a fine scratch every 4 dots between them if it is drawn finely.
+priv fn grainy(wide: u64, step: u64) -> image.Image {
+    let dots: Vec<u8> = Vec.filled(wide * wide * 4, 255)
+    for y in 0..wide { for x in 0..wide {
+        let sum: f32 = 0.0
+        for b in 0..step { for a in 0..step {
+            let (u, v) = (x * step + a, y * step + b)
+            sum += (if (u / 24) % 2 == 0 { 90.0f32 } else { 150.0 }) + (if (u / 2 + v / 2) % 2 == 0 { 40.0f32 } else { -40.0 })
+        } }
+        for c in 0..3u64 { dots[(y * wide + x) * 4 + c] = (sum / (step * step).to_f32()).to_u8() }
+    } }
+    image.Image { w: wide.to_u32(), h: wide.to_u32(), pixels: move dots }
+}
+
+/// How much a picture changes from one dot to the next, in the middle of it.
+priv fn busy(p: image.Image) -> f32 {
+    let sum: f32 = 0.0
+    let w = p.w.to_u64()
+    for y in w / 4..w * 3 / 4 { for x in w / 4..w * 3 / 4 { sum += (p.pixels[(y * w + x) * 4].to_f32() - p.pixels[(y * w + x + 1) * 4].to_f32()).abs() } }
+    sum / (w * w / 4).to_f32()
+}
+
+test "a small drawing takes its fine detail from a finer one of the same stuff" {
+    provide { std.tasks.PoolTasks } {
+        let (small, fine) = (grainy(64, 4), grainy(256, 1))
+        let view = View { w: 32, h: 32, d: Vec.filled(32 * 32, -20.0), light: Vec.filled(32 * 32, 0.5) }
+        let views: Vec<View> = [view.clone(), view.clone(), view.clone(), view.clone()]
+        // an example that is hardly finer teaches nothing
+        let (near, far): (Vec<Example>, Vec<Example>) = ([Example { p: fine.clone(), inside: shown_in(fine, []), times: 1.5 }], [Example { p: fine.clone(), inside: shown_in(fine, []), times: 4.0 }])
+        let same = grown(small.clone(), views, near)
+        assert(same.w == 64)
+        let out = grown(small.clone(), views, far)
+        assert(out.w == 256 && out.h == 256)
+        // as lively as the finer one, and no other colour at large
+        assert(busy(out) > busy(fine) * 0.5)
+        let (a, b) = (0.0f32, 0.0f32)
+        for i in 0..out.w.to_u64() * out.h.to_u64() { a += out.pixels[i * 4].to_f32() }
+        for i in 0..64u64 * 64 { b += small.pixels[i * 4].to_f32() }
+        assert((a / 65536.0 - b / 4096.0).abs() < 6.0)
+    }
+}

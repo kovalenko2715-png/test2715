@@ -1,0 +1,211 @@
+/// fourarms on BODY.glb OUT.glb [enamel=#rrggbb] [trim=#rrggbb]
+///     gives a finished person a second pair of arms under the first, two swords, a shield and a mace, and brings all four arms into every move it has. Ends with 2 if something still meets.
+/// fourarms check FILE.glb      opens it again: are the arms there, is each hand holding something, and does anything held go through the floor or tear away from its hand? Ends with 2 if not.
+namespace fourarms
+
+fn hex(s: str) -> Option<math.Vec3> {
+    let b = std.bytes.of_str(s)
+    if b.len() != 7 || b[0] != 35 { return .None }
+    let out: [f32; 3] = [0.0, 0.0, 0.0]
+    for i in 0u64..3 {
+        let n = 0u64
+        for k in 0u64..2 {
+            let c = b[1 + i * 2 + k]
+            let d = if c >= 48 && c <= 57 { c - 48 } else if c >= 97 && c <= 102 { c - 87 } else if c >= 65 && c <= 70 { c - 55 } else { return .None }
+            n = n * 16 + d.to_u64()
+        }
+        out[i] = std.f32.pow(n.to_f32() / 255.0, 2.2)
+    }
+    .Some(v(out[0], out[1], out[2]))
+}
+
+/// How an arm's three bones turn in the model's space. The forearm takes most of the hand's twist, as the two bones in it do.
+fn Arm.turns(a: Arm, p: Pose) -> [math.Quat; 3] {
+    let (d, f) = (p.elbow.sub(p.from), p.wrist.sub(p.elbow))
+    // with straight arms the elbow points back, and bends the forearm forward
+    let behind = math.Vec3.Z.neg()
+    let upper = aim(a.rest[1].at.sub(a.rest[0].at), behind, d, p.bulge)
+    let fore = aim(a.along, behind, f, p.bulge)
+    let axis = f.normalize_or_zero()
+    let (is, should) = (flat(fore.mul_vec3(a.thumb), axis), flat(p.hand.mul_vec3(a.thumb), axis))
+    let twist = std.f32.atan2(is.cross(should).dot(axis), is.dot(should))
+    [upper, math.Quat.from_axis_angle(axis, twist * 0.7).mul(fore), p.hand]
+}
+
+/// What is held may meet something by so much, in metres.
+priv const TOO_DEEP: f32 = 0.01
+/// The new body, and for each move what still meets. Second: how deep the worst of it goes, in metres.
+fn finished(mut m: model.Model, enamel: math.Vec3, trim: math.Vec3) -> (Vec<str>, f32) needs { std.tasks.Tasks } fails { model.Bad } {
+    if m.bone("upperarm_low_l") is .Some(_) { fail model.Bad { why: "it has four arms already" } }
+    if m.bones.len() + 6 > 255 { fail model.Bad { why: "too many bones for two more arms: ${m.bones.len()}" } }
+    for n in ["hand_l", "hand_r"] {
+        let b = m.bone(n)
+        if m.parts.find_index({ p => !p.bends && p.on == b }) is .Some(_) { fail model.Bad { why: "it holds something already: four arms bring their own weapons" } }
+    }
+    let said: Vec<str> = []
+    let worst = 0.0f32
+    let old = stands(m, resting(m))
+    let size = old[there(m, "Head")?].at.y / 1.569
+    let body = hide(m, old)?
+    let fist = fists(m)?
+    let joints = [old[there(m, "upperarm_l")?].at.add(v(-0.062 * size, -0.215 * size, 0.012 * size)), old[there(m, "upperarm_r")?].at.add(v(0.062 * size, -0.215 * size, 0.012 * size))]
+    let ribs = [flank(m, joints[0], 0.32 * size), flank(m, joints[1], 0.32 * size)]
+    let round = [thick(m, old, there(m, "upperarm_l")?, there(m, "lowerarm_l")?), thick(m, old, there(m, "upperarm_r")?, there(m, "lowerarm_r")?)]
+    let made = grown(mut m, fist, 0.215 * size, 0.062 * size, 0.012 * size)?
+    let rest = stands(m, resting(m))
+    let arms = [arm_of(m, rest, 1.0, false, .Sword)?, arm_of(m, rest, -1.0, false, .Sword)?, arm_of(m, rest, 1.0, true, .Shield)?, arm_of(m, rest, -1.0, true, .Mace)?]
+    let s = stuff(mut m, enamel, trim) catch { _ => fail model.Bad { why: "the weapons could not be painted" } }
+    for a in arms { armed(mut m, a, s) }
+    for (k, n, side) in [(0u64, "socket_low_l", 1.0f32), (1, "socket_low_r", -1.0)] { socketed(mut m, ribs[k], n.clone(), joints[k], side, round[k], [there(m, "spine_01")?, there(m, "spine_02")?, there(m, "spine_03")?], s, size) }
+    said.push("$made triangles of new arm, ${(arms[0].thick[0] * 1000.0).round()} and ${(arms[0].thick[1] * 1000.0).round()} mm thick")
+    let top = there(m, "spine_03")?
+    let whole = (arms[0].long[0] + arms[0].long[1]) / 0.54
+    let still = [there(m, "upperarm_l")?, there(m, "lowerarm_l")?, there(m, "hand_l")?, there(m, "upperarm_r")?, there(m, "lowerarm_r")?, there(m, "hand_r")?]
+    for k in 0..m.moves.len() {
+        let name = m.moves[k].name.clone()
+        let (long, loops) = (m.moves[k].seconds, m.moves[k].loops)
+        let plan = drill(name, long)
+        let n = std.num.max((long * 60.0).round().to_u64(), 2) + 1
+        let (moments, want): (Vec<Moment>, Vec<[Want; 4]>) = ([], [])
+        let poses: Vec<Vec<model.Stand>> = []
+        // how the recorded hands swing about where they are on average, seen from the chest
+        let swing: Vec<[math.Vec3; 2]> = []
+        for i in 0..n {
+            let now: Vec<model.Stand> = []
+            // a loop's very end reads as its beginning
+            m.pose(k, if loops { (long * i.to_f32() / (n - 1).to_f32()).min(long * 0.99999) } else { long * i.to_f32() / (n - 1).to_f32() }, mut now)
+            let at = stands(m, now)
+            let back = at[top].turn.mul(rest[top].turn.conjugate()).conjugate()
+            swing.push([back.mul_vec3(at[still[2]].at.sub(at[top].at)), back.mul_vec3(at[still[5]].at.sub(at[top].at))])
+            poses.push(move at)
+        }
+        let mean = [math.Vec3.ZERO, math.Vec3.ZERO]
+        for s in swing { for q in 0u64..2 { mean[q] = mean[q].add(s[q].scale(1.0 / n.to_f32())) } }
+        for i in 0..n {
+            let at: view Vec<model.Stand> = poses[i]
+            let c = Trunk { turn: at[top].turn.mul(rest[top].turn.conjugate()), at: at[top].at }
+            let t = long * i.to_f32() / (n - 1).to_f32()
+            let from = [at[a.bones[0]].at for a in arms]
+            let four_: [Want; 4] = [Want { at: math.Vec3.ZERO, way: math.Vec3.Y, base: .None, pole: math.Vec3.Y, firm: 1.0 }; 4]
+            for h in 0u64..4 {
+                let a = arms[h]
+                let pole = c.turn.mul_vec3(if a.low { v(0.85 * a.side, -0.30, -0.50) } else { v(0.75 * a.side, -0.60, -0.30) })
+                if h == 1 && plan is .Some(_) {
+                    // the recording leads
+                    let turn = at[still[5]].turn.mul(rest[still[5]].turn.conjugate())
+                    let mid = from[1].lerp(at[still[5]].at, 0.5)
+                    let own = at[still[4]].at.sub(mid)
+                    let way = turn.mul_vec3(a.blade())
+                    four_[1] = Want { at: at[still[5]].at, way, base: .Some((turn, way)), pole: if own.length() > 0.02 { own } else { pole }, firm: 5.0 }
+                    continue
+                }
+                let turn = 2.0 * std.f32.PI * t / long + h.to_f32() * 1.3
+                let breath = v(0.0, std.f32.sin(turn), std.f32.cos(turn) * 0.6).scale(0.008 * size)
+                let (p, way) = match plan {
+                    .Some(all) => c.along(all[if h == 0 { 0 } else { h - 1 }], t, a.side, whole),
+                    .None => {
+                        let k = carried(h)
+                        // knees come up in a jump and a roll: the shield goes wide of them
+                        if h == 2 && (name.starts_with("Jump") || name.starts_with("Roll")) { k = chest(0.0, v(0.46, -0.20, 0.22), v(0.75, 0.0, 0.66)) }
+                        let (p, way) = c.told(k, a.side, whole)
+                        // walking and running go on in the arms, a little
+                        let q = if h % 2 == 0 { 0u64 } else { 1 }
+                        (p.add(c.turn.mul_vec3(swing[i][q].sub(mean[q]).scale(if a.low { 0.22 } else { 0.30 }))), way)
+                    },
+                }
+                // a shield stays upright however far the chest bends over
+                if h == 2 { way.y = way.y.max(-0.25).min(0.35); way = way.normalize_or_zero() }
+                four_[h] = Want { at: p.add(if name == "Sword_Idle" || plan is .None { breath } else { math.Vec3.ZERO }), way, base: .None, pole, firm: 1.0 }
+            }
+            want.push(four_)
+            let rods = [{ let by = at[b.0].turn.mul(rest[b.0].turn.conjugate()); Rod { a: at[b.0].at.add(by.mul_vec3(b.1.a)), b: at[b.0].at.add(by.mul_vec3(b.1.b)), r: b.1.r } } for b in body.on]
+            moments.push(Moment { from: [from[0], from[1], from[2], from[3]], body: rods, ahead: c.turn.mul_vec3(math.Vec3.Z) })
+        }
+        let left = cleared(arms, moments, mut want, loops, 240)
+        worst = worst.max(left.deep)
+        said.push("$name: ${if left.deep > 0.0 { "${(left.deep * 1000.0).round()} mm of ${left.what} at ${(left.moment.to_f32() / 60.0 * 100.0).round() / 100.0} s${if left.deep > TOO_DEEP { "   NOT GOOD" } else { "" }}" } else { "nothing meets" }}")
+        // back into the bones
+        let turns: Vec<Vec<math.Quat>> = [[] for _i in 0u64..12]
+        let times: Vec<f32> = []
+        for i in 0..n {
+            times.push(long * i.to_f32() / (n - 1).to_f32())
+            for h in 0u64..4 {
+                let p = arms[h].pose(moments[i].from[h], want[i][h])
+                let all = arms[h].turns(p)
+                let above = poses[i][arms[h].up].turn
+                for q in 0u64..3 {
+                    let world = all[q].mul(arms[h].rest[q].turn).normalize_or_identity()
+                    let own = above.conjugate().mul(world).normalize_or_identity()
+                    turns[h * 3 + q].push(own)
+                    above = world
+                }
+            }
+        }
+        m.moves[k].tracks.retain { t => t.bone != still[0] && t.bone != still[1] && t.bone != still[2] && t.bone != still[3] && t.bone != still[4] && t.bone != still[5] && fist.find_index({ f => f.0 == t.bone }) is .None }
+        for h in 0u64..4 { for q in 0u64..3 { m.moves[k].tracks.push(model.Track { bone: arms[h].bones[q], turns: turns[h * 3 + q].clone(), places: [], times: times.clone() }) } }
+        for (bone, q) in fist { m.moves[k].tracks.push(model.Track { bone, turns: [q].to_vec(), places: [], times: [0.0f32].to_vec() }) }
+    }
+    (said, worst)
+}
+
+/// What is wrong with a finished file.
+fn tried(m: model.Model) -> Vec<str> {
+    let bad: Vec<str> = []
+    for n in ["upperarm_low_l", "lowerarm_low_l", "hand_low_l", "upperarm_low_r", "lowerarm_low_r", "hand_low_r"] { if m.bone(n) is .None { bad.push("there is no bone $n") } }
+    for n in ["hand_l", "hand_r", "hand_low_l", "hand_low_r"] {
+        let b = m.bone(n)
+        if m.parts.find_index({ p => !p.bends && p.on == b }) is .None { bad.push("$n holds nothing") }
+    }
+    if !bad.is_empty() { return bad }
+    let now: Vec<model.Stand> = []
+    for k in 0..m.moves.len() {
+        let (low, when) = (0.0f32, 0.0f32)
+        for i in 0u64..=60 {
+            let t = m.moves[k].seconds * i.to_f32() / 60.0
+            m.pose(k, t, mut now)
+            let at = stands(m, now)
+            for p in m.parts { if !p.bends && p.on is .Some(b) {
+                for q in 0..p.points.len() / model.POINT { let y = at[b].at.y + at[b].turn.mul_vec3(p.lies.transform_point3(load3(p, q, 0))).y; if y < low { low = y; when = t } }
+            } }
+        }
+        if low < -0.01 { bad.push("in ${m.moves[k].name} something held goes ${(-low * 100.0).round()} cm into the floor at ${(when * 100.0).round() / 100.0} s") }
+    }
+    bad
+}
+
+pub fn main() -> u8 {
+    // whatever goes wrong is said in words: uncaught, only the name of the failure is printed
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        try { command()? } catch {
+            model.Bad { why } => { std.sys.Stdio.eprintln("fourarms: $why"); 1u8 },
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("fourarms: can't read or write $path"); 1u8 },
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("fourarms: a number or a word it was given can't be read: ${std.os.args()}"); 1u8 },
+            std.Overflow => { std.sys.Stdio.eprintln("fourarms: a number it was given is too large: ${std.os.args()}"); 1u8 },
+        }
+    }
+}
+priv fn command() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, std.Overflow, model.Bad } {
+    let a = std.os.args()
+    if a.len() == 2 && a[0] == "check" {
+        let bad = tried(model.read(std.sys.Fs.read(a[1])?)?)
+        for s in bad { std.sys.Stdio.write_out("four arms: $s   NOT GOOD\n")? }
+        if bad.is_empty() { std.sys.Stdio.write_out("good  four arms: all there, each hand holds something, and nothing held goes into the floor\n")? }
+        return if bad.is_empty() { 0 } else { 2 }
+    }
+    if a.len() >= 3 && a[0] == "on" {
+        let (enamel, trim) = (v(0.68, 0.655, 0.61), v(0.72, 0.32, 0.16))
+        for w in a[3..] {
+            if w.starts_with("enamel=") { enamel = hex(w[7..]) ?? fail model.Bad { why: "a colour is written enamel=#rrggbb" }; continue }
+            if w.starts_with("trim=") { trim = hex(w[5..]) ?? fail model.Bad { why: "a colour is written trim=#rrggbb" }; continue }
+            fail model.Bad { why: "enamel=#rrggbb or trim=#rrggbb, not $w" }
+        }
+        let m = model.read(std.sys.Fs.read(a[1])?)?
+        let (said, worst) = finished(mut m, enamel, trim) catch { e => { std.sys.Stdio.eprintln("four arms: ${e.why}"); return 1 } }
+        for s in said { std.sys.Stdio.write_out("four arms, $s\n")? }
+        std.sys.Fs.write(a[2], m.write()?)?
+        // they keep 18 mm between them, so a little of that is no harm
+        return if worst > TOO_DEEP { 2 } else { 0 }
+    }
+    std.sys.Stdio.eprintln("fourarms on BODY.glb OUT.glb [enamel=#rrggbb] [trim=#rrggbb] | fourarms check FILE.glb")
+    1
+}

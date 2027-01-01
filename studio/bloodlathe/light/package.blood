@@ -1,0 +1,12 @@
+/// light: makes a light game model from a heavy one. The shape is thinned, everything finer comes back as pictures.
+Package {
+    name: "light"
+    version: "0.1.0"
+    entry: "light.main"
+    deps: [
+        Dep { name: "shapes", source: .Path { path: "../shapes" } },
+        Dep { name: "model", source: .Path { path: "../../../engine/model" }, caps: [.Fs] },
+        Dep { name: "math", source: .Blood },
+        Dep { name: "image", source: .Blood },
+    ]
+}

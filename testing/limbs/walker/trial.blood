@@ -1,0 +1,91 @@
+/// Half a minute over rubble without a picture: straight on, round a bend, and on with two legs gone. The command `out/walk` and the tests ask here.
+namespace walker
+
+/// far: metres it got, of `asked`. slid: the most a standing foot moved. torn: the most a drawn joint was off the place it belongs. low, high: its height over the ground beside the one it wants. tipped: 1 is on its side. limped: metres in the last part, of `limp_asked`.
+pub struct Trial { pub legs: u64, pub far: f32, pub asked: f32, pub slid: f32, pub torn: f32, pub low: f32, pub high: f32, pub tipped: f32, pub limped: f32, pub limp_asked: f32 }
+
+fn rubble(size: f32, x: f32, z: f32) -> f32 { size * (0.10 * std.f32.sin(x / size * 2.3) * std.f32.sin(z / size * 1.9 + 0.6) + 0.05 * std.f32.sin(x / size * 5.1 + z / size * 3.7)) }
+
+pub fn tried(w: Body, m: model.Model) -> Trial {
+    let size = w.leg / 2.4
+    let b = w.beast().born(math.Vec3.ZERO, 0.0) { x, z => rubble(size, x, z) }
+    let t = Trial { legs: b.legs.len(), far: 0.0, asked: 0.0, slid: 0.0, torn: 0.0, low: 9.0, high: 0.0, tipped: 0.0, limped: 0.0, limp_asked: 0.0 }
+    let pace = b.fastest * 0.5
+    let face = 0.0f32
+    for f in 0u64..1500 {
+        // ten seconds straight, eight round a bend, two legs off, seven more
+        if f == 1080 { b.cut(0); b.cut(b.legs.len() / 2 + 1) }
+        if f > 600 && f <= 1080 { face += 0.12 / 60.0 }
+        let (sn, cs) = std.f32.sin_cos(face)
+        let was = [(l.foot, l.does == .Stands) for l in b.legs]
+        let from = b.middle()
+        b.wish = limbs.Wish { go: v(sn, 0.0, cs).scale(pace), face }
+        b.step(1.0 / 60.0) { x, z => rubble(size, x, z) }
+        let went = b.middle().sub(from).dot(v(sn, 0.0, cs))
+        if f >= 1140 { t.limped += went; t.limp_asked += pace / 60.0 } else if f < 1080 { t.far += went; t.asked += pace / 60.0 }
+        // two legs gone is another matter: only how it gets on is asked then
+        if f < 1080 {
+            for s in b.segments {
+                t.tipped = t.tipped.max(1.0 - s.turn.mul_vec3(math.Vec3.Y).y)
+                let up = (s.at.y - rubble(size, s.at.x, s.at.z)) / b.stand
+                t.low = t.low.min(up)
+                t.high = t.high.max(up)
+            }
+        }
+        for k in 0..b.legs.len() { let l: view limbs.Leg = b.legs[k]; if !l.cut && was[k].1 && l.does == .Stands && l.since > 0.02 { t.slid = t.slid.max(l.foot.distance(was[k].0)) } }
+        if f % 15 == 0 { t.torn = t.torn.max(w.off(m, b, f.to_f32() / 60.0)) }
+    }
+    t
+}
+/// How far the drawn legs are from where the walker has them: hips, knees and points.
+pub fn Body.off(w: Body, m: model.Model, b: limbs.Beast, seconds: f32) -> f32 {
+    let now = w.stands(m, b, seconds, 0.0).now
+    let (at, turn): (Vec<math.Vec3>, Vec<math.Quat>) = ([], [])
+    for i in 0..now.len() { if m.bones[i].up is .Some(u) { at.push(at[u].add(turn[u].mul_vec3(now[i].at))); turn.push(turn[u].mul(now[i].turn).normalize_or_identity()) } else { at.push(now[i].at); turn.push(now[i].turn) } }
+    let worst = 0.0f32
+    for k in 0..w.legs.len() {
+        if b.legs[k].cut { continue }
+        let l: view Limb = w.legs[k]
+        let joints = b.shape(k)
+        for i in 0u64..3 {
+            // where the next joint is on this bone, as the file has it, and so where the skin of it is drawn
+            let from = w.turn[l.first + i].conjugate().mul_vec3((if i < 2 { w.spot[l.first + i + 1] } else { l.tip }).sub(w.spot[l.first + i]))
+            worst = worst.max(at[l.first + i].distance(joints[i])).max(at[l.first + i].add(turn[l.first + i].mul_vec3(from)).distance(joints[i + 1]))
+        }
+    }
+    worst
+}
+/// What is wrong with it, or nothing.
+pub fn Trial.fault(t: Trial, w: Body) -> str {
+    if t.torn > 0.01 * w.leg { return "its legs are drawn ${t.torn} m from where they are" }
+    if t.slid > 0.002 { return "a standing foot slid ${t.slid} m" }
+    if t.far < t.asked * 0.5 { return "it got ${t.far} m of ${t.asked}" }
+    if t.tipped > 0.35 { return "it tipped over" }
+    if t.low < 0.35 || t.high > 1.7 { return "its body went from ${t.low} to ${t.high} of its height" }
+    if t.legs >= 8 && t.limped < t.limp_asked * 0.25 { return "with two legs gone it got ${t.limped} m of ${t.limp_asked}" }
+    ""
+}
+
+/// Some seconds of it over rubble as a recorded move, to look at with tools that only play moves. It stays over the spot; two legs go after `whole` seconds.
+pub fn filmed(w: Body, m: model.Model, seconds: f32, whole: f32) -> model.Move {
+    let size = w.leg / 2.4
+    let b = w.beast().born(math.Vec3.ZERO, 0.0) { x, z => rubble(size, x, z) }
+    let out = model.Move { name: "Live", seconds, loops: false, hit: -1.0, tracks: [] }
+    for i in 0..m.bones.len() { for _k in 0u64..2 { out.tracks.push(model.Track { bone: i, turns: [], places: [], times: [] }) } }
+    for f in 0..=(seconds * 30.0).to_u64() {
+        let t = f.to_f32() / 30.0
+        if t >= whole && b.has() == b.legs.len() { b.cut(0); b.cut(b.legs.len() / 2 + 1) }
+        b.wish = limbs.Wish { go: v(0.0, 0.0, b.fastest * 0.5), face: 0.0 }
+        b.step(1.0 / 30.0) { x, z => rubble(size, x, z) }
+        let how = w.stands(m, b, t, 0.0)
+        for i in 0..m.bones.len() {
+            let q = how.now[i]
+            if m.bones[i].up is .None { q.at = q.at.sub(v(b.segments[0].at.x, 0.0, b.segments[0].at.z)) }
+            out.tracks[i * 2].times.push(t)
+            out.tracks[i * 2].turns.push(q.turn)
+            out.tracks[i * 2 + 1].times.push(t)
+            out.tracks[i * 2 + 1].places.push(q.at)
+        }
+    }
+    move out
+}

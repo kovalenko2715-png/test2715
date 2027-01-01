@@ -1,0 +1,24 @@
+/// Is a finished body built as its kind should be? The kinds are in studio/bloodlathe/parts/shares.json, in hundredths of the height, as [least, most].
+/// Measured between the joints `find` sees, so a skirt that hides the hips makes the legs look short, and a hand counts from the wrist joint, about 1 more than from the crease.
+/// shoulders: from joint to joint. arm: from the shoulder joint to the fingertip. hand: from the wrist joint to it. leg: how high the hip joint lies. head: from its joint to the crown. foot: ankle to toe.
+namespace weight
+
+@derive(std.Json)
+pub struct Kin { pub name: str, pub what: str, pub tall: f64, pub shoulders: Vec<f64>, pub arm: Vec<f64>, pub hand: Vec<f64>, pub leg: Vec<f64>, pub head: Vec<f64>, pub foot: Vec<f64>, pub wide: f64 }
+
+/// name, measured, least, most. Pairs of limbs are measured apart, so that one short arm shows.
+pub fn Found.shares(f: Found, k: Kin) -> Vec<(str, f64, f64, f64)> fails { Unknown } {
+    let crown = f.place("crown")?
+    let out: Vec<(str, f64, f64, f64)> = []
+    let say = 100.0 / f.tall
+    out.push(("shoulders", f.place("upperarm_l")?.sub(f.place("upperarm_r")?).long() * say, k.shoulders[0], k.shoulders[1]))
+    for side in ["l", "r"] {
+        let (shoulder, elbow, wrist, tip) = (f.place("upperarm_$side")?, f.place("lowerarm_$side")?, f.place("hand_$side")?, f.place("fingers_$side")?)
+        out.push(("arm_$side", (elbow.sub(shoulder).long() + wrist.sub(elbow).long() + tip.sub(wrist).long()) * say, k.arm[0], k.arm[1]))
+        out.push(("hand_$side", tip.sub(wrist).long() * say, k.hand[0], k.hand[1]))
+        out.push(("leg_$side", (f.place("thigh_$side")?.y - crown.y) * say + 100.0, k.leg[0], k.leg[1]))
+        out.push(("foot_$side", f.place("ball_leaf_$side")?.sub(f.place("foot_$side")?).long() * say, k.foot[0], k.foot[1]))
+    }
+    out.push(("head", (crown.y - f.place("Head")?.y) * say, k.head[0], k.head[1]))
+    out
+}

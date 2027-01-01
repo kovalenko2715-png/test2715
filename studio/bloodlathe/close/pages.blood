@@ -1,0 +1,197 @@
+/// Where the photographs are taken from. Everything is measured on the body: it stands on 0, looks along z and holds its arms straight out along x.
+namespace close
+
+priv const FAR: f32 = 1.0e9
+priv const SLICES: u64 = 200
+
+/// tall: crown. neck: height of the narrowest place above the arms. armpit: how far out the arms leave the trunk, wrist: where the hands begin, both 0 for a body without arms.
+/// far: how far out the hands reach. wide: half of what stands below the arms, trunk: the same without what lies lower than 0.4 of its height. arm: the middle of the arms. thick: how much room an arm needs across.
+@derive(Copy)
+pub struct Frame { pub tall: f32, pub far: f32, pub neck: f32, pub armpit: f32, pub wrist: f32, pub wide: f32, pub trunk: f32, pub arm: math.Vec3, pub thick: f32 }
+
+pub fn frame(at: Vec<math.Vec3>) -> Frame {
+    let tall: f32 = 0.0
+    let far: f32 = 0.0
+    for q in at { tall = tall.max(q.y); far = far.max(q.x.abs()) }
+    let low: Vec<f32> = Vec.filled(SLICES, FAR)
+    let high: Vec<f32> = Vec.filled(SLICES, -FAR)
+    // the upper half alone: the legs may stand as wide as the shoulders
+    for q in at {
+        if q.y < tall * 0.5 { continue }
+        let i = std.num.min((q.x.abs() / far * SLICES.to_f32()).to_u64(), SLICES - 1)
+        low[i] = low[i].min(q.y)
+        high[i] = high[i].max(q.y)
+    }
+    // from the fingertips inwards, as long as it is no thicker than an arm
+    let first = SLICES
+    while first > 0 && high[first - 1] - low[first - 1] < tall * 0.2 { first -= 1 }
+    let armpit = first.to_f32() * far / SLICES.to_f32()
+    let arms = far - armpit > tall * 0.15
+    let f = Frame { tall, far, neck: tall * 0.86, armpit: if arms { armpit } else { 0.0 }, wrist: if arms { far - tall * 0.11 } else { 0.0 }, wide: 0.0, trunk: 0.0, arm: math.Vec3.ZERO, thick: 0.0 }
+    let (top, under) = (tall * 0.5, tall * 0.8)
+    if arms {
+        let (sum, many) = (math.Vec3.ZERO, 0.0f32)
+        let (a, b) = (math.Vec3.splat(FAR), math.Vec3.splat(-FAR))
+        for q in at {
+            if q.y < tall * 0.5 || q.x.abs() < armpit { continue }
+            // the hands may droop
+            under = under.min(q.y)
+            if q.x.abs() > f.wrist { continue }
+            sum = sum.add(q)
+            many += 1.0
+            a = a.min(q)
+            b = b.max(q)
+        }
+        f.arm = sum.scale(1.0 / many.max(1.0))
+        f.thick = 2.0 * (b.y - f.arm.y).max(f.arm.y - a.y).max(b.z - f.arm.z).max(f.arm.z - a.z)
+        top = f.arm.y
+    }
+    let row: Vec<f32> = Vec.filled(SLICES, 0.0)
+    for q in at {
+        let i = std.num.min((q.y / tall * SLICES.to_f32()).max(0.0).to_u64(), SLICES - 1)
+        row[i] = row[i].max(q.x.abs())
+        if q.y < under {
+            f.wide = f.wide.max(q.x.abs())
+            if q.y > tall * 0.4 { f.trunk = f.trunk.max(q.x.abs()) }
+        }
+    }
+    if arms {
+        let least = FAR
+        for i in 0..SLICES {
+            let y = (i.to_f32() + 0.5) * tall / SLICES.to_f32()
+            if y > top && y < top + tall * 0.17 && y < tall * 0.93 && row[i] > 0.0 && row[i] < least { least = row[i]; f.neck = y }
+        }
+    }
+    f
+}
+
+/// Front, back and both sides, upper and lower half, then each arm from four sides. Head, hands and feet have sheets of their own and keep their paint.
+pub fn pages(f: Frame) -> Vec<spin.Page> {
+    let out: Vec<spin.Page> = []
+    let foot = f.tall * 0.1
+    let soft = f.tall * 0.025
+    let half = f.wide.max(f.armpit) * 1.06
+    // a window is three wide and four high
+    let tall = ((f.neck - foot) * 0.53).max(half * 2.0 * 4.0 / 3.0)
+    let (upper, lower) = (f.neck + f.tall * 0.03 - tall * 0.5, foot - f.tall * 0.02 + tall * 0.5)
+    let edge = if f.armpit > 0.0 { f.armpit.max(f.trunk) * 1.02 } else { FAR }
+    for (name, toward, side) in [("front", math.Vec3.Z, false), ("back", math.Vec3.Z.neg(), false), ("left", math.Vec3.X, true), ("right", math.Vec3.X.neg(), true)] {
+        let page = spin.Page { name: name.clone(), across: 2, w: 768, h: 1024, windows: [] }
+        for (y, arms) in [(upper, true), (lower, false)] {
+            // the arms are cut off; lower down nothing is, for the legs may stand wider than the trunk
+            let cut = if arms { edge } else { FAR }
+            let (from, to) = (math.Vec3.new(-FAR, foot, -FAR), math.Vec3.new(FAR, f.neck + soft * 0.5, FAR))
+            // each side paints its own half, the inner side of the leg as well
+            if side { if toward.x > 0.0 { from.x = -soft } else { to.x = soft } }
+            page.windows.push(spin.Window { toward: toward, up: math.Vec3.Y, mid: math.Vec3.new(0.0, y, 0.0), tall: tall, low: math.Vec3.new(-cut, -FAR, -FAR), high: math.Vec3.new(cut, FAR, FAR), from: from, to: to, far_too: side && !arms, soft: soft })
+        }
+        out.push(move page)
+    }
+    if f.armpit <= 0.0 { return out }
+    for (name, way) in [("arm-left", 1.0f32), ("arm-right", -1.0f32)] {
+        let page = spin.Page { name: name.clone(), across: 1, w: 1024, h: 384, windows: [] }
+        let (a, b) = (f.armpit * 0.9, f.wrist + soft)
+        let long = (b - a) * 1.08
+        let high = (f.thick * 1.15).max(long * 384.0 / 1024.0)
+        let mid = math.Vec3.new(way * (a + b) * 0.5, f.arm.y, f.arm.z)
+        let (low, up) = if way > 0.0 { (a, b) } else { (-b, -a) }
+        for (toward, over) in [(math.Vec3.Z, math.Vec3.Y), (math.Vec3.Y, math.Vec3.Z.neg()), (math.Vec3.Z.neg(), math.Vec3.Y), (math.Vec3.Y.neg(), math.Vec3.Z)] {
+            page.windows.push(spin.Window { toward: toward, up: over, mid: mid, tall: high, low: math.Vec3.new(low, f.arm.y - high * 0.5, -FAR), high: math.Vec3.new(up, FAR, FAR), from: math.Vec3.new(low, -FAR, -FAR), to: math.Vec3.new(up, FAR, FAR), soft: soft })
+        }
+        out.push(move page)
+    }
+    out
+}
+
+/// From nearer still, about 20 dots to the centimetre, for what the eye goes to: chest, belt and knees, the upper back and the seat, and the shoulders from above, where no other picture looks.
+/// They are photographed after `pages` were laid on, and laid on after them. Without arms there are no shoulders to look down on.
+pub fn closer_pages(f: Frame) -> Vec<spin.Page> {
+    let out: Vec<spin.Page> = []
+    let foot = f.tall * 0.1
+    let soft = f.tall * 0.025
+    let edge = if f.armpit > 0.0 { f.armpit.max(f.trunk) * 1.02 } else { f.trunk.max(f.wide) * 1.02 }
+    let third = (f.neck - foot) / 3.0 * 1.12
+    // three wide and two high
+    let trunk = third.max(edge * 2.08 * 2.0 / 3.0)
+    let legs = third.max(f.wide * 2.08 * 2.0 / 3.0)
+    let chest = f.neck + f.tall * 0.02 - trunk * 0.5
+    let knees = (f.tall * 0.28).max(foot - f.tall * 0.02 + legs * 0.5)
+    // the belt fills what the other two leave, and laps over both
+    let (over, under) = (chest - trunk * 0.5, knees + legs * 0.5)
+    let belt = trunk.max((over - under) * 1.2)
+    let (from, to) = (math.Vec3.new(-FAR, foot, -FAR), math.Vec3.new(FAR, f.neck + soft * 0.5, FAR))
+    let ahead = math.Vec3.Z
+    for (name, toward, y, tall, cut) in [("chest", ahead, chest, trunk, edge), ("upper-back", ahead.neg(), chest, trunk, edge), ("belt", ahead, (over + under) * 0.5, belt, edge), ("seat", ahead.neg(), (over + under) * 0.5, belt, edge), ("knees", ahead, knees, legs, FAR)] {
+        let view = spin.Window { toward: toward, up: math.Vec3.Y, mid: math.Vec3.new(0.0, y, 0.0), tall: tall, low: math.Vec3.new(-cut, -FAR, -FAR), high: math.Vec3.new(cut, FAR, FAR), from: from, to: to, soft: soft }
+        out.push(spin.Page { name: name.clone(), across: 1, w: 1536, h: 1024, windows: [view] })
+    }
+    if f.armpit <= 0.0 { return out }
+    // nothing deeper than the armpits: through the hole of the neck one would look down into the legs
+    let (low, high) = (math.Vec3.new(-edge, f.neck - f.tall * 0.2, -FAR), math.Vec3.new(edge, f.neck, FAR))
+    let above = spin.Window { toward: math.Vec3.Y, up: math.Vec3.Z.neg(), mid: math.Vec3.new(0.0, 0.0, f.arm.z), tall: trunk, low: low, high: high, from: low, to: high, keep: 0.5, soft: soft }
+    out.push(spin.Page { name: "shoulders", across: 1, w: 1536, h: 1024, windows: [above] })
+    out
+}
+
+/// Which points lie in one of these pictures and face it: there the skin has to be as fine as the drawing.
+pub fn in_sight(at: Vec<math.Vec3>, broad: Vec<math.Vec3>, all: Vec<spin.Page>) -> Vec<bool> {
+    let out: Vec<bool> = Vec.filled(at.len(), false)
+    for p in all { for k in 0..p.windows.len() {
+        let v = p.windows[k]
+        for i in 0..at.len() {
+            if out[i] || broad[i].dot(v.toward) < v.square { continue }
+            let q = at[i]
+            if q.x < v.from.x || q.y < v.from.y || q.z < v.from.z || q.x > v.to.x || q.y > v.to.y || q.z > v.to.z || q.x < v.low.x || q.x > v.high.x { continue }
+            let s = p.see(k, q)
+            out[i] = s.x > 0.0 && s.y > 0.0 && s.x < p.w.to_f32() && s.y < p.h.to_f32()
+        }
+    } }
+    out
+}
+
+/// For a body without sheets of its own for head, hands and feet, such as a machine: all of it from the crown to the soles in every picture, one from above, and both arms with their ends on one sheet.
+pub fn whole_pages(f: Frame) -> Vec<spin.Page> {
+    let out: Vec<spin.Page> = []
+    let soft = f.tall * 0.025
+    let half = f.wide.max(f.armpit) * 1.04
+    // two wide and three high
+    let tall = (f.tall * 1.03).max(half * 3.0)
+    let cut = if f.armpit > 0.0 { f.armpit.max(f.trunk) * 1.02 } else { FAR }
+    for (name, toward, side) in [("front", math.Vec3.Z, false), ("back", math.Vec3.Z.neg(), false), ("left", math.Vec3.X, true), ("right", math.Vec3.X.neg(), true)] {
+        let (from, to) = (math.Vec3.splat(-FAR), math.Vec3.splat(FAR))
+        if side { if toward.x > 0.0 { from.x = -soft } else { to.x = soft } }
+        let view = spin.Window { toward: toward, up: math.Vec3.Y, mid: math.Vec3.new(0.0, f.tall * 0.5, 0.0), tall: tall, low: math.Vec3.new(-cut, -FAR, -FAR), high: math.Vec3.new(cut, FAR, FAR), from: from, to: to, far_below: if side { f.tall * 0.4 } else { -FAR }, soft: soft }
+        out.push(spin.Page { name: name.clone(), across: 1, w: 1024, h: 1536, windows: [view] })
+    }
+    let top = spin.Window { toward: math.Vec3.Y, up: math.Vec3.Z.neg(), mid: math.Vec3.ZERO, tall: f.far * 2.06 * 1024.0 / 1536.0, low: math.Vec3.splat(-FAR), high: math.Vec3.splat(FAR), keep: 0.15, square: 0.72, soft: soft }
+    out.push(spin.Page { name: "above", across: 1, w: 1536, h: 1024, windows: [top] })
+    if f.armpit <= 0.0 { return out }
+    let page = spin.Page { name: "arms", across: 2, w: 512, h: 512, windows: [] }
+    let (a, b) = (f.armpit * 0.96, f.far * 1.01)
+    let high = (f.thick * 1.12).max((b - a) * 1.06)
+    for (toward, over) in [(math.Vec3.Z, math.Vec3.Y), (math.Vec3.Z.neg(), math.Vec3.Y), (math.Vec3.Y.neg(), math.Vec3.Z)] {
+        for way in [1.0f32, -1.0] {
+            let (low, up) = if way > 0.0 { (a, b) } else { (-b, -a) }
+            page.windows.push(spin.Window { toward: toward, up: over, mid: math.Vec3.new(way * (a + b) * 0.5, f.arm.y, f.arm.z), tall: high, low: math.Vec3.new(low, f.arm.y - high * 0.5, -FAR), high: math.Vec3.new(up, FAR, FAR), from: math.Vec3.new(low, -FAR, -FAR), to: math.Vec3.new(up, FAR, FAR), soft: soft })
+        }
+    }
+    out.push(move page)
+    out
+}
+
+/// For the trunk of a body on four legs, which has no arms and is longer than high: front and back in a square, both sides in a picture three wide and two high, all of it in each.
+pub fn beast_pages(at: Vec<math.Vec3>) -> Vec<spin.Page> {
+    let (lo, hi) = (math.Vec3.splat(FAR), math.Vec3.splat(-FAR))
+    for q in at { lo = lo.min(q); hi = hi.max(q) }
+    let (d, mid) = (hi.sub(lo).scale(1.06), lo.add(hi).scale(0.5))
+    let out: Vec<spin.Page> = []
+    for (name, toward, side) in [("front", math.Vec3.Z, false), ("back", math.Vec3.Z.neg(), false), ("left", math.Vec3.X, true), ("right", math.Vec3.X.neg(), true)] {
+        let (from, to) = (math.Vec3.splat(-FAR), math.Vec3.splat(FAR))
+        // each side paints its own half, and the inner sides of its legs
+        if side { if toward.x > 0.0 { from.x = mid.x - d.y * 0.025 } else { to.x = mid.x + d.y * 0.025 } }
+        let (w, wide) = if side { (1536u64, d.z) } else { (1024u64, d.x) }
+        let view = spin.Window { toward: toward, up: math.Vec3.Y, mid: mid, tall: d.y.max(wide * 1024.0 / w.to_f32()), low: math.Vec3.splat(-FAR), high: math.Vec3.splat(FAR), from: from, to: to, far_below: if side { lo.y + d.y * 0.4 } else { -FAR }, soft: d.y * 0.025 }
+        out.push(spin.Page { name: name.clone(), across: 1, w, h: 1024, windows: [view] })
+    }
+    out
+}

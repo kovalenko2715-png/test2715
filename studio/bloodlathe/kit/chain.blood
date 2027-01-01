@@ -1,0 +1,353 @@
+/// A long body of one segment, used as often as the beast has it: a centipede, machine or not. Segment, head (`skull`), claw, leg and tail are each drawn and shaped once, straight and by themselves; tanks and pods
+/// ride on its back. Every piece is hard and hangs on one bone, so that a game may move, blow off or tear away each by itself.
+/// With `round=8` it is one body with so many legs round it instead, as a spider or a crab has them: the segment is then the whole body, head and all.
+/// Bones: Segment0.. (the first behind the head), Leg3L with Leg3LShin and Leg3LBlade, Skull, ClawL, ClawR, Tail, Tank2, Pod5. A leg's bone looks down along the leg (-y), its outer side to +z: up, where the leg reaches out level.
+namespace kit
+
+/// Sizes in segment heights. A leg hangs, a claw points ahead; `load` says which segments carry a tank and which a pod.
+/// round: 0 for a long body, else how many legs stand round its one segment, an even number.
+pub struct Chain { pub many: u64, pub round: u64 = 0, pub step: f32, pub thin: f32, pub leg: f32, pub joints: [f32; 2], pub skull: f32, pub claw: f32, pub tail: f32, pub tank: f32, pub pod: f32, pub tanks: Vec<u64>, pub pods: Vec<u64> }
+
+/// Reads what the brief says in "chain": `many=12 leg=2.25 tanks=2,4 ...`.
+pub fn Chain.told(words: [str]) -> Chain fails { std.Malformed, std.Overflow } {
+    let c = Chain { many: 12, step: 0.92, thin: 0.42, leg: 2.25, joints: [0.34, 0.67], skull: 1.2, claw: 1.8, tail: 0.9, tank: 0.62, pod: 0.75, tanks: [], pods: [] }
+    for w in words {
+        let q = w.split("=")
+        if q.len() != 2 { fail std.Malformed { at: 0 } }
+        let list = q[1].split(",")
+        match q[0] {
+            "many" => c.many = std.num.parse_u64(q[1])?,
+            "round" => { c.round = std.num.parse_u64(q[1])?; c.many = 1 },
+            "step" => c.step = std.num.parse_f32(q[1])?,
+            "thin" => c.thin = std.num.parse_f32(q[1])?,
+            "leg" => c.leg = std.num.parse_f32(q[1])?,
+            "knee" => c.joints[0] = std.num.parse_f32(q[1])?,
+            "ankle" => c.joints[1] = std.num.parse_f32(q[1])?,
+            "skull" => c.skull = std.num.parse_f32(q[1])?,
+            "claw" => c.claw = std.num.parse_f32(q[1])?,
+            "tail" => c.tail = std.num.parse_f32(q[1])?,
+            "tank" => c.tank = std.num.parse_f32(q[1])?,
+            "pod" => c.pod = std.num.parse_f32(q[1])?,
+            "tanks" => for n in list { c.tanks.push(std.num.parse_u64(n)?) },
+            "pods" => for n in list { c.pods.push(std.num.parse_u64(n)?) },
+            _ => fail std.Malformed { at: 0 },
+        }
+    }
+    move c
+}
+/// How many pairs of legs there are, on which segment a pair sits, and where it reaches to seen from above: straight out, or round the body from 35 degrees off the nose to 35 off the tail.
+pub fn Chain.pairs(c: Chain) -> u64 { if c.round > 0 { c.round / 2 } else { c.many } }
+fn Chain.on(c: Chain, k: u64) -> u64 { if c.round > 0 { 0 } else { k } }
+fn Chain.out(c: Chain, k: u64) -> (f32, f32) {
+    if c.round == 0 { return (1.0, 0.0) }
+    std.f32.sin_cos(if c.pairs() > 1 { 0.62 + 1.9 * k.to_f32() / (c.pairs() - 1).to_f32() } else { std.f32.PI * 0.5 })
+}
+pub fn Chain.fat(c: Chain, k: u64) -> f32 { if c.round > 0 { return 1.0 }; let u = k.to_f32() / std.num.max(c.many - 1, 1).to_f32(); 1.0 - c.thin * u * u }
+
+/// A shaped piece: its points, how large it is, and which material it brings.
+struct Piece { part: model.Part, low: math.Vec3, high: math.Vec3, material: u64 }
+fn Piece.of(mut to: model.Model, from: model.Model, name: str) -> Piece fails { model.Bad } {
+    if from.parts.is_empty() { fail model.Bad { why: "$name is empty" } }
+    let (low, high) = (math.Vec3.splat(1.0e9), math.Vec3.splat(-1.0e9))
+    for i in 0..from.parts[0].points.len() / model.POINT { let p = at_of(from.parts[0], i, 0); low = low.min(p); high = high.max(p) }
+    let first = borrowed(mut to, from)
+    let m = first + from.parts[0].material
+    to.materials[m].name = name.clone()
+    Piece { part: from.parts[0].clone(), low, high, material: m }
+}
+fn Piece.tall(p: Piece) -> f32 { p.high.y - p.low.y }
+
+/// A piece that hangs on one bone: `mid` of its own drawing comes to the bone's root, turned with it and scaled. mirror: its left side becomes its right.
+fn Skin.lies(mut s: Skin, p: Piece, r: Rig, bone: u64, mid: math.Vec3, size: f32, mirror: bool) {
+    let (at, turn, start) = (r.at[bone], r.turn[bone], s.many)
+    let flip = if mirror { -1.0f32 } else { 1.0 }
+    for i in 0..p.part.points.len() / model.POINT {
+        let n = at_of(p.part, i, 12)
+        let own = at_of(p.part, i, 0).sub(mid).scale(size)
+        s.point(at.add(turn.mul_vec3(math.Vec3.new(own.x * flip, own.y, own.z))), turn.mul_vec3(math.Vec3.new(n.x * flip, n.y, n.z)), uv_of(p.part, i), [(bone, 1.0f32)])
+    }
+    for i in 0..p.part.count / 3 {
+        let t = [start + std.bytes.load_u32_le(p.part.order, i * 12), start + std.bytes.load_u32_le(p.part.order, i * 12 + 4), start + std.bytes.load_u32_le(p.part.order, i * 12 + 8)]
+        if mirror { s.face(t[0], t[2], t[1]) } else { s.face(t[0], t[1], t[2]) }
+    }
+}
+
+/// Whatever shines in the paint shines by itself: green lamps, tubes, liquid. Half as fine as the paint.
+pub fn glowing(p: image.Image) -> image.Image {
+    let (w, h) = (std.num.max(p.w / 2, 1), std.num.max(p.h / 2, 1))
+    let out: Vec<u8> = Vec.with_capacity((w * h * 4).to_u64())
+    for y in 0..h.to_u64() { for x in 0..w.to_u64() {
+        let i = (y * 2 * p.w.to_u64() + x * 2) * 4
+        let (r, g, b) = (p.pixels[i].to_f32() / 255.0, p.pixels[i + 1].to_f32() / 255.0, p.pixels[i + 2].to_f32() / 255.0)
+        // clearly greener than anything that is only lit, and bright
+        let much = shapes.ramp(0.10, 0.28, g - r.max(b)) * shapes.ramp(0.30, 0.60, g)
+        for c in [r, g, b] { out.push((c * much * 255.0).round().min(255.0).to_u8()) }
+        out.push(255)
+    } }
+    image.Image { w, h, pixels: move out }
+}
+
+/// Where a leg's joints are at rest, seen from its hip: ahead is out. Up to the knee, down, and straight down.
+const WAYS: [[f32; 2]; 3] = [[0.86, 0.51], [0.55, -0.835], [0.06, -0.998]]
+/// How high the segments' middles stand at rest, for one of height 1.
+pub fn Chain.stands(c: Chain) -> f32 { -(WAYS[0][1] * c.joints[0] + WAYS[1][1] * (c.joints[1] - c.joints[0]) + WAYS[2][1] * (1.0 - c.joints[1])) * c.leg + 0.12 }
+
+/// read: gives the finished piece of that name, or nothing where the beast has none.
+pub fn Chain.built(c: Chain, read: (str) -> Option<model.Model>) -> model.Model fails { image.Error, model.Bad } {
+    let m = model.Model { bones: [], parts: [], materials: [], pictures: [], moves: [] }
+    let rig = Rig { bones: [], turn: [], at: [], stem: [], head: [], jaw: [], leg: [] }
+    let still = math.Quat.IDENTITY
+    let up = c.stands()
+    let body: Vec<u64> = []
+    let z = 0.0f32
+    for k in 0..c.many {
+        if k > 0 { z -= c.step * 0.5 * (c.fat(k - 1) + c.fat(k)) }
+        body.push(rig.bone("Segment$k", if k == 0 { .None } else { .Some(body[k - 1]) }, math.Vec3.new(0.0, up, z), still))
+    }
+    let seg = Piece.of(mut m, read("segment") ?? fail model.Bad { why: "there is no segment" }, "segment")?
+    let wide = seg.high.sub(seg.low).scale(0.5 / seg.tall())
+    let legs: Vec<u64> = []
+    for k in 0..c.pairs() { for (letter, side) in [("L", 1.0f32), ("R", -1.0)] {
+        let long = c.leg * c.fat(k)
+        let (s, ahead) = c.out(k)
+        let p = rig.at[body[c.on(k)]].add(if c.round > 0 { math.Vec3.new(side * s * wide.x * 0.72, -0.14, ahead * wide.z * 0.62) } else { math.Vec3.new(side * 0.58, -0.12, 0.0).scale(c.fat(k)) })
+        let bone = body[c.on(k)]
+        for (i, name) in [(0u64, ""), (1, "Shin"), (2, "Blade")] {
+            let way = math.Vec3.new(side * s * WAYS[i][0], WAYS[i][1], ahead * WAYS[i][0]).normalize_or_zero()
+            bone = rig.bone("Leg$k$letter$name", .Some(bone), p, limb_turn(way, math.Vec3.new(-side * s * WAYS[i][1], WAYS[i][0], -ahead * WAYS[i][1])))
+            if i == 0 { legs.push(bone) }
+            let share = if i == 0 { c.joints[0] } else if i == 1 { c.joints[1] - c.joints[0] } else { 0.0 }
+            p = p.add(way.scale(long * share))
+        }
+    } }
+    // the middle segments
+    let mid = seg.low.add(seg.high).scale(0.5)
+    let skin = Skin.new()
+    for k in 0..c.many { skin.lies(seg, rig, body[k], mid, c.fat(k) / seg.tall(), false) }
+    m.parts.push(skin.part("segments", seg.material))
+    // legs: one drawing, cut at knee and ankle into three hard pieces
+    let leg = Piece.of(mut m, read("leg") ?? fail model.Bad { why: "there is no leg" }, "leg")?
+    let skin = Skin.new()
+    let top = leg.high.y - leg.tall() * 0.03
+    let from = [leg.axis(top), leg.axis(leg.high.y - leg.tall() * c.joints[0]), leg.axis(leg.high.y - leg.tall() * c.joints[1])]
+    let plate = leg.over_knee(from[0], from[1])
+    let (knee, ankle) = (from[1].y, from[2].y)
+    // each goes on a little past its joint, as far as the bend asks for: at a right angle they still cover each other, and nothing is dragged out between them
+    let (a, b) = (plate.thin * 0.7, leg.thin(ankle) * 0.4)
+    // under a plate the shin needs no end of its own that would stand up behind it
+    let shin = if plate.top > knee { -a * 0.3 } else { a }
+    let hard = [
+        leg.cut((knee + ankle) * 0.5) { q => (q.y - knee + a).min(-plate.holds(q)) }.slim()
+        leg.cut((knee + ankle) * 0.5) { q => (knee + shin - q.y).max(plate.holds(q)).min(q.y - ankle + b) }.slim()
+        leg.cut((knee + ankle) * 0.5) { q => ankle + b - q.y }.slim()
+    ]
+    for i in 0..legs.len() { for k in 0u64..3 { skin.lies(hard[k], rig, legs[i] + k, from[k], c.leg * c.fat(i / 2) / leg.tall(), i % 2 == 1) } }
+    m.parts.push(skin.part("legs", leg.material))
+    // the head joins at its cut back end
+    let front = rig.at[body[0]].add(math.Vec3.new(0.0, 0.02, 0.44))
+    let head = body[0]
+    // half as wide as the head, and how far it reaches ahead: where the claws sit
+    let (broad, deep) = (wide.x, wide.z)
+    if c.round > 0 { front.z = 0.0 }
+    if c.round == 0 {
+        head = rig.bone("Skull", .Some(body[0]), front, still)
+        let skull = Piece.of(mut m, read("skull") ?? fail model.Bad { why: "there is no skull" }, "skull")?
+        let skin = Skin.new()
+        let size = c.skull / skull.tall()
+        skin.lies(skull, rig, head, math.Vec3.new((skull.low.x + skull.high.x) * 0.5, (skull.low.y + skull.high.y) * 0.5, skull.low.z), size, false)
+        m.parts.push(skin.part("skull", skull.material))
+        broad = (skull.high.x - skull.low.x) * size * 0.5
+        deep = (skull.high.z - skull.low.z) * size * 0.5
+    }
+    if read("claw") is .Some(file) {
+        let claw = Piece.of(mut m, file, "claw")?
+        let skin = Skin.new()
+        for (letter, side) in [("L", 1.0f32), ("R", -1.0)] {
+            let at = front.add(math.Vec3.new(side * broad * (if c.round > 0 { 0.45f32 } else { 0.80 }), if c.round > 0 { -0.12f32 } else { -0.22 * c.skull }, deep * (if c.round > 0 { 0.85f32 } else { 1.0 })))
+            // ahead, outwards and a little down
+            let bone = rig.bone("Claw$letter", .Some(head), at, limb_turn(math.Vec3.new(side * 0.30, -0.30, 0.9).normalize_or_zero(), math.Vec3.new(side, 0.0, 0.0)))
+            skin.lies(claw, rig, bone, claw.axis(claw.high.y - claw.tall() * 0.06), c.claw / claw.tall(), side < 0.0)
+        }
+        m.parts.push(skin.part("claws", claw.material))
+    }
+    if read("tail") is .Some(file) {
+        let tail = Piece.of(mut m, file, "tail")?
+        let last = body[c.many - 1]
+        let fat = c.fat(c.many - 1)
+        let bone = rig.bone("Tail", .Some(last), rig.at[last].sub(math.Vec3.new(0.0, 0.0, if c.round > 0 { wide.z * 0.9 } else { 0.42 * fat })), still)
+        let skin = Skin.new()
+        // it hangs on its thick end, whose middle is not the middle of a sting that bows up
+        let end = tail.high.z - (tail.high.z - tail.low.z) * 0.06
+        let (lo, hi) = tail.beyond(end)
+        skin.lies(tail, rig, bone, math.Vec3.new((lo.x + hi.x) * 0.5, (lo.y + hi.y) * 0.5, tail.high.z), c.tail * fat / (hi.y - lo.y).max(0.001), false)
+        m.parts.push(skin.part("tail", tail.material))
+    }
+    for (name, where_, size, back) in [("tank", c.tanks.clone(), c.tank, 0.02f32), ("pod", c.pods.clone(), c.pod, 0.0)] {
+        if where_.is_empty() { continue }
+        let .Some(file) = read(name) else { continue }
+        let thing = Piece.of(mut m, file, name)?
+        let skin = Skin.new()
+        for k in where_ {
+            if k >= c.many { continue }
+            let bone = rig.bone("${if name == "tank" { "Tank" } else { "Pod" }}$k", .Some(body[k]), rig.at[body[k]].add(math.Vec3.new(0.0, 0.47, back).scale(c.fat(k))), still)
+            skin.lies(thing, rig, bone, math.Vec3.new((thing.low.x + thing.high.x) * 0.5, thing.low.y, (thing.low.z + thing.high.z) * 0.5), size * c.fat(k) / thing.tall(), false)
+        }
+        m.parts.push(skin.part("${name}s", thing.material))
+    }
+    for i in 0..m.materials.len() {
+        let .Some(k) = m.materials[i].picture else { continue }
+        m.pictures.push(image.png_encode(glowing(image.decode(m.pictures[k], image.Caps.default())?))?)
+        m.materials[i].glow = [1.0, 1.0, 1.0]
+        m.materials[i].glow_picture = .Some(m.pictures.len() - 1)
+    }
+    m.bones = move rig.bones
+    move m
+}
+/// A limb's own turn: -y along it, +z to its outer side.
+pub fn limb_turn(way: math.Vec3, outside: math.Vec3) -> math.Quat {
+    let to = math.Quat.from_rotation_arc(math.Vec3.NEG_Y, way)
+    let z = outside.sub(way.scale(outside.dot(way))).normalize_or_zero()
+    math.Quat.from_rotation_arc(to.mul_vec3(math.Vec3.Z), z).mul(to).normalize_or_identity()
+}
+/// The middle of what is drawn at this height.
+fn Piece.axis(p: Piece, y: f32) -> math.Vec3 {
+    let (lo, hi, near) = (math.Vec3.splat(1.0e9), math.Vec3.splat(-1.0e9), p.tall() * 0.025)
+    for i in 0..p.part.points.len() / model.POINT { let q = at_of(p.part, i, 0); if (q.y - y).abs() < near { lo = lo.min(q); hi = hi.max(q) } }
+    if lo.x > hi.x { return math.Vec3.new((p.low.x + p.high.x) * 0.5, y, (p.low.z + p.high.z) * 0.5) }
+    math.Vec3.new((lo.x + hi.x) * 0.5, y, (lo.z + hi.z) * 0.5)
+}
+/// A plate that stands up over the knee belongs whole to the shin: cut through at the joint, its halves would drag their skin out between them. Here is what stands further out than the thigh itself, `out` before the line from hip to knee, no higher than `top`.
+/// thin: how far the thigh itself reaches where it is thinnest. wide: how far to its sides, just above the plate.
+@derive(Copy)
+struct Plate { hip: math.Vec3, knee: math.Vec3, thin: f32, out: f32, wide: f32, top: f32 }
+fn ahead_of(q: math.Vec3, hip: math.Vec3, knee: math.Vec3) -> f32 { q.z - shapes.mix(knee.z, hip.z, (q.y - knee.y) / (hip.y - knee.y).max(0.001)) }
+fn aside_of(q: math.Vec3, hip: math.Vec3, knee: math.Vec3) -> f32 { (q.x - shapes.mix(knee.x, hip.x, (q.y - knee.y) / (hip.y - knee.y).max(0.001))).abs() }
+/// Above zero inside it.
+fn Plate.holds(p: Plate, q: math.Vec3) -> f32 { (p.top - q.y).min((ahead_of(q, p.hip, p.knee) - p.out).max(aside_of(q, p.hip, p.knee) - p.wide)) }
+fn Piece.over_knee(p: Piece, hip: math.Vec3, knee: math.Vec3) -> Plate {
+    // how far out each slice of the thigh reaches, from the knee up
+    let reach: Vec<f32> = Vec.filled(20, -1.0e9)
+    let long = (hip.y - knee.y).max(0.001)
+    for i in 0..p.part.points.len() / model.POINT {
+        let q = at_of(p.part, i, 0)
+        let k = (q.y - knee.y) / long * 20.0
+        if k >= 0.0 && k < 20.0 { reach[k.to_u64()] = reach[k.to_u64()].max(ahead_of(q, hip, knee)) }
+    }
+    let thin: f32 = 1.0e9
+    for r in reach { if r > 0.0 { thin = thin.min(r) } }
+    let out = thin * 1.25
+    let k: u64 = 0
+    while k < 20 && reach[k] > out { k += 1 }
+    let top = knee.y + long * k.to_f32() / 20.0
+    let wide: f32 = 0.0
+    for i in 0..p.part.points.len() / model.POINT { let q = at_of(p.part, i, 0); if q.y > top + long * 0.05 && q.y < top + long * 0.2 { wide = wide.max(aside_of(q, hip, knee)) } }
+    // a thigh that is thick all the way up wears no plate
+    if thin > 1.0e8 { thin = p.thin(knee.y) }
+    Plate { hip, knee, thin, out, wide, top: if k == 0 || k > 13 { -1.0e9 } else { top } }
+}
+/// Half as thick as it is at this height.
+fn Piece.thin(p: Piece, y: f32) -> f32 {
+    let (lo, hi) = (math.Vec3.splat(1.0e9), math.Vec3.splat(-1.0e9))
+    for i in 0..p.part.points.len() / model.POINT { let q = at_of(p.part, i, 0); if (q.y - y).abs() < p.tall() * 0.025 { lo = lo.min(q); hi = hi.max(q) } }
+    if lo.x > hi.x { p.tall() * 0.04 } else { (hi.x - lo.x).min(hi.z - lo.z) * 0.5 }
+}
+/// What of it lies where `wanted` is above zero, cut off clean and closed with a lid. ball: only lids above this height are round, a joint that hardly bends keeps flat ones inside.
+fn Piece.cut(p: Piece, ball: f32, wanted: (math.Vec3) -> f32) -> Piece {
+    let out = Piece { part: p.part.clone(), low: p.low, high: p.high, material: p.material }
+    out.part.order.clear()
+    let much: Vec<f32> = [wanted(at_of(p.part, i, 0)) for i in 0..p.part.points.len() / model.POINT]
+    // both ends of every cut, as they lie on the rim
+    let rim: Vec<(u32, u32)> = []
+    for t in 0..p.part.count / 3 {
+        let three = [std.bytes.load_u32_le(p.part.order, t * 12 + k * 4) for k in 0u64..3]
+        let (left, new): (Vec<u32>, Vec<u32>) = ([], [])
+        for k in 0u64..3 {
+            let (i, j) = (three[k], three[(k + 1) % 3])
+            let (x, y) = (much[i.to_u64()], much[j.to_u64()])
+            if x > 0.0 { left.push(i) }
+            if (x > 0.0) != (y > 0.0) { let n = out.between(if x > 0.0 { i } else { j }, if x > 0.0 { j } else { i }, if x > 0.0 { x / (x - y) } else { y / (y - x) }); left.push(n); new.push(n) }
+        }
+        for k in 2..std.num.max(left.len(), 2) { for i in [left[0], left[k - 1], left[k]] { out.part.order.push_u32_le(i) } }
+        // round the triangle, the skin is left at the one and entered again at the other
+        if new.len() == 2 { rim.push(if much[three[0].to_u64()] > 0.0 { (new[0], new[1]) } else { (new[1], new[0]) }) }
+    }
+    out.lid(rim, ball)
+    out.part.count = out.part.order.len() / 4
+    out
+}
+/// A new point on the way from one to another.
+fn Piece.between(mut p: Piece, a: u32, b: u32, t: f32) -> u32 {
+    let new = (p.part.points.len() / model.POINT).to_u32()
+    let (from, to) = (a.to_u64() * model.POINT, b.to_u64() * model.POINT)
+    for k in 0u64..8 {
+        let (x, y) = (std.f32.from_bits(std.bytes.load_u32_le(p.part.points, from + k * 4)), std.f32.from_bits(std.bytes.load_u32_le(p.part.points, to + k * 4)))
+        p.part.points.push_u32_le(shapes.mix(x, y, t).to_bits())
+    }
+    for k in 32..model.POINT { p.part.points.push(p.part.points[from + k]) }
+    new
+}
+/// Closes each hole with a low dome. rim: the edges of the holes, as the skin beside them runs.
+fn Piece.lid(mut p: Piece, rim: Vec<(u32, u32)>, ball: f32) {
+    let hole: Vec<u64> = [i for i in 0..rim.len()]
+    let ends = [(at_of(p.part, a.to_u64(), 0), at_of(p.part, b.to_u64(), 0)) for (a, b) in rim]
+    let near = p.tall() * 0.00001
+    for i in 0..rim.len() { for j in 0..i {
+        if hole[i] == hole[j] || (ends[i].0.distance(ends[j].1) > near && ends[i].1.distance(ends[j].0) > near) { continue }
+        let (from, to) = (hole[i], hole[j])
+        for h in mut hole { if h == from { h = to } }
+    } }
+    let (sum, many, way) = (Vec.filled(rim.len(), math.Vec3.ZERO), Vec.filled(rim.len(), 0.0f32), Vec.filled(rim.len(), math.Vec3.ZERO))
+    for i in 0..rim.len() { sum[hole[i]] = sum[hole[i]].add(ends[i].0).add(ends[i].1); many[hole[i]] += 2.0 }
+    // a lid is one plain colour, that of its rim at the back, where a limb is in its own shade: no drawing shows what is inside
+    let back: Vec<u64> = [i for i in 0..rim.len()]
+    let far: Vec<f32> = Vec.filled(rim.len(), 1.0e9)
+    for i in 0..rim.len() {
+        let h = hole[i]
+        let (a, b) = ends[i]
+        let mid = sum[h].scale(1.0 / many[h])
+        way[h] = way[h].add(a.sub(b).cross(mid.sub(b)))
+        far[h] = far[h].min(a.distance(mid))
+        if a.z < ends[back[h]].0.z { back[h] = i }
+    }
+    for i in 0..rim.len() {
+        let h = hole[i]
+        let like = rim[back[h]].0.to_u64()
+        let up = way[h].normalize_or_zero()
+        let mid = sum[h].scale(1.0 / many[h])
+        // round like the ball of a joint, two steps from the rim to its top
+        let rise = up.scale(if mid.y > ball { far[h] * 0.8 } else { 0.0 })
+        let (a, b) = ends[i]
+        let (c, d, top) = (a.lerp(mid, 0.3).add(rise.scale(0.71)), b.lerp(mid, 0.3).add(rise.scale(0.71)), mid.add(rise))
+        for q in [b, a, c, b, c, d, d, c, top] {
+            let face = q.sub(mid).add(up.scale(far[h] * 0.2)).normalize_or_zero()
+            for v in [q.x, q.y, q.z, face.x, face.y, face.z] { p.part.points.push_u32_le(v.to_bits()) }
+            for k in 24..model.POINT { p.part.points.push(p.part.points[like * model.POINT + k]) }
+        }
+        let first = (p.part.points.len() / model.POINT).to_u32() - 9
+        for k in 0u32..9 { p.part.order.push_u32_le(first + k) }
+    }
+}
+/// Without the points no triangle uses.
+fn Piece.slim(p: Piece) -> Piece {
+    let out = Piece { part: p.part.clone(), low: p.low, high: p.high, material: p.material }
+    out.part.points.clear()
+    out.part.order.clear()
+    let new: Vec<u32> = Vec.filled(p.part.points.len() / model.POINT, 4294967295)
+    let many: u32 = 0
+    for k in 0..p.part.count {
+        let i = std.bytes.load_u32_le(p.part.order, k * 4).to_u64()
+        if new[i] == 4294967295 {
+            new[i] = many
+            many += 1
+            for b in 0..model.POINT { out.part.points.push(p.part.points[i * model.POINT + b]) }
+        }
+        out.part.order.push_u32_le(new[i])
+    }
+    out
+}
+/// The block round everything in front of z.
+fn Piece.beyond(p: Piece, z: f32) -> (math.Vec3, math.Vec3) {
+    let (lo, hi) = (math.Vec3.splat(1.0e9), math.Vec3.splat(-1.0e9))
+    for i in 0..p.part.points.len() / model.POINT { let q = at_of(p.part, i, 0); if q.z > z { lo = lo.min(q); hi = hi.max(q) } }
+    (lo, hi)
+}

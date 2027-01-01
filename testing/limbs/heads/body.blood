@@ -1,0 +1,223 @@
+/// The body of any beast with long necks, driven live: the walker moves its trunk and legs, moves.Neck its heads and its tail, and their weight hangs on the trunk. `stands` hands back every bone for whoever draws it.
+namespace heads
+
+/// Where a neck breaks when its head is lost: so many links are left as a stump.
+pub const STUMP: u64 = 3
+/// How fast a cut neck turns over, in radians a second.
+const TUMBLE: f32 = 4.2
+
+/// `there`: how much of each neck there is, 0 a stump, 1 whole. `gapes`: how far each mouth is open beyond what it does by itself. `necks`: one a head, and after them the tail, if it has one.
+pub struct Body {
+    pub is: Build
+    pub there: Vec<f32> = []
+    pub gapes: Vec<f32> = []
+    pub necks: Vec<moves.Neck> = []
+    pub fallen: Vec<Fallen> = []
+}
+pub fn body(m: model.Model) -> Body fails { Bad } { Body { is: Build.of(m)? } }
+pub fn Body.heads(h: Body) -> u64 { h.is.necks.len() }
+fn Body.stem(h: Body, k: u64) -> view Stem { if k < h.is.necks.len() { h.is.necks[k] } else { h.is.tail[0] } }
+/// A head with its neck that came off and lies about.
+pub struct Fallen { pub head: u64, pub neck: moves.Neck, up: math.Vec3, pub age: f32 = 0.0 }
+/// Head k comes off above its stump and is thrown along `push`, metres a second, turning over that way as it goes. dt: as in every step.
+pub fn Body.loses(mut h: Body, k: u64, push: math.Vec3, dt: f32) {
+    if h.there[k] <= 0.0 { return }
+    h.fallen.retain { f => f.head != k }
+    let n = h.necks[k].clone()
+    n.long = h.is.necks[k].long
+    let flat_ = v(push.x, 0.0, push.z).normalize_or_zero()
+    let axis = v(flat_.z, 0.0, -flat_.x).scale(TUMBLE)
+    let mid = n.at[(STUMP + n.at.len()) / 2]
+    for i in 0..n.at.len() { n.was[i] = n.at[i].sub(push.add(axis.cross(n.at[i].sub(mid))).scale(dt)) }
+    let up = math.Vec3.Y
+    h.fallen.push(Fallen { head: k, neck: move n, up })
+    h.there[k] = 0.0
+}
+/// What came off falls, bends and comes to rest.
+pub fn Body.falls(mut h: Body, dt: f32, ground: (f32, f32) -> f32) {
+    let long = [n.long for n in h.is.necks]
+    for f in mut h.fallen {
+        let link = long[f.head]
+        f.age += dt
+        if f.age > 9.0 { continue }
+        let at = std.mem.take(mut f.neck.at)
+        let was = std.mem.take(mut f.neck.was)
+        let many = at.len()
+        for i in STUMP..many {
+            let p = at[i]
+            let floor = ground(p.x, p.z) + f.neck.thick[i] * 0.8
+            let on = p.y < floor + 0.03
+            at[i] = p.add(p.sub(was[i]).scale(std.f32.exp(-(if on { 9.0f32 } else { 0.5 }) * dt))).sub(v(0.0, 9.81 * dt * dt, 0.0))
+            was[i] = p
+            at[i].y = at[i].y.max(floor)
+        }
+        for _r in 0..8 {
+            for i in STUMP + 1..many {
+                let d = at[i].sub(at[i - 1])
+                let go = d.normalize_or_zero().scale((d.length() - link) * 0.5)
+                at[i] = at[i].sub(go)
+                at[i - 1] = at[i - 1].add(go)
+            }
+            // it doesn't fold like a rope
+            for i in STUMP + 2..many {
+                let d = at[i].sub(at[i - 2])
+                let off = 1.88 * link - d.length()
+                if off > 0.0 { let go = d.normalize_or_zero().scale(off * 0.5); at[i] = at[i].add(go); at[i - 2] = at[i - 2].sub(go) }
+            }
+        }
+        // where the stump was there is nothing any more
+        let way = at[STUMP].sub(at[STUMP + 1]).normalize_or_zero()
+        for j in 0..STUMP { at[j] = at[STUMP].add(way.scale(link * (STUMP - j).to_f32())) }
+        f.neck.look = at[many - 1].sub(at[many - 2]).normalize_or_zero()
+        f.neck.at = move at
+        f.neck.was = move was
+    }
+}
+/// Where the stump of neck k ends.
+pub fn Body.stump(h: Body, k: u64) -> math.Vec3 { h.along(k, 1.0) }
+/// A place in the stump of neck k, 0 at the trunk and 1 where it was cut: its links keep their length, whatever is left of the rest.
+pub fn Body.along(h: Body, k: u64, part: f32) -> math.Vec3 {
+    let n: view moves.Neck = h.necks[k]
+    let p = n.at[0]
+    for i in 0..STUMP { p = p.add(n.at[i + 1].sub(n.at[i]).normalize_or_zero().scale(h.is.necks[k].long * (part * STUMP.to_f32() - i.to_f32()).max(0.0).min(1.0))) }
+    p
+}
+/// Its necks as they grow, wherever the body stands.
+pub fn Body.put(mut h: Body, s: limbs.Segment) {
+    h.necks.clear()
+    h.there = [1.0f32 for _n in h.is.necks]
+    h.gapes = [0.0f32 for _n in h.is.necks]
+    h.fallen.clear()
+    let all: Vec<moves.Neck> = []
+    for q in h.is.necks { all.push(moves.Neck.new(s.out(q.root), s.turn.mul_vec3(q.way), q.links, q.long, q.thick)) }
+    for q in h.is.tail {
+        let n = moves.Neck.new(s.out(q.root), s.turn.mul_vec3(q.way), q.links, q.long, q.thick)
+        n.held = 5.0
+        n.most = 0.5
+        n.heavy = 9.0
+        all.push(move n)
+    }
+    h.necks = move all
+}
+/// The heads look for what they want and the tail drags behind; all of it pulls on the trunk. at: what they look at. floor: how high the ground lies there. wills: what a head is told to do instead of looking about.
+pub fn Body.step(mut h: Body, mut b: limbs.Beast, at: math.Vec3, seconds: f32, dt: f32, floor: f32, wills: [Option<moves.Aim>]) {
+    let s = b.segments[0]
+    let up = s.turn.mul_vec3(math.Vec3.Y)
+    let ahead = s.turn.mul_vec3(math.Vec3.Z)
+    let run = v(s.speed.x, 0.0, s.speed.z).length()
+    // the trunk rolls and pitches, the heads keep their own height
+    let level = math.Quat.from_rotation_y(s.face())
+    let calm = if up.y > 0.3 { level } else { s.turn }
+    let limp = b.dazed > 0.0
+    let many = h.is.necks.len()
+    let u = h.is.size
+    // few heads stay nearer to the middle
+    let spread = (0.25 + 0.1875 * (many - 1).to_f32()).min(1.0)
+    for k in 0..many {
+        let side = if many > 1 { k.to_f32() * 2.0 / (many - 1).to_f32() - 1.0 } else { 0.0f32 }
+        let f = k.to_f32()
+        let high = k % 2 == 1 || many < 3
+        let r = h.is.necks[k].long * h.is.necks[k].links.to_f32()
+        let home = v(side * spread * r * (if high { 0.42f32 } else { 0.50 }), 0.35 * u + r * (if high { 0.60f32 } else if side == 0.0 { 0.34 } else { 0.30 }) - run * 0.10, 0.8 * u + r * (if high { 0.24f32 } else if side == 0.0 { 0.48 } else { 0.36 }) + run * 0.12)
+        home = home.add(v(0.30 * std.f32.sin(seconds * 0.9 + f * 2.3), 0.22 * std.f32.sin(seconds * 1.5 + f * 1.4), 0.26 * std.f32.sin(seconds * 0.8 + f * 3.8)).scale(u))
+        let place = s.at.add(calm.mul_vec3(home))
+        let to = at.sub(place).normalize_or_zero()
+        let look = calm.mul_vec3(v(0.25 * std.f32.sin(seconds * 0.7 + f * 2.7) - 0.1 * home.x / u, -0.25, 1.0)).normalize_or_zero()
+        // most of them watch what is in front, every third looks about
+        if (k % 3 != 0 || many < 3) && to.dot(ahead) > 0.0 { look = look.lerp(to, 0.8).normalize_or_zero() }
+        if limp || h.there[k] <= 0.0 { place = place.sub(v(0.0, 1.6 * u, 0.0)) }
+        h.necks[k].long = h.is.necks[k].long * h.there[k].max(0.3)
+        let own = moves.Aim { place, look, quick: if limp { 1.2 } else { 3.0 } }
+        let will: Option<moves.Aim> = if k < wills.len() { wills[k] } else { .None }
+        h.necks[k].step(s.out(h.is.necks[k].root), s.turn.mul_vec3(h.is.necks[k].way), if limp { own } else { will ?? own }, dt)
+    }
+    if h.necks.len() > many {
+        let q: view Stem = h.is.tail[0]
+        // to the side it swings a third of its own length
+        let r = q.long * q.links.to_f32() / 3.8
+        let end = s.at.add(s.turn.mul_vec3(v(1.3 * r * std.f32.sin(seconds * 1.1), -0.55 * u, -4.2 * r)))
+        h.necks[many].step(s.out(q.root), s.turn.mul_vec3(q.way), moves.Aim { place: end, look: s.turn.mul_vec3(v(0.8 * std.f32.sin(seconds * 1.1 - 0.9), 0.0, -1.0)).normalize_or_zero(), quick: 2.2 }, dt)
+    }
+    moves.parted(mut h.necks, moves.Trunk { a: s.out(v(0.0, -0.1 * u, 0.45 * h.is.deep)), b: s.out(v(0.0, -0.1 * u, -0.7 * h.is.deep)), r: 0.62 * h.is.wide.min(u) }, floor.min(s.at.y - 0.5 * u))
+    // every neck pulls with its weight at the place where its middle is now
+    let pull = math.Vec3.ZERO
+    let turn = math.Vec3.ZERO
+    for k in 0..h.necks.len() {
+        let n: view moves.Neck = h.necks[k]
+        let sum = math.Vec3.ZERO
+        for p in n.at { sum = sum.add(p) }
+        let mid = sum.scale(1.0 / n.at.len().to_f32())
+        // half of a tail lies on the ground or hangs on its own muscles
+        let f = v(0.0, -9.81 * h.stem(k).kilos * (if k < many { 1.0f32 } else { 0.5 }), 0.0)
+        pull = pull.add(f)
+        turn = turn.add(mid.sub(s.at).cross(f))
+    }
+    b.segments[0].bears = pull
+    b.segments[0].bears_turn = turn
+}
+/// How every bone stands, each from the one it hangs on, and which of them aren't there: (bone, onto) draws the skin of the first together at the joint of the second. The whole of it lies `hip` under the trunk's middle and turns with it.
+pub struct Shown { pub now: Vec<model.Stand>, pub folded: Vec<(u64, u64)> }
+pub fn Body.stands(mut h: Body, m: model.Model, b: limbs.Beast, seconds: f32) -> Shown {
+    let s = b.segments[0]
+    let home = s.turn.conjugate()
+    let turns = h.is.rest.clone()
+    let heads = h.is.necks.len()
+    for k in 0..h.necks.len() {
+        let (first, links, up) = { let q: view Stem = h.stem(k); (q.first, q.links, q.up) }
+        let many = h.necks[k].turns(s.turn.mul_vec3(up))
+        for i in 0..many.len() { if k < heads || i < links { turns[first + i] = home.mul(many[i]) } }
+        if k < heads && h.is.necks[k].jaw > first + links {
+            let gape = 0.10 + 0.16 * (0.5 + 0.5 * std.f32.sin(seconds * 1.3 + k.to_f32() * 2.1)) + h.gapes[k] + (if b.dazed > 0.0 { 0.35f32 } else { 0.0 })
+            turns[h.is.necks[k].jaw] = home.mul(many[many.len() - 1]).mul(math.Quat.from_rotation_x(gape - 0.1))
+        }
+    }
+    let folded: Vec<(u64, u64)> = []
+    for k in 0u64..4 {
+        let t = h.is.thigh[k]
+        if b.legs[k].cut { for i in 0u64..3 { folded.push((t + i, t)) }; continue }
+        let at = b.shape(k)
+        turns[t] = h.aimed(t, home.mul_vec3(at[1].sub(at[0])))
+        turns[t + 1] = h.aimed(t + 1, home.mul_vec3(at[2].sub(at[1])))
+        // the paw lies flat, or hangs while it is lifted
+        let l: view limbs.Leg = b.legs[k]
+        let flat_ = math.Quat.from_rotation_y(s.face())
+        turns[t + 2] = home.mul(if l.does == .Stands { flat_ } else { flat_.mul(math.Quat.from_rotation_x(if l.does == .Steps { 0.35f32 } else { 0.8 })) }).mul(h.is.rest[t + 2])
+    }
+    for k in 0..heads { if h.there[k] <= 0.0 { let a = h.is.necks[k].first + STUMP; for i in a + 1..=h.last(k) { folded.push((i, a)) } } }
+    let now = h.local(m, turns)
+    // a neck that grows again is shorter, its head is not
+    for k in 0..heads { if h.there[k] > 0.0 && h.there[k] < 1.0 { let first = h.is.necks[k].first; for i in first + 1..=first + h.is.necks[k].links { let q = now[i]; q.at = q.at.scale(h.there[k].max(0.3)); now[i] = q } } }
+    Shown { now: move now, folded: move folded }
+}
+/// The last bone of neck k: its jaw, or its head.
+pub fn Body.last(h: Body, k: u64) -> u64 { std.num.max(h.is.necks[k].jaw, h.is.necks[k].first + h.is.necks[k].links) }
+/// A leg that came off, as it flies: how the bones stand, and where in the world the file's own middle is.
+pub fn Body.leg(h: Body, m: model.Model, d: limbs.Shed) -> (Vec<model.Stand>, math.Vec3) {
+    let t = h.is.thigh[d.leg]
+    let own = h.is.rest.clone()
+    own[t] = h.aimed(t, d.at[1].sub(d.at[0]))
+    own[t + 1] = h.aimed(t + 1, d.at[2].sub(d.at[1]))
+    own[t + 2] = own[t + 1]
+    (h.local(m, own), d.at[0].sub(h.is.spot[t]))
+}
+/// The same for a head that came off.
+pub fn Body.head(mut h: Body, m: model.Model, which: u64) -> (Vec<model.Stand>, math.Vec3) {
+    let k = h.fallen[which].head
+    let up = h.fallen[which].up
+    let many = h.fallen[which].neck.turns(up)
+    let first = h.is.necks[k].first
+    let own = h.is.rest.clone()
+    for i in 0..many.len() { own[first + i] = many[i] }
+    if h.is.necks[k].jaw > first + h.is.necks[k].links { own[h.is.necks[k].jaw] = many[many.len() - 1].mul(math.Quat.from_rotation_x(0.45)) }
+    (h.local(m, own), h.fallen[which].neck.at[0].sub(h.is.spot[first]))
+}
+/// A bone turned so that the next joint lies this way, with as little twist as it goes.
+fn Body.aimed(h: Body, i: u64, way: math.Vec3) -> math.Quat { math.Quat.from_rotation_arc(h.is.spot[i + 1].sub(h.is.spot[i]).normalize_or_zero(), way.normalize_or_zero()).mul(h.is.rest[i]) }
+fn Body.local(h: Body, m: model.Model, turns: Vec<math.Quat>) -> Vec<model.Stand> {
+    let out: Vec<model.Stand> = []
+    for i in 0..turns.len() {
+        let b: view model.Bone = m.bones[i]
+        out.push(model.Stand { at: b.rest.at, turn: if b.up is .Some(u) { turns[u].conjugate().mul(turns[i]).normalize_or_identity() } else { turns[i] } })
+    }
+    out
+}

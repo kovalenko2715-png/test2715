@@ -1,0 +1,15 @@
+/// stuff: tells on a finished creature what is metal, cloth, leather or skin, and writes it into the model: how rough, how metallic, and where light goes into the skin.
+Package {
+    name: "stuff"
+    version: "0.1.0"
+    entry: "stuff.main"
+    deps: [
+        Dep { name: "math", source: .Blood },
+        Dep { name: "image", source: .Blood },
+        Dep { name: "model", source: .Path { path: "../../../engine/model" }, caps: [.Fs] },
+        Dep { name: "shapes", source: .Path { path: "../shapes" } },
+        Dep { name: "light", source: .Path { path: "../light" }, caps: [.Fs] },
+        Dep { name: "spin", source: .Path { path: "../spin" }, caps: [.Fs] },
+    ]
+    ffi: .Some { value: Ffi { symbols: [], macos: Link { c_sources: ["older_clang.c"] } } }
+}

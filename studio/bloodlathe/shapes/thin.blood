@@ -1,0 +1,225 @@
+/// Fewer triangles with the same outline (Garland and Heckbert's quadrics): every point remembers the
+/// planes it lies on. Two points may become one where that leaves those planes the least.
+namespace shapes
+
+@derive(Copy)
+priv struct Quadric {
+    a: f64 = 0.0, b: f64 = 0.0, c: f64 = 0.0, d: f64 = 0.0, e: f64 = 0.0
+    f: f64 = 0.0, g: f64 = 0.0, h: f64 = 0.0, i: f64 = 0.0, j: f64 = 0.0
+}
+
+priv fn Quadric.plus(p: Quadric, q: Quadric) -> Quadric {
+    Quadric { a: p.a + q.a, b: p.b + q.b, c: p.c + q.c, d: p.d + q.d, e: p.e + q.e, f: p.f + q.f, g: p.g + q.g, h: p.h + q.h, i: p.i + q.i, j: p.j + q.j }
+}
+
+priv fn plane_of(n: math.Vec3, p: math.Vec3, w: f64) -> Quadric {
+    let x = n.x.to_f64()
+    let y = n.y.to_f64()
+    let z = n.z.to_f64()
+    let k = -(x * p.x.to_f64() + y * p.y.to_f64() + z * p.z.to_f64())
+    Quadric { a: x * x * w, b: x * y * w, c: x * z * w, d: x * k * w, e: y * y * w, f: y * z * w, g: y * k * w, h: z * z * w, i: z * k * w, j: k * k * w }
+}
+
+priv fn Quadric.off(q: Quadric, p: math.Vec3) -> f64 {
+    let x = p.x.to_f64()
+    let y = p.y.to_f64()
+    let z = p.z.to_f64()
+    let s = q.a * x * x + 2.0 * q.b * x * y + 2.0 * q.c * x * z + 2.0 * q.d * x + q.e * y * y + 2.0 * q.f * y * z + 2.0 * q.g * y + q.h * z * z + 2.0 * q.i * z + q.j
+    std.f64.max(s, 0.0)
+}
+
+/// The best single point for both ends of an edge.
+priv fn Quadric.best(q: Quadric, u: math.Vec3, v: math.Vec3) -> math.Vec3 {
+    let mid = u.add(v).scale(0.5)
+    let det = q.a * (q.e * q.h - q.f * q.f) - q.b * (q.b * q.h - q.f * q.c) + q.c * (q.b * q.f - q.e * q.c)
+    let size = q.a + q.e + q.h
+    if std.f64.abs(det) > 0.0001 * size * size * size {
+        let x = -(q.d * (q.e * q.h - q.f * q.f) - q.b * (q.g * q.h - q.f * q.i) + q.c * (q.g * q.f - q.e * q.i)) / det
+        let y = -(q.a * (q.g * q.h - q.i * q.f) - q.d * (q.b * q.h - q.f * q.c) + q.c * (q.b * q.i - q.g * q.c)) / det
+        let z = -(q.a * (q.e * q.i - q.f * q.g) - q.b * (q.b * q.i - q.g * q.c) + q.d * (q.b * q.f - q.e * q.c)) / det
+        let p = v3(x.to_f32(), y.to_f32(), z.to_f32())
+        if p.distance(mid) < u.distance(v) * 1.5 { return p }
+    }
+    let a = q.off(u)
+    let b = q.off(v)
+    let c = q.off(mid)
+    if c <= a && c <= b { mid } else { if a < b { u } else { v } }
+}
+
+pub fn Mesh.thinned(move m: Mesh, most: u64) -> Mesh {
+    let (thin, _from) = m.thinned_with(most, [])
+    thin
+}
+
+/// care: how much each point matters, 1 for an ordinary one; empty for all alike. Also says which
+/// old point each new one came from.
+pub fn Mesh.thinned_with(m: Mesh, most: u64, care: Vec<f32>) -> (Mesh, Vec<u32>) {
+    let at = m.at.clone()
+    let tri = m.tri.clone()
+    let n = at.len()
+    let q: Vec<Quadric> = Vec.filled(n, Quadric {})
+    for t in 0..tri.len() / 3 {
+        let a = at[tri[t * 3].to_u64()]
+        let x = at[tri[t * 3 + 1].to_u64()].sub(a).cross(at[tri[t * 3 + 2].to_u64()].sub(a))
+        let much = if care.len() == 0 { 1.0 } else { (care[tri[t * 3].to_u64()] + care[tri[t * 3 + 1].to_u64()] + care[tri[t * 3 + 2].to_u64()]) / 3.0 }
+        let k = plane_of(x.normalize_or_zero(), a, (x.length() * much).to_f64())
+        for e in 0..3 {
+            let i = tri[t * 3 + e].to_u64()
+            q[i] = q[i].plus(k)
+        }
+    }
+    let first: Vec<u32> = Vec.filled(n + 1, 0)
+    let list: Vec<u32> = []
+    let seen: Vec<u32> = Vec.filled(n, 0)
+    let stamp: u32 = 0
+    let busy: Vec<bool> = Vec.filled(n, false)
+    let round: u32 = 0
+    while tri.len() / 3 > most && round < 400 {
+        round += 1
+        let nt = tri.len() / 3
+        // which triangles hang on which point
+        for i in 0..n + 1 { first[i] = 0 }
+        for i in tri { first[i.to_u64() + 1] += 1 }
+        for i in 0..n { first[i + 1] += first[i] }
+        list.clear()
+        list.reserve(tri.len())
+        for _i in 0..tri.len() { list.push(0) }
+        let fill: Vec<u32> = first.clone()
+        for t in 0..nt {
+            for e in 0..3 {
+                let i = tri[t * 3 + e].to_u64()
+                list[fill[i].to_u64()] = t.to_u32()
+                fill[i] += 1
+            }
+        }
+        // price every edge once, cheapest first; the price stands in the upper half of the number
+        let edge: Vec<u64> = Vec.with_capacity(nt * 2)
+        for t in 0..nt {
+            for e in 0..3 {
+                let a = tri[t * 3 + e].to_u64()
+                let b = tri[t * 3 + (e + 1) % 3].to_u64()
+                if a < b {
+                    let both = q[a].plus(q[b])
+                    let long = at[a].distance_sq(at[b]).to_f64()
+                    let price = (both.off(both.best(at[a], at[b])) + long * long * 0.00001).to_f32()
+                    edge.push((price.to_bits().to_u64() << 32) | (t * 3 + e))
+                }
+            }
+        }
+        edge = in_order(move edge)
+        for i in 0..n { busy[i] = false }
+        let gone: u64 = 0
+        let want = nt - most
+        let upto = edge.len() / 3 + 8
+        let tried: u64 = 0
+        for key in edge {
+            tried += 1
+            if gone >= want || (tried > upto && gone * 40 > want) { break }
+            let c = key & 4294967295
+            let a = tri[c].to_u64()
+            let b = tri[c - c % 3 + (c + 1) % 3].to_u64()
+            if a == b || busy[a] || busy[b] { continue }
+            // the two may share exactly two neighbours, or the skin would grow together
+            stamp += 2
+            for s in first[a]..first[a + 1] {
+                for e in 0..3 { seen[tri[list[s.to_u64()].to_u64() * 3 + e].to_u64()] = stamp }
+            }
+            let shared: u64 = 0
+            for s in first[b]..first[b + 1] {
+                for e in 0..3 {
+                    let i = tri[list[s.to_u64()].to_u64() * 3 + e].to_u64()
+                    if seen[i] == stamp && i != a && i != b {
+                        shared += 1
+                        seen[i] = stamp + 1
+                    }
+                }
+            }
+            if shared != 2 { continue }
+            let both = q[a].plus(q[b])
+            let p = both.best(at[a], at[b])
+            if !holds(at, tri, list, first, a, b, p) || !holds(at, tri, list, first, b, a, p) { continue }
+            for w in [a, b] {
+                for s in first[w]..first[w + 1] {
+                    for e in 0..3 { busy[tri[list[s.to_u64()].to_u64() * 3 + e].to_u64()] = true }
+                }
+            }
+            at[a] = p
+            q[a] = both
+            for s in first[b]..first[b + 1] {
+                for e in 0..3 {
+                    let k = list[s.to_u64()].to_u64() * 3 + e
+                    if tri[k].to_u64() == b { tri[k] = a.to_u32() }
+                }
+            }
+            gone += 2
+        }
+        if gone == 0 { break }
+        let left: Vec<u32> = Vec.with_capacity(tri.len())
+        for t in 0..nt {
+            let a = tri[t * 3]
+            let b = tri[t * 3 + 1]
+            let c = tri[t * 3 + 2]
+            if a != b && b != c && a != c {
+                left.push(a)
+                left.push(b)
+                left.push(c)
+            }
+        }
+        tri = move left
+    }
+    let kept: Vec<bool> = Vec.filled(n, false)
+    let from: Vec<u32> = []
+    // in the order in which `packed` hands out the new numbers
+    for i in tri {
+        if !kept[i.to_u64()] {
+            kept[i.to_u64()] = true
+            from.push(i)
+        }
+    }
+    (packed(at, tri), move from)
+}
+
+/// Numbers from small to large, eleven bits at a time: a body drawn from close by has 35 million edges, and comparing them took most of the time of a build.
+pub fn in_order(move all: Vec<u64>) -> Vec<u64> {
+    let from = move all
+    let to: Vec<u64> = Vec.filled(from.len(), 0)
+    for turn in 0..6u32 {
+        let shift = turn * 11
+        let many: Vec<u64> = Vec.filled(2049, 0)
+        for x in from { many[((x >> shift) & 2047) + 1] += 1 }
+        for i in 0..2048u64 { many[i + 1] += many[i] }
+        for x in from {
+            let k = (x >> shift) & 2047
+            to[many[k]] = x
+            many[k] += 1
+        }
+        let old = move from
+        from = move to
+        to = move old
+    }
+    from
+}
+
+/// Would any triangle round `a` turn over or shrink to nothing if `a` moved to p?
+priv fn holds(at: Vec<math.Vec3>, tri: Vec<u32>, list: Vec<u32>, first: Vec<u32>, a: u64, b: u64, p: math.Vec3) -> bool {
+    for s in first[a]..first[a + 1] {
+        let t = list[s.to_u64()].to_u64() * 3
+        let i = tri[t].to_u64()
+        let j = tri[t + 1].to_u64()
+        let k = tri[t + 2].to_u64()
+        if i == b || j == b || k == b { continue }
+        let old = at[j].sub(at[i]).cross(at[k].sub(at[i]))
+        let pi = if i == a { p } else { at[i] }
+        let pj = if j == a { p } else { at[j] }
+        let pk = if k == a { p } else { at[k] }
+        let now = pj.sub(pi).cross(pk.sub(pi))
+        let longest = std.f32.max(pj.distance_sq(pi), std.f32.max(pk.distance_sq(pj), pi.distance_sq(pk)))
+        let before = std.f32.max(at[j].distance_sq(at[i]), std.f32.max(at[k].distance_sq(at[j]), at[i].distance_sq(at[k])))
+        // a splinter that was there already may stay one, or nothing beside it could ever be joined
+        let fat = now.length() / std.f32.max(longest, 0.000000000001)
+        let was = old.length() / std.f32.max(before, 0.000000000001)
+        if fat < 0.04 && fat < was { return false }
+        if was > 0.01 && old.dot(now) <= 0.25 * old.length() * now.length() { return false }
+    }
+    true
+}

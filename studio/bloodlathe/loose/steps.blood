@@ -1,0 +1,468 @@
+/// Attacks step, and the recording takes them short cuts: a foot that should stand creeps, and one that goes somewhere skims over the floor. Played along the recorded path (`moves.Ready.goes`)
+/// a foot here either stands, and then on one spot, or it steps, and then it leaves the floor. Knees and hips follow the feet; the rest of the body moves as it was recorded.
+namespace loose
+
+/// So many moments a second.
+const STEPS: f32 = 120.0
+/// All in metres and seconds of the mannequin. A foot stands while it is no higher than this and no faster.
+const HIGH: f32 = 0.10
+const CREEPS: f32 = 0.5
+/// The shortest step and the shortest stand. What gets no farther than STAYS stands after all.
+const QUICK: f32 = 0.20
+/// So long before it moves it leaves the floor, and so long after that it comes down.
+const EARLY: f32 = 0.07
+const BRIEF: f32 = 0.05
+const STAYS: f32 = 0.05
+/// So often it looks again at how the skin of the soles really lies.
+const ROUNDS: u64 = 4
+/// So far a heel comes up when the leg doesn't reach, in radians.
+const HEEL: f32 = 0.7
+/// What is no higher than this bears on the floor.
+const TOUCHES: f32 = 0.012
+/// How high a step goes at least, and how much more for each metre of it, and the most.
+const LIFTS: (f32, f32, f32) = (0.035, 0.12, 0.11)
+
+/// Where the ball of a foot is, how the foot is turned, and how high its lowest spot lies, along the path.
+@derive(Copy)
+priv struct Tread { at: math.Vec3, turn: math.Quat, toes: math.Quat, low: f32, ankle: math.Vec3 }
+/// From this moment to that one it stands, on this spot, and heads this far round from how it was recorded there.
+@derive(Copy)
+priv struct Stood { from: u64, to: u64, way: f32 }
+
+priv fn level(v: math.Vec3) -> math.Vec3 { math.Vec3.new(v.x, 0.0, v.z) }
+priv fn smooth(u: f32) -> f32 { let x = u.max(0.0).min(1.0); x * x * x * (x * (x * 6.0 - 15.0) + 10.0) }
+priv fn origin(m: math.Mat4) -> math.Vec3 { m.transform_point3(math.Vec3.ZERO) }
+/// Which way it heads, about the upright axis, against how it lies at rest.
+priv fn heads(q: math.Quat, rest: math.Quat) -> f32 { let v = q.mul(rest.conjugate()).mul_vec3(math.Vec3.Z); std.f32.atan2(v.x, v.z) }
+priv fn round(a: f32) -> f32 { let whole = 2.0 * std.f32.PI; a - (a / whole).round() * whole }
+
+/// The spots of the sole, in the space of the foot (0) and of the toes (1).
+priv fn sole(m: model.Model, at: Vec<math.Mat4>, foot: u64, toes: u64) -> [Vec<math.Vec3>; 2] {
+    let out: [Vec<math.Vec3>; 2] = [[], []]
+    let undo = [back_from(at[foot]), back_from(at[toes])]
+    for p in m.parts {
+        if !p.bends { continue }
+        for k in 0..p.points.len() / model.POINT {
+            let from = k * model.POINT
+            let e = 0u64
+            for h in 1u64..4 { if p.points[from + 36 + h] > p.points[from + 36 + e] { e = h } }
+            let b = p.points[from + 32 + e].to_u64()
+            // claws go with the toes they hang on
+            let mine = b == foot || b == toes || m.bones[b].up == .Some(toes)
+            let v = spot(p, k)
+            if !mine || v.y > 0.04 { continue }
+            let i: u64 = if b == foot { 0 } else { 1 }
+            out[i].push(undo[i].transform_point3(v))
+        }
+    }
+    for i in 0u64..2 { let step = out[i].len() / 120 + 1; let few: Vec<math.Vec3> = [out[i][k] for k in 0..out[i].len() if k % step == 0]; out[i] = few }
+    out
+}
+
+/// A spot of the sole and the bones its skin hangs on.
+@derive(Copy)
+struct Dot { at: math.Vec3, bones: [u64; 4], much: [f32; 4] }
+fn Dot.now(d: Dot, skin: Vec<math.Mat4>) -> math.Vec3 {
+    let sum = math.Vec3.ZERO
+    for h in 0u64..4 { if d.much[h] > 0.0 { sum = sum.add(skin[d.bones[h]].transform_point3(d.at).scale(d.much[h])) } }
+    sum
+}
+priv fn dotted(m: model.Model, foot: u64, toes: u64) -> Vec<Dot> {
+    let out: Vec<Dot> = []
+    for p in m.parts {
+        if !p.bends { continue }
+        for k in 0..p.points.len() / model.POINT {
+            let from = k * model.POINT
+            let d = Dot { at: spot(p, k), bones: [0; 4], much: [0.0; 4] }
+            let e = 0u64
+            for h in 0u64..4 {
+                d.bones[h] = p.points[from + 32 + h].to_u64()
+                d.much[h] = p.points[from + 36 + h].to_f32() / 255.0
+                if d.much[h] > d.much[e] { e = h }
+            }
+            let b = d.bones[e]
+            if (b == foot || b == toes || m.bones[b].up == .Some(toes)) && d.at.y < 0.04 { out.push(d) }
+        }
+    }
+    let step = out.len() / 200 + 1
+    [out[k] for k in 0..out.len() if k % step == 0]
+}
+/// How far to shift a foot at each moment, so that what bears on the floor stays where it is and lies on it. In a step the one stand's shift goes over into the next one's.
+priv fn kept(seen: Vec<Vec<math.Vec3>>, holds: Vec<(bool, f32)>) -> Vec<math.Vec3> {
+    let n = seen.len()
+    let out: Vec<math.Vec3> = Vec.filled(n, math.Vec3.ZERO)
+    if seen[0].is_empty() { return out }
+    let i = 0u64
+    while i < n {
+        if !holds[i].0 { i += 1; continue }
+        let from = i
+        let here = math.Vec3.ZERO
+        loop {
+            let low = 1.0e9f32
+            for p in seen[i] { low = low.min(p.y) }
+            if i > from {
+                let (sum, many) = (math.Vec3.ZERO, 0.0f32)
+                for k in 0..seen[i].len() { let much = if seen[i][k].y.max(seen[i - 1][k].y) < TOUCHES + low { 1.0f32 } else { 0.0 }; sum = sum.add(level(seen[i][k].sub(seen[i - 1][k])).scale(much)); many += much }
+                if many > 0.0 { here = here.sub(sum.scale(1.0 / many)) }
+            }
+            out[i] = math.Vec3.new(here.x, holds[i].1 - low, here.z)
+            if i + 1 == n || !holds[i + 1].0 { break }
+            i += 1
+        }
+        let mid = math.Vec3.ZERO
+        if from > 0 { if i + 1 == n { mid = level(out[i]) } else { for k in from..i + 1 { mid = mid.add(level(out[k]).scale(1.0 / (i + 1 - from).to_f32())) } } }
+        for k in from..i + 1 { out[k] = out[k].sub(mid) }
+        i += 1
+    }
+    let last = 0u64
+    for k in 1..n {
+        if !holds[k].0 { continue }
+        for j in last + 1..k { out[j] = out[last].lerp(out[k], smooth(((j - last).to_f32() / (k - last).to_f32() - 0.1) / 0.8)) }
+        last = k
+    }
+    out
+}
+
+/// When a foot stands. Everything between is a step.
+priv fn stands(t: Vec<Tread>, size: f32, rest: math.Quat) -> Vec<Stood> {
+    let n = t.len()
+    let still: Vec<bool> = []
+    for i in 0..n {
+        let (a, b) = (i.saturating_sub(2), std.num.min(i + 2, n - 1))
+        let fast = level(t[b].at.sub(t[a].at)).length() * STEPS / (b - a).to_f32()
+        still.push(t[i].low < HIGH * size && fast < CREEPS * size)
+    }
+    // it begins and ends on its feet
+    still[0] = true
+    still[n - 1] = true
+    let runs: Vec<(u64, u64)> = []
+    let i = 0u64
+    while i < n {
+        if !still[i] { i += 1; continue }
+        let j = i
+        while j + 1 < n && still[j + 1] { j += 1 }
+        if i == 0 || j == n - 1 || (j - i).to_f32() >= BRIEF * STEPS { runs.push((i, j)) }
+        i = j + 1
+    }
+    // two stands that are all but one spot, with nothing lifted between, are one
+    let whole: Vec<(u64, u64)> = []
+    for r in runs {
+        if whole.len() > 0 {
+            let last = whole[whole.len() - 1]
+            let high = 0.0f32
+            for k in last.1..r.0 { high = high.max(t[k].low) }
+            if level(t[r.0].at.sub(t[last.1].at)).length() < STAYS * size && high < HIGH * size { whole[whole.len() - 1] = (last.0, r.1); continue }
+        }
+        whole.push(r)
+    }
+    // a step needs its time: the stands on both sides give some
+    for k in 1..whole.len() {
+        let (a, b) = (whole[k - 1], whole[k])
+        // up before the body goes, and that can be off like an arrow
+        let half = ((QUICK * STEPS - (b.0 - a.1).to_f32()) * 0.5).max(EARLY * STEPS).ceil().to_u64()
+        let (left, right) = ((a.1 - a.0) * 2 / 5, (b.1 - b.0) * 2 / 5)
+        whole[k - 1] = (a.0, a.1 - std.num.min(half, left))
+        whole[k] = (b.0 + std.num.min(half, right), b.1)
+    }
+    let out: Vec<Stood> = []
+    for (a, b) in whole {
+        // at its beginning and its end the move fits onto others: there it stands where it was recorded
+        let (from, to) = if a == 0 { (0u64, 0u64) } else if b == n - 1 { (n - 1, n - 1) } else { (a, b) }
+        let (way, first) = (0.0f32, heads(t[from].turn, rest))
+        for k in from..to + 1 { way += round(heads(t[k].turn, rest) - first) }
+        out.push(Stood { from: a, to: b, way: first + way / (to - from + 1).to_f32() })
+    }
+    out
+}
+
+/// The ball of a foot while it stands, and how far the foot is turned about the upright axis: heel and toes still go up and down, and it rolls over whatever touches the floor, without slipping.
+priv fn rolled(t: Vec<Tread>, s: Stood, sole: [Vec<math.Vec3>; 2], rest: math.Quat) -> Vec<(math.Vec3, f32)> {
+    let out: Vec<(math.Vec3, f32)> = []
+    let was: Vec<math.Vec3> = []
+    let (here, by) = (math.Vec3.ZERO, 0.0f32)
+    for i in s.from..s.to + 1 {
+        let way = round(s.way - heads(t[i].turn, rest))
+        let lies = put(t[i], way + by, here, 0.0)
+        let now = touching(lies, sole)
+        // whatever bears on the floor in both moments stays: the lower, the more it counts
+        let (from, to, many) = (math.Vec3.ZERO, math.Vec3.ZERO, 0.0f32)
+        let much: Vec<f32> = [(TOUCHES - now[k].y.max(was[k].y)).max(0.0) for k in 0..was.len()]
+        for k in 0..was.len() { from = from.add(level(now[k]).scale(much[k])); to = to.add(level(was[k]).scale(much[k])); many += much[k] }
+        if many > 0.0 {
+            from = from.scale(1.0 / many)
+            to = to.scale(1.0 / many)
+            let (sn, cs) = (0.0f32, 0.0f32)
+            for k in 0..was.len() { let (a, b) = (level(now[k]).sub(from), level(was[k]).sub(to)); sn += much[k] * (a.z * b.x - a.x * b.z); cs += much[k] * a.dot(b) }
+            // two spots close together say nothing about a turn
+            let turn = if cs > many * 0.0001 { std.f32.atan2(sn, cs) } else { 0.0 }
+            by += turn
+            here = to.add(math.Quat.from_rotation_y(turn).mul_vec3(here.sub(from)))
+            now = touching(put(t[i], way + by, here, 0.0), sole)
+        }
+        out.push((here, by))
+        was = now
+    }
+    // the first begins and the last ends where it was recorded; the others lie round it as well as they can
+    let back = by
+    if s.from == 0 { back = 0.0 } else if s.to != t.len() - 1 { back = 0.0; for (_, b) in out { back += b / out.len().to_f32() } }
+    let q = math.Quat.from_rotation_y(-back)
+    let off = math.Vec3.ZERO
+    if s.from == 0 { off = level(t[0].at) } else if s.to == t.len() - 1 { off = level(t[s.to].at).sub(q.mul_vec3(here)) } else {
+        for k in 0..out.len() { off = off.add(level(t[s.from + k].at).sub(q.mul_vec3(out[k].0))) }
+        off = off.scale(1.0 / out.len().to_f32())
+    }
+    [(q.mul_vec3(p).add(off), b - back) for (p, b) in out]
+}
+/// Where the spots of a sole are.
+priv fn touching(t: Tread, sole: [Vec<math.Vec3>; 2]) -> Vec<math.Vec3> {
+    let out: Vec<math.Vec3> = [t.turn.mul_vec3(p).add(t.ankle) for p in sole[0]]
+    for p in sole[1] { out.push(t.toes.mul_vec3(p).add(t.at)) }
+    out
+}
+
+/// How it lies turned about the upright axis, with its lowest spot this high and its ball over there.
+priv fn put(t: Tread, way: f32, to: math.Vec3, high: f32) -> Tread {
+    let q = math.Quat.from_rotation_y(way)
+    let ball = math.Vec3.new(to.x, t.at.y + high - t.low, to.z)
+    Tread { at: ball, turn: q.mul(t.turn).normalize_or_identity(), toes: q.mul(t.toes).normalize_or_identity(), low: high, ankle: ball.add(q.mul_vec3(t.ankle.sub(t.at))) }
+}
+
+/// Where a foot is to be at each moment, whether it stands, and whether it stays over one spot: just before a step it leaves the floor there, and after it it comes down there.
+priv fn trodden(t: Vec<Tread>, all: Vec<Stood>, sole: [Vec<math.Vec3>; 2], size: f32, rest: math.Quat) -> Vec<(Tread, bool, bool)> {
+    let out: Vec<(Tread, bool, bool)> = []
+    let spots: Vec<Vec<(math.Vec3, f32)>> = [rolled(t, s, sole, rest) for s in all]
+    let k = 0u64
+    for i in 0..t.len() {
+        while k + 1 < all.len() && i >= all[k + 1].from { k += 1 }
+        let s = all[k]
+        let was = heads(t[i].turn, rest)
+        if i <= s.to || k + 1 == all.len() { let (p, by) = spots[k][i - s.from]; out.push((put(t[i], round(s.way - was) + by, p, 0.0), true, true)); continue }
+        let e = all[k + 1]
+        let u = (i - s.to).to_f32() / (e.from - s.to).to_f32()
+        let (from, to) = (spots[k][s.to - s.from], spots[k + 1][0])
+        let (c, d) = (round(s.way - heads(t[s.to].turn, rest)) + from.1, round(e.way - heads(t[e.from].turn, rest)) + to.1)
+        let (left, comes) = (put(t[s.to], c, from.0, 0.0), put(t[e.from], d, to.0, 0.0))
+        // what the ends are off by fades from the one to the other
+        let v = smooth(u)
+        let (a, b) = (level(left.at.sub(t[s.to].at)), level(comes.at.sub(t[e.from].at)))
+        // up before it goes, and down only when it is there
+        let long = (e.from - s.to).to_f32()
+        let (hold, fade) = ((EARLY * 0.45 * STEPS / long).min(0.12), (EARLY * 0.75 * STEPS / long).min(0.25))
+        let (p, q) = (smooth((u - hold) / fade), smooth((u - 1.0 + hold + fade) / fade))
+        let goes = level(left.at).lerp(level(t[i].at).add(a.lerp(b, v)), p).lerp(level(comes.at), q)
+        let r = math.Quat.from_rotation_y(c + round(d - c) * v)
+        let (foot, toes) = (left.turn.slerp(r.mul(t[i].turn), p).slerp(comes.turn, q), left.toes.slerp(r.mul(t[i].toes), p).slerp(comes.toes, q))
+        let lift = (LIFTS.0 * size + LIFTS.1 * level(comes.at.sub(left.at)).length()).min(LIFTS.2 * size)
+        let edge = smooth((u / (hold + fade)).min((1.0 - u) / (hold + fade)))
+        let arm = foot.mul(t[i].turn.conjugate()).mul_vec3(t[i].ankle.sub(t[i].at))
+        let lies = lowered(Tread { at: t[i].at, turn: foot, toes, low: 0.0, ankle: t[i].at.add(arm) }, sole)
+        out.push((put(lies, 0.0, goes, t[i].low.max(lift) * edge), false, u <= hold || u >= 1.0 - hold))
+    }
+    out
+}
+
+/// Says anew how high its lowest spot lies.
+priv fn lowered(t: Tread, sole: [Vec<math.Vec3>; 2]) -> Tread {
+    let out = t
+    out.low = 1.0e9
+    for p in sole[0] { out.low = out.low.min(t.ankle.y + t.turn.mul_vec3(p).y) }
+    for p in sole[1] { out.low = out.low.min(t.at.y + t.toes.mul_vec3(p).y) }
+    out
+}
+
+/// The same foot with its heel lifted this much more; the toes stay as they lie.
+priv fn heeled(t: Tread, by: f32, sole: [Vec<math.Vec3>; 2], rest: math.Quat) -> Tread {
+    let q = math.Quat.from_axis_angle(t.turn.mul(rest.conjugate()).mul_vec3(math.Vec3.X), by)
+    lowered(Tread { at: t.at, turn: q.mul(t.turn).normalize_or_identity(), toes: t.toes, low: 0.0, ankle: t.at.add(q.mul_vec3(t.ankle.sub(t.at))) }, sole)
+}
+
+/// The skin of a sole goes with the foot alone. Where a build found the weights by itself a quarter of them hung on the shin, so a foot that stood still was sheared over the floor whenever the
+/// knee moved. Up to a third of the ankle's height nothing is left of that, at the ankle all of it. The answer: how many points it changed.
+pub fn firm(mut m: model.Model) -> u64 fails { Wrong } {
+    let (at, skin): (Vec<math.Mat4>, Vec<math.Mat4>) = ([], [])
+    m.stand(at_rest(m), mut at, mut skin)
+    let count = 0u64
+    // a foot that lies on its side has its ankle near the floor
+    let high = origin(at[there(m, "foot_l")?]).y.max(origin(at[there(m, "foot_r")?]).y)
+    for s in ["l", "r"] {
+        let (foot, toes, shin) = (there(m, "foot_$s")?, there(m, "ball_$s")?, there(m, "calf_$s")?)
+        let thigh = there(m, "thigh_$s")?
+        for p in mut m.parts {
+            if !p.bends { continue }
+            for k in 0..p.points.len() / model.POINT {
+                let y = spot(p, k).y
+                if y > high { continue }
+                let from = k * model.POINT
+                let on: Option<u64> = .None
+                let (own, leg) = (0.0f32, 0.0f32)
+                for h in 0u64..4 {
+                    let b = p.points[from + 32 + h].to_u64()
+                    let much = p.points[from + 36 + h].to_f32()
+                    if b == foot || b == toes { own += much; if much > 0.0 && (b == foot || on is .None) { on = .Some(h) } } else if b == shin || b == thigh { leg += much }
+                }
+                let .Some(to) = on else { continue }
+                // the hem of a long skirt hangs down here too, and hardly holds on to the foot: that stays as it is, unless it lies on the floor
+                let most = smooth((y / high - 0.33) / 0.67) * (own + leg)
+                if leg <= most { continue }
+                let stays = 1.0 - (1.0 - most / leg) * smooth((own / (own + leg) - 0.15 * (y / (0.33 * high)).max(0.0).min(1.0)) / 0.15)
+                let moved = 0u64
+                for h in 0u64..4 {
+                    let b = p.points[from + 32 + h].to_u64()
+                    if b != shin && b != thigh { continue }
+                    let less = (p.points[from + 36 + h].to_f32() * (1.0 - stays)).round().to_u64()
+                    p.points[from + 36 + h] = (p.points[from + 36 + h].to_u64() - less).to_u8()
+                    moved += less
+                }
+                if moved == 0 { continue }
+                p.points[from + 36 + to] = (p.points[from + 36 + to].to_u64() + moved).to_u8()
+                count += 1
+            }
+        }
+    }
+    count
+}
+
+/// Makes these moves of the figure step cleanly, and writes their path into them. The answer: for each move how often its feet step and by how much its hips had to come down.
+pub fn stepped(mut m: model.Model, book: moves.Library, names: [str]) -> Vec<(str, u64, f32)> fails { Wrong, moves.Bad } {
+    let f = moves.Frame.of(m, moves.Names.rig())?
+    let size = f.leg / moves.RIG_LEG
+    let legs = [[there(m, "thigh_l")?, there(m, "calf_l")?, there(m, "foot_l")?, there(m, "ball_l")?], [there(m, "thigh_r")?, there(m, "calf_r")?, there(m, "foot_r")?, there(m, "ball_r")?]]
+    let hips = f.hips
+    let now = at_rest(m)
+    let (at, skin): (Vec<math.Mat4>, Vec<math.Mat4>) = ([], [])
+    m.stand(now, mut at, mut skin)
+    let soles = [sole(m, at, legs[0][2], legs[0][3]), sole(m, at, legs[1][2], legs[1][3])]
+    let dots = [dotted(m, legs[0][2], legs[0][3]), dotted(m, legs[1][2], legs[1][3])]
+    let rests = [faces(m, now, legs[0][2]), faces(m, now, legs[1][2])]
+    let said: Vec<(str, u64, f32)> = []
+    for v in 0..m.moves.len() {
+        let name = m.moves[v].name.clone()
+        let .Some(n) = book.find(name) else { continue }
+        let goes: view model.Track = book.all[n].goes
+        if !m.moves[v].loops { m.moves[v].path = [(goes.times[i], goes.places[i].sub(goes.places[0])) for i in 0..goes.places.len()] }
+        // one that stays on its spot says so at its beginning and at its end
+        if m.moves[v].path.len() == 1 { let end = (m.moves[v].seconds, m.moves[v].path[0].1); m.moves[v].path.push(end) }
+        if !(names.any { x => x == name }) { continue }
+        let many = (m.moves[v].seconds * STEPS).ceil().to_u64() + 1
+        let (times, all, gone): (Vec<f32>, Vec<Vec<model.Stand>>, Vec<math.Vec3>) = ([], [], [])
+        let treads: [Vec<Tread>; 2] = [[], []]
+        let thighs: [Vec<math.Vec3>; 2] = [[], []]
+        for i in 0..many {
+            let t = m.moves[v].seconds * i.to_f32() / (many - 1).to_f32()
+            m.pose(v, if i + 1 == many { t - 0.0001 } else { t }, mut now)
+            m.stand(now, mut at, mut skin)
+            let (a, b, u) = goes.when(t)
+            let go = goes.places[a].lerp(goes.places[b], u).sub(goes.places[0])
+            for s in 0u64..2 {
+                thighs[s].push(origin(at[legs[s][0]]))
+                let low = 1.0e9f32
+                for e in 0u64..2 { for p in soles[s][e] { low = low.min(at[legs[s][2 + e]].transform_point3(p).y) } }
+                treads[s].push(Tread { at: origin(at[legs[s][3]]).add(level(go)), turn: faces(m, now, legs[s][2]), toes: faces(m, now, legs[s][3]), low, ankle: origin(at[legs[s][2]]).add(level(go)) })
+            }
+            times.push(t); gone.push(level(go)); all.push(now.clone())
+        }
+        let count = 0u64
+        let wants: [Vec<(math.Vec3, math.Quat, bool)>; 2] = [[], []]
+        let tips: [Vec<math.Quat>; 2] = [[], []]
+        let holds: [Vec<(bool, f32)>; 2] = [[], []]
+        let long = f.leg * 0.995
+        for s in 0u64..2 {
+            let stood = stands(treads[s], size, rests[s])
+            count += stood.len() - 1
+            // a leg that is too short for where its foot stands takes the heel along first, as anybody's does
+            for round in 0u64..4 {
+                let ways = trodden(treads[s], stood, soles[s], size, rests[s])
+                wants[s] = []
+                tips[s] = []
+                holds[s] = []
+                let heels: Vec<math.Vec3> = []
+                for i in 0..many {
+                    let (t, stays, over) = ways[i]
+                    let (ball, ankle) = (t.at, t.ankle)
+                    wants[s].push((ankle.sub(gone[i]), t.turn, stays))
+                    holds[s].push((over, t.low))
+                    tips[s].push(t.toes)
+                    let hip = thighs[s][i].add(gone[i])
+                    let tilt = 0.0f32
+                    if stays && hip.distance(ankle) > long {
+                        let axis = t.turn.mul(rests[s].conjugate()).mul_vec3(math.Vec3.X)
+                        let near = hip.distance(ankle)
+                        for k in 1u64..15 {
+                            let much = k.to_f32() * HEEL / 14.0
+                            let d = hip.distance(ball.add(math.Quat.from_axis_angle(axis, much).mul_vec3(ankle.sub(ball))))
+                            if d < near { near = d; tilt = much }
+                            if d <= long { break }
+                        }
+                    }
+                    heels.push(math.Vec3.new(tilt, 0.0, 0.0))
+                }
+                if round == 3 || !(heels.any { h => h.x > 0.0 }) { break }
+                let soft = eased(heels, 8, false)
+                for i in 0..many { if soft[i].x > 0.0 { treads[s][i] = heeled(treads[s][i], soft[i].x, soles[s], rests[s]) } }
+            }
+        }
+        // the hips come down as far as the legs don't reach
+        let down: Vec<math.Vec3> = []
+        for i in 0..many {
+            m.stand(all[i], mut at, mut skin)
+            let need = 0.0f32
+            for s in 0u64..2 {
+                if !wants[s][i].2 { continue }
+                let h = origin(at[legs[s][0]])
+                let r = wants[s][i].0.sub(h)
+                let side = level(r).length()
+                if r.length() > long { need = need.max(-r.y - (long * long - side * side).max(0.0).sqrt()) }
+            }
+            down.push(math.Vec3.new(need.min(0.16 * size), 0.0, 0.0))
+        }
+        let sinks = eased(down, 10, false)
+        let most = 0.0f32
+        let was = all.clone()
+        // the skin of a sole also hangs on the shin a little, and shears when the ankle bends: what of it bears on the floor is what has to stay
+        let off: [Vec<math.Vec3>; 2] = [Vec.filled(many, math.Vec3.ZERO), Vec.filled(many, math.Vec3.ZERO)]
+        for turn in 0u64..ROUNDS {
+            let seen: [Vec<Vec<math.Vec3>>; 2] = [[], []]
+            for i in 0..many {
+                now = was[i].clone()
+                most = most.max(sinks[i].x)
+                let above = match m.bones[hips].up { .Some(u) => faces(m, now, u), .None => math.Quat.IDENTITY }
+                now[hips].at = now[hips].at.add(above.conjugate().mul_vec3(math.Vec3.NEG_Y.scale(sinks[i].x)))
+                m.stand(now, mut at, mut skin)
+                for s in 0u64..2 { trod(m, legs[s], at, mut now, wants[s][i].0.add(off[s][i]), wants[s][i].1); face(m, mut now, legs[s][3], tips[s][i]) }
+                // in the air a joint that goes too far gives way; on the ground the foot stays
+                if !wants[0][i].2 || !wants[1][i].2 { let free = now.clone(); f.ease(mut free); for s in 0u64..2 { if !wants[s][i].2 { for b in legs[s] { now[b].turn = free[b].turn } } } }
+                m.stand(now, mut at, mut skin)
+                for s in 0u64..2 { seen[s].push([d.now(skin).add(gone[i]) for d in dots[s]]) }
+                all[i] = now.clone()
+            }
+            if turn + 1 < ROUNDS { for s in 0u64..2 { let more = kept(seen[s], holds[s]); for i in 0..many { off[s][i] = off[s][i].add(more[i]) } } }
+        }
+        for s in 0u64..2 { for k in 0u64..4 { retold(mut m.moves[v], model.Track { bone: legs[s][k], turns: [p[legs[s][k]].turn for p in all], places: [], times: times.clone() }) } }
+        if most > 0.0005 {
+            m.moves[v].tracks.retain { t => t.bone != hips || t.places.is_empty() }
+            m.moves[v].tracks.push(model.Track { bone: hips, turns: [], places: [p[hips].at for p in all], times: times.clone() })
+        }
+        said.push((name, count, most))
+    }
+    said
+}
+priv fn retold(mut v: model.Move, move t: model.Track) {
+    let bone = t.bone
+    v.tracks.retain { k => k.bone != bone || !k.places.is_empty() }
+    v.tracks.push(move t)
+}
+/// Bends hip and knee until the ankle is there. The knee keeps to its side.
+priv fn trod(m: model.Model, leg: [u64; 4], at: Vec<math.Mat4>, mut now: Vec<model.Stand>, to: math.Vec3, turn: math.Quat) {
+    let (h, k, a) = (origin(at[leg[0]]), origin(at[leg[1]]), origin(at[leg[2]]))
+    let (upper, lower) = (k.distance(h), a.distance(k))
+    let along = a.sub(h).normalize_or_zero()
+    let ahead = turn.mul(faces(m, at_rest(m), leg[2]).conjugate()).mul_vec3(math.Vec3.Z)
+    // a stretched leg has no side of its own: its knee goes where the toes point
+    let side = math.Quat.from_rotation_arc(along, to.sub(h).normalize_or_zero()).mul_vec3(k.sub(h).sub(along.scale(k.sub(h).dot(along)))).add(ahead.scale(0.03))
+    let knee = moves.bend(h, to, upper, lower, side)
+    let end = knee.add(to.sub(knee).normalize_or_zero().scale(lower))
+    let (x, y) = (faces(m, now, leg[0]), faces(m, now, leg[1]))
+    face(m, mut now, leg[0], math.Quat.from_rotation_arc(k.sub(h).normalize_or_zero(), knee.sub(h).normalize_or_zero()).mul(x))
+    face(m, mut now, leg[1], math.Quat.from_rotation_arc(a.sub(k).normalize_or_zero(), end.sub(knee).normalize_or_zero()).mul(y))
+    face(m, mut now, leg[2], turn)
+}

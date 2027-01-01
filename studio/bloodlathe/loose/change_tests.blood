@@ -1,0 +1,66 @@
+/// A walk that becomes a swing, a swing that stops and one that a blow breaks off, each at several moments.
+namespace loose
+
+test "a move breaks off without a jump, and what stands stays where it is" {
+    provide { std.sys.Host } {
+        let m = model.read(std.sys.Fs.read(moves.MANNEQUINS[0])?)?
+        let book = moves.library(std.sys.Fs.read(moves.HUMAN_MOVES)?, m)?
+        for name in ["Sword_Attack", "Sword_Idle"] { m.moves.push(book.all[book.find(name) ?? fail Wrong { why: "no $name" }].act.clone()) }
+        stepped(mut m, book, ["Sword_Attack"])?
+        let feet = [there(m, "ball_l")?, there(m, "ball_r")?]
+        let hips = there(m, "pelvis")?
+        for scene in ["Walk_Loop 0 0.4,Sword_Attack 0 0.25", "Walk_Loop 0 0.75,Sword_Attack 0 0.25", "Walk_Loop 0 1.2,Sword_Attack 0 0.25", "Sword_Attack 0 0.2,Sword_Idle 0 0.6", "Sword_Attack 0 0.9,Sword_Idle 0 0.6", "Sword_Attack 0 0.9,Hit_Chest 0 0.33,Sword_Idle 0 0.5"] {
+            let (one, faded) = (m.clone(), m.clone())
+            let begins = bake(mut one, book, scene, .None)?
+            bake(mut faded, book, scene, .Some(0.2))?
+            // how far a ball of the foot goes over the floor while it lies on it, after the first change
+            let slides = [0.0f32, 0.0]
+            for k in 0u64..2 {
+                let f = if k == 0 { one.clone() } else { faded.clone() }
+                let v: view model.Move = f.moves[f.moves.len() - 1]
+                assert v.path.len() == v.tracks[0].times.len()
+                let now = at_rest(f)
+                let (at, skin): (Vec<math.Mat4>, Vec<math.Mat4>) = ([], [])
+                let run = [0.0f32, 0.0]
+                let was = [math.Vec3.ZERO, math.Vec3.ZERO]
+                let (hip, goes) = (math.Vec3.ZERO, math.Vec3.ZERO)
+                for i in 0..v.path.len() {
+                    v.pose(v.path[i].0, mut now)
+                    f.stand(now, mut at, mut skin)
+                    let h = origin(at[hips]).add(v.path[i].1)
+                    // from the change on the hips never change their speed by more than 1 m/s from one picture of 120 to the next. The recorded dash itself does
+                    if k == 0 && i > 1 && v.path[i].0 > begins[1] - 0.5 / STEPS { assert h.sub(hip).sub(goes).length() * STEPS < 1.0 }
+                    goes = h.sub(hip)
+                    hip = h
+                    for s in 0u64..2 {
+                        let p = origin(at[feet[s]]).add(v.path[i].1)
+                        if v.path[i].0 > begins[1] && p.y < 0.022 && was[s].y < 0.022 { run[s] += level(p.sub(was[s])).length(); slides[k] = slides[k].max(run[s]) } else { run[s] = 0.0 }
+                        was[s] = p
+                    }
+                }
+            }
+            assert slides[0] < 0.025 && slides[0] < slides[1]
+        }
+    }
+}
+
+test "a change comes out the same however often the game draws" {
+    provide { std.sys.Host } {
+        let m = model.read(std.sys.Fs.read(moves.MANNEQUINS[0])?)?
+        let book = moves.library(std.sys.Fs.read(moves.HUMAN_MOVES)?, m)?
+        let ends: Vec<math.Vec3> = []
+        for rate in [120.0f32, 30.0] {
+            let c = Change.of(m)?
+            for (name, seconds) in [("Walk_Loop", 0.8f32), ("Punch_Jab", 0.3)] {
+                let one: view moves.Ready = book.all[book.find(name) ?? fail Wrong { why: "no $name" }]
+                let path: Vec<(f32, math.Vec3)> = [(one.goes.times[i], one.goes.places[i]) for i in 0..one.goes.places.len()]
+                c.to(m, Going { act: one.act.clone(), path }, 0.0)
+                for _ in 0..(seconds * rate).round().to_u64() { c.step(m, 1.0 / rate) }
+            }
+            let (at, skin): (Vec<math.Mat4>, Vec<math.Mat4>) = ([], [])
+            m.stand(c.now, mut at, mut skin)
+            for b in ["foot_l", "foot_r", "hand_r"] { ends.push(origin(at[there(m, b)?]).add(c.at)) }
+        }
+        for i in 0u64..3 { assert ends[i].distance(ends[i + 3]) < 0.005 }
+    }
+}

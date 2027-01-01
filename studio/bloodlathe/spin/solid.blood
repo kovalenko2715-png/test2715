@@ -1,0 +1,417 @@
+/// The body as a solid block of numbers: at each small cube, how far the skin is, minus inside.
+/// A skin pulled about can fold over itself; a solid can't. The outlines bound it, smoothing rounds it,
+/// and wherever a drawing shows figure the solid has to be there.
+namespace spin
+
+pub struct Solid { pub lo: math.Vec3, pub step: f32, pub nx: u64, pub ny: u64, pub nz: u64, pub v: Vec<f32> }
+
+pub const FAR: f32 = 60.0
+
+pub fn Solid.spot(s: Solid, i: u64, j: u64, k: u64) -> math.Vec3 {
+    s.lo.add(math.Vec3.new(i.to_f32(), j.to_f32(), k.to_f32()).scale(s.step))
+}
+
+/// The number at any spot, between the cubes too.
+pub fn Solid.at(s: Solid, p: math.Vec3) -> f32 {
+    let q = p.sub(s.lo).scale(1.0 / s.step)
+    if q.x < 0.0 || q.y < 0.0 || q.z < 0.0 || q.x >= (s.nx - 1).to_f32() || q.y >= (s.ny - 1).to_f32() || q.z >= (s.nz - 1).to_f32() { return FAR }
+    let i = q.x.to_u64()
+    let j = q.y.to_u64()
+    let k = q.z.to_u64()
+    let a = q.x - i.to_f32()
+    let b = q.y - j.to_f32()
+    let c = q.z - k.to_f32()
+    let o = (k * s.ny + j) * s.nx + i
+    let up = s.nx
+    let on = s.nx * s.ny
+    let lo = shapes.mix(shapes.mix(s.v[o], s.v[o + 1], a), shapes.mix(s.v[o + up], s.v[o + up + 1], a), b)
+    let hi = shapes.mix(shapes.mix(s.v[o + on], s.v[o + on + 1], a), shapes.mix(s.v[o + on + up], s.v[o + on + up + 1], a), b)
+    shapes.mix(lo, hi, c)
+}
+
+impl shapes.Field for Solid {
+    fn dist(f: Self, p: math.Vec3) -> f32 { f.at(p) }
+    fn form(f: Self, p: math.Vec3) -> f32 { f.at(p) }
+    fn paint(_f: Self, _p: math.Vec3, _n: math.Vec3) -> shapes.Paint { shapes.Paint { c: math.Vec3.splat(0.5) } }
+}
+
+/// The room all outlines leave.
+pub fn room_of(views: Vec<View>, cams: Vec<Cam>, lo: math.Vec3, hi: math.Vec3, step: f32) -> Solid needs { std.tasks.Tasks } {
+    let s = Solid { lo: lo, step: step, nx: ((hi.x - lo.x) / step).to_u64() + 2, ny: ((hi.y - lo.y) / step).to_u64() + 2, nz: ((hi.z - lo.z) / step).to_u64() + 2, v: [] }
+    let v: Vec<f32> = Vec.filled(s.nx * s.ny * s.nz, FAR)
+    let slab = s.nx * s.ny
+    std.tasks.par_for_chunks_mut(mut v.view_of_mut(), slab, { (k: u64, mut out: [f32]) -> () =>
+        for o in 0..out.len() {
+            let p = s.spot(o % s.nx, o / s.nx, k)
+            let most: f32 = -FAR
+            for c in 0..views.len() {
+                let q = cams[c].see(p)
+                most = std.f32.max(most, at(views[c].d, views[c].w, views[c].h, q.x, q.y) / cams[c].s)
+                if most > 20.0 { break }
+            }
+            out[o] = most
+        }
+    })
+    s.v = move v
+    s
+}
+
+/// One pass of a bell-shaped blur along one direction.
+priv fn blurred_along(v: Vec<f32>, n: u64, stride: u64, slab: u64, bell: Vec<f32>) -> Vec<f32> needs { std.tasks.Tasks } {
+    let out: Vec<f32> = Vec.filled(v.len(), 0.0)
+    let r = bell.len() - 1
+    std.tasks.par_for_chunks_mut(mut out.view_of_mut(), slab, { (k: u64, mut some: [f32]) -> () =>
+        let base = k * slab
+        for e in 0..some.len() { some[e] = v[base + e] * bell[0] }
+        for t in 1..r + 1 {
+            let b = bell[t]
+            if stride == slab {
+                let lo = if k >= t { base - t * slab } else { 0 }
+                let hi = if k + t < n { base + t * slab } else { (n - 1) * slab }
+                for e in 0..some.len() { some[e] += (v[lo + e] + v[hi + e]) * b }
+            } else {
+                // lines of n cells lie side by side: `stride` of them, then the next bundle
+                let far = n * stride
+                let start: u64 = 0
+                while start < slab {
+                    for i in 0..n {
+                        let lo = base + start + (if i >= t { i - t } else { 0 }) * stride
+                        let hi = base + start + (if i + t < n { i + t } else { n - 1 }) * stride
+                        let at = start + i * stride
+                        for q in 0..stride { some[at + q] += (v[lo + q] + v[hi + q]) * b }
+                    }
+                    start += far
+                }
+            }
+        }
+    })
+    out
+}
+
+/// wide: the width of the bell, in cubes.
+pub fn Solid.blurred(s: Solid, v: Vec<f32>, wide: f32) -> Vec<f32> needs { std.tasks.Tasks } {
+    let bell: Vec<f32> = []
+    let all: f32 = 0.0
+    for t in 0..(wide * 2.5).to_u64() + 2 {
+        let x = t.to_f32() / wide
+        let b = std.f32.exp(-0.5 * x * x)
+        all += if t == 0 { b } else { b * 2.0 }
+        bell.push(b)
+    }
+    for t in 0..bell.len() { bell[t] = bell[t] / all }
+    let slab = s.nx * s.ny
+    blurred_along(blurred_along(blurred_along(v, s.nx, 1, slab, bell), s.ny, s.nx, slab, bell), s.nz, slab, slab, bell)
+}
+
+/// A ball that has to be there.
+@derive(Copy)
+pub struct Ball { at: math.Vec3, r: f32 }
+
+/// Where drawings show figure and the solid leaves a gap. `forgive`: how far, in dots, the other outlines may
+/// be overstepped to close it, for a finger that two drawings put in slightly different places. `miss`: how much has to be missing.
+pub fn gaps(s: Solid, bound: Solid, views: Vec<View>, cams: Vec<Cam>, half: f32, forgive: f32, deepest: f32, miss: f32) -> Vec<Ball> needs { std.tasks.Tasks } {
+    let own: Vec<Vec<Ball>> = []
+    for _k in 0..views.len() { own.push([]) }
+    std.tasks.par_for_chunks_mut(mut own.view_of_mut(), 1, { (k: u64, mut out: [Vec<Ball>]) -> () =>
+        let v: view View = views[k]
+        for i in 0..v.d.len() {
+            if v.d[i] > -0.3 || (s.step > 2.0 && (i % v.w + i / v.w) % 2 == 1) { continue }
+            let u = (i % v.w).to_f32()
+            let r = (i / v.w).to_f32()
+            let least = FAR
+            let tight = FAR
+            let spot = math.Vec3.ZERO
+            // a distance can't fall faster than one walks, so whatever can't beat the least so far is stepped over
+            let near = -half
+            while near < half {
+                let p = cams[k].back(u, r, near)
+                let a = s.at(p)
+                let b = bound.at(p)
+                tight = std.f32.min(tight, b)
+                if a < least {
+                    least = a
+                    spot = p
+                }
+                near += std.f32.max(s.step, std.f32.min(a - least, b - tight))
+            }
+            if tight > forgive { continue }
+            let deep = std.f32.max(v.d[i], -deepest)
+            let want = if tight > -0.3 { deep } else { std.f32.max(deep, tight) }
+            if least > want + miss { out[0].push(Ball { at: spot, r: -want }) }
+        }
+    })
+    let all: Vec<Ball> = []
+    for o in own { for b in o { all.push(b) } }
+    all
+}
+
+/// Left and right changed over.
+pub fn Solid.mirrored(s: Solid) -> Solid {
+    let t = s.clone()
+    t.lo.x = -(s.lo.x + (s.nx - 1).to_f32() * s.step)
+    for o in 0..s.v.len() { t.v[o] = s.v[o - o % s.nx + s.nx - 1 - o % s.nx] }
+    t
+}
+
+/// What both profiles show standing out in the middle stays, however short the slanted sides draw it: painters shorten a long nose there and tuck it in front of the
+/// cheek, and its tip was cut off. It gets as thick as it is high in the profile, at most twice `most`. views and cams: all eight sides, else nothing happens.
+pub fn Solid.spared(mut s: Solid, views: Vec<View>, cams: Vec<Cam>, most: f32) {
+    if views.len() != 8 { return }
+    for j in 0..s.ny {
+        // the middle of the front drawing at this height
+        let front: view View = views[0]
+        let row = cams[0].cy - cams[0].s * s.spot(0, j, 0).y
+        if row < 0.0 || row >= front.h.to_f32() { continue }
+        let (left, right) = (front.w, 0u64)
+        for u in 0..front.w { if front.d[row.to_u64() * front.w + u] < 0.0 { left = std.num.min(left, u); right = std.num.max(right, u) } }
+        if left > right { continue }
+        let middle = ((left + right).to_f32() * 0.5 - cams[0].cx) / cams[0].s
+        for k in 0..s.nz {
+            let p = s.spot(0, j, k)
+            p.x = middle
+            let deep: f32 = -FAR
+            for c in [2u64, 6] {
+                let q = cams[c].see(p)
+                deep = std.f32.max(deep, at(views[c].d, views[c].w, views[c].h, q.x, q.y) / cams[c].s)
+            }
+            if deep >= 0.0 { continue }
+            for i in 0..s.nx {
+                let off = (s.spot(i, j, k).x - middle).abs()
+                let o = (k * s.ny + j) * s.nx + i
+                s.v[o] = std.f32.min(s.v[o], std.f32.max(deep + off, off - most))
+            }
+        }
+    }
+}
+
+/// How far a spot of the middle lies outside of what both profiles show, minus inside.
+priv fn sided(views: Vec<View>, cams: Vec<Cam>, y: f32, z: f32) -> f32 {
+    let most: f32 = -FAR
+    for c in [2u64, 6] { let q = cams[c].see(math.Vec3.new(0.0, y, z)); most = std.f32.max(most, at(views[c].d, views[c].w, views[c].h, q.x, q.y) / cams[c].s) }
+    most
+}
+
+/// A lower jaw that both profiles show free, with the backdrop above it, is a broad scoop. Rounding makes a spike of it, for from the front the cheeks hide how wide it is ahead.
+/// So it gets the breadth of the front drawing where it starts, and a little over half of it before its round tip. Says how long it is, 0 for a mouth that is shut. views and cams: all eight sides.
+pub fn Solid.scooped(mut s: Solid, views: Vec<View>, cams: Vec<Cam>) -> f32 {
+    if views.len() != 8 { return 0.0 }
+    // for each slice from the snout back: the rows of the jaw, under the first gap
+    let rows: Vec<(u64, u64, u64)> = []
+    for back in 0..s.nz {
+        let k = s.nz - 1 - back
+        let z = s.spot(0, 0, k).z
+        let (seen, gap) = (false, 0u64)
+        let (first, last) = (s.ny, 0u64)
+        for down in 0..s.ny {
+            let j = s.ny - 1 - down
+            if sided(views, cams, s.spot(0, j, k).y, z) < 0.0 {
+                if gap >= 2 { if last == 0 { last = j }; first = j } else { seen = true; gap = 0 }
+            } else if last > 0 { break } else if seen { gap += 1 }
+        }
+        if last > 0 { rows.push((k, first, last)) } else if rows.len() > 0 { break }
+    }
+    if rows.len() < 6 { return 0.0 }
+    // how broad the front drawing is at the height of the chin
+    let (_, low, high) = rows[rows.len() / 4]
+    let front: view View = views[0]
+    let row = cams[0].cy - cams[0].s * s.spot(0, (low + high) / 2, 0).y
+    if row < 0.0 || row >= front.h.to_f32() { return 0.0 }
+    let (left, right) = (front.w, 0u64)
+    for u in 0..front.w { if front.d[row.to_u64() * front.w + u] < 0.0 { left = std.num.min(left, u); right = std.num.max(right, u) } }
+    if left >= right { return 0.0 }
+    let middle = ((left + right).to_f32() * 0.5 - cams[0].cx) / cams[0].s
+    let breadth = (right - left).to_f32() * 0.5 / cams[0].s
+    let (hind, floor, roof) = rows[rows.len() - 1]
+    // behind the corner it reaches a little way into the cheeks, or a slit would part them
+    for n in 0..rows.len() + std.num.min(rows.len() / 3, hind) {
+        let (k, first, last) = if n < rows.len() { rows[n] } else { (hind + rows.len() - 1 - n, floor, roof) }
+        // 0 at the tip, 1 at the corner of the mouth
+        let t = std.f32.min((n.to_f32() + 0.5) / rows.len().to_f32(), 1.0)
+        let round = std.f32.sqrt(1.0 - (1.0 - std.f32.min(t / 0.3, 1.0)) * (1.0 - std.f32.min(t / 0.3, 1.0)))
+        let half = breadth * shapes.mix(0.5, 0.86, shapes.ramp(0.2, 1.0, t)) * round
+        let thick = (last - first + 1).to_f32() * s.step * 0.5
+        let z = s.spot(0, 0, k).z
+        for j in (if first > 2 { first - 2 } else { 0 })..std.num.min(last + 3, s.ny) {
+            let d = sided(views, cams, s.spot(0, j, k).y, z)
+            for i in 0..s.nx {
+                let off = (s.spot(i, j, k).x - middle).abs()
+                let e = std.f32.max(off - half * 0.3, 0.0) / (half * 0.7)
+                let o = (k * s.ny + j) * s.nx + i
+                s.v[o] = std.f32.min(s.v[o], std.f32.max(d + e * e * thick, off - half))
+            }
+        }
+    }
+    rows.len().to_f32() * s.step
+}
+
+/// Cuts off whatever lies outside the other.
+pub fn Solid.within(mut s: Solid, room: Solid) {
+    for o in 0..s.v.len() { s.v[o] = std.f32.max(s.v[o], room.at(s.spot(o % s.nx, o / s.nx % s.ny, o / (s.nx * s.ny)))) }
+}
+
+/// Puts the balls in, joined to what is there.
+pub fn Solid.with(mut s: Solid, balls: Vec<Ball>) {
+    for b in balls {
+        let q = b.at.sub(s.lo).scale(1.0 / s.step)
+        let r = b.r / s.step + 2.0
+        if q.x < r + 1.0 || q.y < r + 1.0 || q.z < r + 1.0 || q.x > s.nx.to_f32() - r - 2.0 || q.y > s.ny.to_f32() - r - 2.0 || q.z > s.nz.to_f32() - r - 2.0 { continue }
+        for k in (q.z - r).to_u64()..(q.z + r).to_u64() + 2 {
+            for j in (q.y - r).to_u64()..(q.y + r).to_u64() + 2 {
+                for i in (q.x - r).to_u64()..(q.x + r).to_u64() + 2 {
+                    let o = (k * s.ny + j) * s.nx + i
+                    s.v[o] = std.f32.min(s.v[o], s.spot(i, j, k).distance(b.at) - b.r)
+                }
+            }
+        }
+    }
+}
+
+/// What one drawing says about the form behind each dot: how thick the part is that the dot belongs to, how deep
+/// it goes, and where its middle lies.
+priv struct Forms { r: Vec<f32>, deep: Vec<f32>, mid: Vec<f32> }
+
+/// A part is as thick as the largest circle that fits into the figure round that dot: large on a belly, small on an arm.
+/// It is as deep as the room allows, but never much deeper than it is thick.
+priv fn forms_of(v: View, c: Cam, bound: Solid, half: f32) -> Forms {
+    let f = Forms { r: Vec.filled(v.d.len(), 0.0), deep: Vec.filled(v.d.len(), 0.0), mid: Vec.filled(v.d.len(), 0.0) }
+    for y in 1..v.h - 1 {
+        for x in 1..v.w - 1 {
+            let i = y * v.w + x
+            let r = -v.d[i]
+            if r < 0.3 { continue }
+            // only the middles of circles count: there the distance has its crest
+            let gx = (v.d[i + 1] - v.d[i - 1]) * 0.5
+            let gy = (v.d[i + v.w] - v.d[i - v.w]) * 0.5
+            if r > 2.5 && gx * gx + gy * gy > 0.8 { continue }
+            let least: f32 = 0.0
+            let at_least: f32 = 0.0
+            let near = -half
+            while near < half {
+                let b = bound.at(c.back(x.to_f32(), y.to_f32(), near))
+                if b < least {
+                    least = b
+                    at_least = near
+                }
+                near += std.f32.max(bound.step, b - least)
+            }
+            if least > -0.3 { continue }
+            let to = at_least
+            while to < half && bound.at(c.back(x.to_f32(), y.to_f32(), to)) < 0.0 { to += bound.step }
+            let from = at_least
+            while from > -half && bound.at(c.back(x.to_f32(), y.to_f32(), from)) < 0.0 { from -= bound.step }
+            let deep = std.f32.max((to - from) * 0.5, 1.0)
+            let mid = (from + to) * 0.5
+            let reach = r.to_u64() + 1
+            let y0 = if y > reach { y - reach } else { 0 }
+            let x0 = if x > reach { x - reach } else { 0 }
+            for b in y0..std.num.min(y + reach + 1, v.h) {
+                for a in x0..std.num.min(x + reach + 1, v.w) {
+                    let j = b * v.w + a
+                    if f.r[j] >= r { continue }
+                    let dx = a.to_f32() - x.to_f32()
+                    let dy = b.to_f32() - y.to_f32()
+                    if dx * dx + dy * dy <= (r + 0.7) * (r + 0.7) {
+                        f.r[j] = r
+                        f.deep[j] = deep
+                        f.mid[j] = mid
+                    }
+                }
+            }
+        }
+    }
+    // where one circle takes over from the next, the form flows instead of jumping
+    Forms { r: soft_of(f.r, f.r, v.w, v.h, 7.0), deep: soft_of(f.deep, f.r, v.w, v.h, 7.0), mid: soft_of(f.mid, f.r, v.w, v.h, 7.0) }
+}
+
+/// A first guess from inside: behind every drawing the figure swells to a full, round form. So a limb starts
+/// round, also where no outline shows its depth.
+priv fn blown(bound: Solid, views: Vec<View>, cams: Vec<Cam>, half: f32) -> Solid needs { std.tasks.Tasks } {
+    let all: Vec<Forms> = []
+    for _v in views { all.push(Forms { r: [], deep: [], mid: [] }) }
+    std.tasks.par_for_chunks_mut(mut all.view_of_mut(), 1, { (k: u64, mut out: [Forms]) -> () => out[0] = forms_of(views[k], cams[k], bound, half) })
+    let s = bound.clone()
+    let slab = s.nx * s.ny
+    std.tasks.par_for_chunks_mut(mut s.v.view_of_mut(), slab, { (k: u64, mut out: [f32]) -> () =>
+        for o in 0..out.len() {
+            if out[o] > 6.0 { continue }
+            let p = bound.spot(o % bound.nx, o / bound.nx, k)
+            let least: f32 = 12.0
+            for c in 0..views.len() {
+                let q = cams[c].see(p)
+                let v: view View = views[c]
+                if q.x < 1.0 || q.y < 1.0 || q.x > v.w.to_f32() - 2.0 || q.y > v.h.to_f32() - 2.0 { continue }
+                let j = (q.y + 0.5).to_u64() * v.w + (q.x + 0.5).to_u64()
+                let r = all[c].r[j]
+                if r <= 0.0 { continue }
+                let a = std.f32.min(all[c].deep[j], r * 1.2)
+                let u = std.f32.max(1.0 + at(v.d, v.w, v.h, q.x, q.y) / r, 0.0)
+                let w = (q.z - all[c].mid[j]) / a
+                least = std.f32.min(least, (std.f32.sqrt(u * u + w * w) - 1.0) * std.f32.min(a, r))
+            }
+            out[o] = std.f32.max(out[o], least)
+        }
+    })
+    s
+}
+
+/// The same solid with cubes of another size.
+priv fn Solid.recut(s: Solid, step: f32) -> Solid needs { std.tasks.Tasks } {
+    let size = math.Vec3.new((s.nx - 1).to_f32(), (s.ny - 1).to_f32(), (s.nz - 1).to_f32()).scale(s.step / step)
+    let t = Solid { lo: s.lo, step: step, nx: size.x.to_u64(), ny: size.y.to_u64(), nz: size.z.to_u64(), v: [] }
+    let v: Vec<f32> = Vec.filled(t.nx * t.ny * t.nz, 0.0)
+    std.tasks.par_for_chunks_mut(mut v.view_of_mut(), t.nx * t.ny, { (k: u64, mut out: [f32]) -> () =>
+        for o in 0..out.len() { out[o] = s.at(t.spot(o % t.nx, o / t.nx, k)) }
+    })
+    t.v = move v
+    t
+}
+
+/// The body: as round and smooth as the outlines allow, and filling every one of them. First the great forms
+/// on large cubes, then the small ones.
+pub fn body_of(drawn: Vec<View>, cams: Vec<Cam>, lo: math.Vec3, hi: math.Vec3, half: f32, step: f32) -> (Solid, Vec<View>) needs { std.tasks.Tasks } {
+    let views = drawn.clone()
+    let great = rounded(views, cams, lo, hi, half, step * 2.0, .None, [14.0, 14.0, 10.0, 10.0, 7.0, 7.0], false)
+    for wide in [16.0f32, 9.0, 6.0] {
+        let m = shapes.mesh_of(great, lo, hi, step * 2.0).without_crumbs(0.002)
+        views = agreed(views, shots(m, m.ups(), cams, views[0].w, views[0].h), wide, 0.7)
+        great = rounded(views, cams, lo, hi, half, step * 2.0, .None, [12.0, 10.0, 7.0, 5.0], false)
+    }
+    let fine = rounded(views, cams, lo, hi, half, step, .Some(great.recut(step)), [4.5, 3.0, 2.0, 1.5], true)
+    (move fine, move views)
+}
+
+priv fn rounded(views: Vec<View>, cams: Vec<Cam>, lo: math.Vec3, hi: math.Vec3, half: f32, step: f32, start: Option<Solid>, wides: Vec<f32>, last: bool) -> Solid needs { std.tasks.Tasks } {
+    let bound = room_of(views, cams, lo, hi, step)
+    // while the drawings still have to agree, no one of them is given its way
+    for reach in if last { [3.0f32, 6.0, 9.0] } else { [0.0f32, 0.0, 0.0] } {
+        if !last { break }
+        let more = gaps(bound, bound, views, cams, half, reach, 3.0, 0.35)
+        bound.with(more)
+    }
+    let s = if start is .None { blown(bound, views, cams, half) } else { bound.clone() }
+    if start is .Some(b) {
+        for o in 0..s.v.len() { s.v[o] = std.f32.max(b.at(s.spot(o % s.nx, o / s.nx % s.ny, o / s.nx / s.ny)), bound.v[o]) }
+    }
+    for wide in wides {
+        let w = wide / step
+        // a blur, sharpened by its own loss: takes corners off without making the body thinner
+        let one = s.blurred(s.v, w)
+        let two = s.blurred(one, w)
+        // how thick the body is hereabouts; what is thinner than the blur is left alone
+        let deep: Vec<f32> = []
+        for x in s.v { deep.push(std.f32.max(-x, 0.0)) }
+        let thick = s.blurred(deep, w)
+        let slab = s.nx * s.ny
+        let old = s.v.clone()
+        std.tasks.par_for_chunks_mut(mut s.v.view_of_mut(), slab, { (k: u64, mut out: [f32]) -> () =>
+            for e in 0..out.len() {
+                let o = k * slab + e
+                if old[o] > 18.0 { continue }
+                let much = shapes.ramp(0.12, 0.4, thick[o] / wide)
+                out[e] = std.f32.max(shapes.mix(old[o], 2.0 * one[o] - two[o], much), bound.v[o])
+            }
+        })
+        s.with(gaps(s, bound, views, cams, half, -0.3, 3.0, 0.35))
+    }
+    s
+}

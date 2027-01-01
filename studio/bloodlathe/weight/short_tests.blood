@@ -1,0 +1,58 @@
+/// A small body with a large head, the way a kobold or a goblin is drawn: its arms are no longer than its ears.
+namespace weight
+
+/// Where a corner of the grid lies.
+priv fn corner(i: u64, j: u64, k: u64) -> sinew.V { sinew.v((i.to_f64() - 25.0) * 0.02, j.to_f64() * 0.02, (k.to_f64() - 8.0) * 0.02) }
+
+/// A metre tall, of boxes, each from one corner to the other. Only their common outside is kept, as one closed skin with a point every 2 cm.
+priv fn squat(boxes: Vec<[f64; 6]>) -> Skin {
+    let (w, h, d) = (51u64, 51u64, 17u64)
+    let full: Vec<bool> = []
+    for k in 0..d { for j in 0..h { for i in 0..w {
+        let p = corner(i, j, k).add(sinew.v(0.01, 0.01, 0.01))
+        full.push(boxes.any({ o => p.x > o[0] && p.y > o[1] && p.z > o[2] && p.x < o[3] && p.y < o[4] && p.z < o[5] }))
+    } } }
+    let at: Vec<sinew.V> = []
+    for k in 0..d { for j in 0..h { for i in 0..w { at.push(corner(i, j, k)) } } }
+    let tri: Vec<u32> = []
+    let (r, l) = (w, w * h)
+    for p in 0..full.len() {
+        if !full[p] { continue }
+        // each side of the cell: is there another behind it, and its four corners
+        let sides: [(bool, [u64; 4]); 6] = [
+            (p >= 1 && full[p - 1], [p, p + l, p + l + r, p + r]), (full[p + 1], [p + 1, p + 1 + r, p + 1 + l + r, p + 1 + l]),
+            (p >= r && full[p - r], [p, p + 1, p + 1 + l, p + l]), (p + r < full.len() && full[p + r], [p + r, p + r + l, p + r + l + 1, p + r + 1]),
+            (p >= l && full[p - l], [p, p + r, p + r + 1, p + 1]), (p + l < full.len() && full[p + l], [p + l, p + l + 1, p + l + r + 1, p + l + r]),
+        ]
+        for (behind, c) in sides { if !behind { for n in [c[0], c[1], c[2], c[0], c[2], c[3]] { tri.push(n.to_u32()) } } }
+    }
+    let of: Vec<u32> = [i.to_u32() for i in 0..at.len()]
+    Skin.new(move at, move tri, move of, 0)
+}
+
+/// Legs, belly, neck, head and two ears that stand out to the sides, this far from the middle.
+priv fn armless(ear: f64) -> Vec<[f64; 6]> {
+    [
+        [0.04, 0.0, -0.06, 0.16, 0.26, 0.06], [-0.16, 0.0, -0.06, -0.04, 0.26, 0.06], [0.04, 0.0, -0.06, 0.16, 0.04, 0.14], [-0.16, 0.0, -0.06, -0.04, 0.04, 0.14],
+        [-0.16, 0.26, -0.14, 0.16, 0.56, 0.14], [-0.06, 0.56, -0.06, 0.06, 0.6, 0.06], [-0.22, 0.6, -0.14, 0.22, 0.98, 0.14], [-ear, 0.8, -0.04, ear, 0.86, 0.04],
+    ]
+}
+
+test "a small body with a large head gets its arms, not its ears" {
+    // short ears and long ones, which pass for arms until something stands out below them
+    for ear in [0.34f64, 0.44] {
+        let boxes = armless(ear)
+        boxes.push([-0.38, 0.48, -0.04, 0.38, 0.54, 0.04])
+        let f = squat(boxes).stands()?
+        for (side, sign) in [("_l", 1.0f64), ("_r", -1.0)] {
+            let (arm, hand) = (f.place("upperarm$side")?, f.place("hand$side")?)
+            assert (hand.y - 0.51).abs() < 0.03 && hand.x * sign > 0.24 && hand.x * sign < 0.38
+            assert (arm.y - 0.51).abs() < 0.05 && arm.x * sign > 0.08 && arm.x * sign < 0.22
+        }
+    }
+}
+
+test "ears alone are no arms" {
+    let said = try { squat(armless(0.34)).stands()?; "" } catch { Unknown { name } => name }
+    assert said == "a whole arm"
+}

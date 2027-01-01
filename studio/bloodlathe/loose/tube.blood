@@ -1,0 +1,150 @@
+/// Round and flat things that follow a path, and what every piece is made with.
+namespace loose
+
+/// One mesh with a colour, as light, at every point.
+pub struct Piece { pub name: str, pub at: Vec<math.Vec3>, pub tint: Vec<math.Vec3>, pub tri: Vec<u32>, pub rough: f32, pub made_of: str }
+
+pub fn Told.made(p: Told, move at: Vec<math.Vec3>, move tint: Vec<math.Vec3>, move tri: Vec<u32>) -> Piece { Piece { name: p.name.clone(), at: move at, tint: move tint, tri: move tri, rough: p.rough, made_of: p.made_of.clone() } }
+
+/// A measured spot of a path: where, and half how wide and how thick it is there.
+@derive(Copy)
+pub struct Spot { pub at: math.Vec3, pub wide: f32, pub thick: f32 }
+
+priv fn between(p: f32, q: f32, r: f32, s: f32, u: f32) -> f32 {
+    q + 0.5 * u * (r - p + u * (2.0 * p - 5.0 * q + 4.0 * r - s + u * (3.0 * (q - r) + s - p)))
+}
+
+/// A smooth curve through the spots (Catmull and Rom's).
+pub fn along(path: [Spot], t: f32) -> Spot {
+    let last = path.len() - 1
+    let x = std.f32.clamp(t, 0.0, 1.0) * last.to_f32()
+    let i = std.num.min(x.to_u64(), last - 1)
+    let u = x - i.to_f32()
+    let a = path[if i == 0 { 0 } else { i - 1 }]
+    let b = path[i]
+    let c = path[i + 1]
+    let d = path[std.num.min(i + 2, last)]
+    Spot {
+        at: v3(between(a.at.x, b.at.x, c.at.x, d.at.x, u), between(a.at.y, b.at.y, c.at.y, d.at.y, u), between(a.at.z, b.at.z, c.at.z, d.at.z, u))
+        wide: std.f32.max(between(a.wide, b.wide, c.wide, d.wide, u), 0.0002)
+        thick: std.f32.max(between(a.thick, b.thick, c.thick, d.thick, u), 0.0002)
+    }
+}
+
+/// The drawing, as light.
+pub fn light_at(p: image.Image, x: f32, y: f32) -> math.Vec3 {
+    let i = std.f32.clamp(x, 0.0, p.w.to_f32() - 1.0).to_u64()
+    let j = std.f32.clamp(y, 0.0, p.h.to_f32() - 1.0).to_u64()
+    let k = (j * p.w.to_u64() + i) * 4
+    v3(lit(p.pixels[k]), lit(p.pixels[k + 1]), lit(p.pixels[k + 2]))
+}
+priv fn lit(b: u8) -> f32 {
+    let x = b.to_f32() / 255.0
+    if x <= 0.04045 { x / 12.92 } else { std.f32.pow((x + 0.055) / 1.055, 2.4) }
+}
+
+/// Back and forth between 0 and 1, so that a patch repeats without a seam.
+pub fn fold(x: f32) -> f32 {
+    let y = std.f32.abs(x) % 2.0
+    if y > 1.0 { 2.0 - y } else { y }
+}
+
+/// The drawing and the words that say what lies where in it.
+pub struct Brush { pub p: Option<image.Image>, pub how: Paint }
+/// t along, a round, both 0 to 1.
+pub fn Brush.at(b: Brush, t: f32, a: f32) -> math.Vec3 {
+    let plain = three(b.how.colour)
+    if b.p is .Some(p) {
+        let k = b.how.box
+        let l = fold(t * b.how.along)
+        let part = 0.5 + (fold(a * b.how.round) - 0.5) * (1.0 - (1.0 - b.how.narrow) * l)
+        let (x, y) = (k[0] + k[2] * part, k[1] + k[3] * l)
+        let c = light_at(p, x, y)
+        // past the edge of the drawn piece lies the backdrop
+        return if c.z > 0.15 && c.z > c.x * 1.5 && c.z > c.y * 1.5 { plain } else { c }
+    }
+    plain
+}
+
+/// Drawings are pale beside a painted body: deeper darks and stronger hues, red most of all.
+pub fn vivid(c: math.Vec3, much: f32) -> math.Vec3 {
+    let l = c.x * 0.3 + c.y * 0.6 + c.z * 0.1
+    let red = shapes.ramp(1.75, 2.7, c.x / c.y.max(0.002))
+    let deep = std.f32.pow(l.max(0.0005) / 0.2, 0.28)
+    let q = math.Vec3.splat(l).add(c.sub(math.Vec3.splat(l)).scale(1.18 + 0.32 * red)).scale(deep)
+    c.lerp(v3(q.x * (1.0 + 0.18 * red), q.y * (1.0 - 0.12 * red), q.z), much).max(math.Vec3.splat(0.002)).min(math.Vec3.splat(0.93))
+}
+
+/// How much thicker a tube is at this spot.
+priv fn swollen(p: Told, t: f32, a: f32) -> f32 {
+    let r: f32 = 1.0
+    for w in p.waves { r += w[0] * std.f32.sin((w[1] * t + w[2] * a) * 2.0 * std.f32.PI) }
+    if p.rings.len() == 2 { r = r * (1.0 - p.rings[1] + p.rings[1] * std.f32.sqrt(std.f32.abs(std.f32.sin(t * p.rings[0] * std.f32.PI)))) }
+    if p.groove.len() == 2 {
+        // down its upper side, a quarter of the way round, and shallower towards the tip
+        let d = (a - 0.25) / p.groove[1]
+        r = r * (1.0 - p.groove[0] * (1.0 - t * 0.7) * std.f32.exp(-d * d))
+    }
+    r
+}
+
+pub fn tube(p: Told, path: [Spot], b: Brush, rows: u64, round: u64) -> Piece {
+    let at: Vec<math.Vec3> = []
+    let tint: Vec<math.Vec3> = []
+    let tri: Vec<u32> = []
+    let u = three(p.side)
+    for i in 0..rows + 1 {
+        let t = i.to_f32() / rows.to_f32()
+        let s = along(path, t)
+        let dir = along(path, t + 0.004).at.sub(along(path, t - 0.004).at).normalize_or_zero()
+        u = u.sub(dir.scale(u.dot(dir))).normalize_or_zero()
+        let v = dir.cross(u)
+        for j in 0..round {
+            let a = j.to_f32() / round.to_f32()
+            let (sn, cs) = std.f32.sin_cos(a * 2.0 * std.f32.PI)
+            // the ends close round
+            let end = std.f32.min(std.f32.min(t, 1.0 - t) * rows.to_f32() / 10.0, 1.0)
+            let r = swollen(p, t, a) * std.f32.sqrt(std.f32.max(1.0 - (1.0 - end) * (1.0 - end), 0.0004))
+            at.push(s.at.add(u.scale(s.wide * r * cs)).add(v.scale(s.thick * r * sn)))
+            tint.push(b.at(t, a))
+        }
+    }
+    let w = round.to_u32()
+    for i in 0..rows.to_u32() {
+        for j in 0..w {
+            let k = (j + 1) % w
+            for q in [i * w + j, (i + 1) * w + j, i * w + k, i * w + k, (i + 1) * w + j, (i + 1) * w + k] { tri.push(q) }
+        }
+    }
+    for j in 1..w - 1 {
+        for q in [0u32, j, j + 1] { tri.push(q) }
+        let e = rows.to_u32() * w
+        for q in [e, e + j + 1, e + j] { tri.push(q) }
+    }
+    let made = p.made(move at, move tint, move tri)
+    made.outward()
+    made
+}
+
+/// Lays another piece into this one.
+pub fn Piece.with(mut p: Piece, q: Piece) {
+    let from = p.at.len().to_u32()
+    for a in q.at { p.at.push(a) }
+    for c in q.tint { p.tint.push(c) }
+    for i in q.tri { p.tri.push(from + i) }
+}
+
+/// Turns every triangle over if the piece is inside out.
+pub fn Piece.outward(mut p: Piece) {
+    let sum: f32 = 0.0
+    for t in 0..p.tri.len() / 3 {
+        let a = p.at[p.tri[t * 3].to_u64()]
+        sum += a.dot(p.at[p.tri[t * 3 + 1].to_u64()].cross(p.at[p.tri[t * 3 + 2].to_u64()]))
+    }
+    if sum >= 0.0 { return }
+    for t in 0..p.tri.len() / 3 {
+        let b = p.tri[t * 3 + 1]
+        p.tri[t * 3 + 1] = p.tri[t * 3 + 2]
+        p.tri[t * 3 + 2] = b
+    }
+}

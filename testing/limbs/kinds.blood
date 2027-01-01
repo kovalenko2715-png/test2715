@@ -1,0 +1,119 @@
+/// Bodies to try it on. A kind is only numbers: where legs grow, how long their bones are, what it weighs.
+namespace limbs
+
+/// Joins what a creature is made of and stands it up.
+pub fn Beast.born(move b: Beast, at: math.Vec3, face: f32, ground: (f32, f32) -> f32) -> Beast { b.put(at, face, ground); b }
+
+/// Eight legs, or any other number from three on, spread round one body the way a spider's are.
+pub fn spider(many: u64) -> Beast {
+    let legs: Vec<Leg> = []
+    let pairs = many / 2
+    let odd = many % 2 == 1
+    for i in 0..many {
+        let side = if i % 2 == 0 { 1.0f32 } else { -1.0 }
+        // from 35 degrees off the nose to 35 off the tail; the last of an odd number is a hind leg in the middle
+        let u = if pairs > 1 { (i / 2).to_f32() / (pairs - 1).to_f32() } else { 0.17f32 }
+        let a = if odd && i == many - 1 { std.f32.PI } else { 0.62 + u * (if odd { 1.6f32 } else { 1.95 }) }
+        let (s, c) = std.f32.sin_cos(a)
+        let size = 1.0 + 0.12 * (2.0 * u - 1.0).abs()
+        legs.push(Leg { on: 0, hip: v(side * s * 0.27, -0.04, c * 0.36 + 0.08), rest: v(side * s * 1.45 * size, 0.0, c * 1.55 * size), bones: [0.22, 0.98 * size, 0.80 * size, 0.62 * size], folds: [-1.0, 1.9, 1.05], thick: [0.085, 0.10, 0.065, 0.045, 0.012], knee: math.Vec3.Y })
+    }
+    Beast { segments: [Segment { kilos: 140.0, half: v(0.34, 0.26, 0.62) }], legs: move legs, stand: 0.72, reach: 0.42, lift: 0.26, swing: 0.26, strong: 0.9, fastest: 4.2 * ((many.to_f32() + 1.5) / 9.0).min(1.0) }
+}
+/// A chain of segments, a pair of legs on each.
+pub fn centipede(many: u64) -> Beast {
+    let segments: Vec<Segment> = []
+    let legs: Vec<Leg> = []
+    for k in 0..many {
+        let u = k.to_f32() / std.num.max(many - 1, 1).to_f32()
+        let fat = 1.0 - 0.35 * u * u
+        segments.push(Segment { kilos: 26.0 * fat, half: v(0.24 * fat, 0.13 * fat, 0.23), pin: v(0.0, 0.0, 0.2), pin_before: v(0.0, 0.0, -0.2) })
+        for side in [1.0f32, -1.0] {
+            legs.push(Leg { on: k, hip: v(side * 0.2 * fat, -0.03, 0.0), rest: v(side * 0.74 * fat, 0.0, -0.10 * u), bones: [0.12, 0.42 * fat, 0.34 * fat, 0.24], folds: [-1.1, 2.5, 0.9], thick: [0.045, 0.05, 0.034, 0.022, 0.007], knee: math.Vec3.Y })
+        }
+    }
+    Beast { segments: move segments, legs: move legs, stand: 0.34, reach: 0.20, lift: 0.12, swing: 0.17, strong: 0.4, fastest: 2.8 }
+}
+/// Three tall legs under a small body: always about to fall.
+pub fn strider() -> Beast {
+    let legs: Vec<Leg> = []
+    for i in 0u64..3 {
+        let a = [0.95f32, -0.95, std.f32.PI][i]
+        let (s, c) = std.f32.sin_cos(a)
+        legs.push(Leg { on: 0, hip: v(s * 0.42, -0.1, c * 0.42), rest: v(s * 1.7, 0.0, c * 1.7), bones: [0.35, 2.3, 2.5], folds: [-1.5, 2.8], thick: [0.16, 0.17, 0.10, 0.05], knee: math.Vec3.Y })
+    }
+    Beast { segments: [Segment { kilos: 600.0, half: v(0.62, 0.45, 0.62) }], legs: move legs, stand: 3.0, reach: 0.85, lift: 0.6, swing: 0.42, strong: 1.3, fastest: 3.6 }
+}
+/// The five-headed hydra of library/creatures/hydra, by the places of its own bones. Its necks and tail are moves.Neck and weigh on it from outside.
+pub fn hydra() -> Beast {
+    let legs: Vec<Leg> = []
+    for (x, z, foot_x, foot_z, knee) in [(0.50f32, 0.81f32, 0.60f32, 0.77f32, -1.0f32), (-0.53, 0.73, -0.63, 0.69, -1.0), (0.49, -0.89, 0.60, -0.85, 1.0), (-0.52, -0.90, -0.63, -0.86, 1.0)] {
+        legs.push(Leg { on: 0, hip: v(x, 0.0, z), rest: v(foot_x, 0.0, foot_z), bones: [0.46, 0.45], folds: [2.7], thick: [0.3, 0.24, 0.2], knee: v(0.0, 0.0, knee), sole: 0.19 })
+    }
+    Beast { segments: [Segment { kilos: 5000.0, half: v(0.72, 0.62, 1.45) }], legs: move legs, stand: 0.98, reach: 0.30, lift: 0.16, swing: 0.36, strong: 1.1, fastest: 2.2 }
+}
+/// The hydra with a bat's wings, twenty metres from tip to tip. Five tonnes fly only in tales.
+pub fn dragon() -> Beast {
+    let b = hydra().with_wings(1, 1.0, 1.0)
+    b.airspeed = 11.0
+    b.hangs = 0.75
+    for w in mut b.wings { w.quick *= 1.6; w.hinge = v(w.side * 0.42, 0.42, 0.45); w.folds = v(0.30, 0.42, -0.86); w.shows = v(0.80, 0.55, 0.20) }
+    b
+}
+/// Somebody on two legs, by the joints of the studio's human skeleton: `tall` metres, `kilos` with all they carry. The segment is the trunk, its middle just under the chest.
+pub fn person(tall: f32, kilos: f32) -> Beast {
+    let u = tall / 1.95
+    let legs: Vec<Leg> = []
+    for side in [1.0f32, -1.0] { legs.push(Leg { on: 0, hip: v(side * 0.12, -0.23, 0.0).scale(u), rest: v(side * 0.15 * u, 0.0, 0.0), bones: [0.425 * u, 0.452 * u], folds: [2.7], thick: [0.10 * u, 0.07 * u, 0.05 * u], knee: v(0.0, 0.0, 1.0), sole: 0.09 * u, ball: 0.16 * u }) }
+    Beast { segments: [Segment { kilos, half: v(0.24, 0.42, 0.16).scale(u) }], legs: move legs, stand: 1.168 * u, reach: 0.34 * u, lift: 0.14 * u, swing: 0.30, strong: 2.2, fastest: 2.9 * u, hangs: 0.95, leans_in: 0.36 }
+}
+/// The angel knight of library/creatures/angel-knight, by the places of its own bones, with its two wings on its back.
+pub fn angel() -> Beast {
+    let b = person(1.95, 118.0).with_wings(1, 1.0, 1.0)
+    // its drawings gave it one shin a little longer than the other
+    b.legs[0].bones = [0.412, 0.440]
+    b.legs[0].sole = 0.119
+    b.legs[1].bones = [0.437, 0.468]
+    b.legs[1].sole = 0.066
+    for w in 0..b.wings.len() { b.wings[w].hinge = v(b.wings[w].side * 0.09, 0.27, -0.17); b.wings[w].folds = v(0.86, 0.06, -0.42); b.wings[w].shows = v(0.42, 0.10, -0.9) }
+    b
+}
+/// A machine of a centipede, the boss: heavy segments on legs of three long parts, as tall as `size` metres each. Its numbers are the shapes of library/creatures/hive-queen.
+pub fn queen(many: u64, size: f32) -> Beast {
+    let segments: Vec<Segment> = []
+    let legs: Vec<Leg> = []
+    for k in 0..many {
+        let fat = queen_fat(k, many)
+        let before = if k > 0 { queen_fat(k - 1, many) } else { fat }
+        segments.push(Segment { kilos: 900.0 * size * size * size * fat * fat, half: v(0.60 * fat, 0.46 * fat, 0.50 * fat).scale(size), pin: v(0.0, 0.0, QUEEN_STEP * 0.5 * fat * size), pin_before: v(0.0, 0.0, -QUEEN_STEP * 0.5 * before * size) })
+        for side in [1.0f32, -1.0] {
+            let long = QUEEN_LEG * fat * size
+            legs.push(Leg { on: k, hip: v(side * 0.58 * fat, -0.12 * fat, 0.0).scale(size), rest: v(side * 1.62 * fat, 0.0, -0.10).scale(size), bones: [long * 0.36, long * 0.26, long * 0.38], folds: [1.9, 0.9], thick: [0.14 * fat * size, 0.12 * fat * size, 0.10 * fat * size, 0.02 * size], knee: math.Vec3.Y })
+        }
+    }
+    Beast { segments: move segments, legs: move legs, stand: 1.02 * size, reach: 0.50 * size, lift: 0.36 * size, swing: 0.24 * size.sqrt(), strong: 0.35, fastest: 4.6 * size.sqrt() }
+}
+/// From middle to middle of two segments, and a leg from hip to tip, both for a segment one metre tall.
+pub const QUEEN_STEP: f32 = 0.92
+pub const QUEEN_LEG: f32 = 2.25
+/// How large segment k is beside the largest: full behind the head, thinner towards the tail.
+pub fn queen_fat(k: u64, many: u64) -> f32 { let u = k.to_f32() / std.num.max(many - 1, 1).to_f32(); 1.0 - 0.42 * u * u }
+
+/// Gives any creature wings: so many pairs along its first segment, big enough to carry it. `size` 1 is just comfortable.
+/// draws: 0 stiff as an insect's, 1 drawn in on the way up as a bird's.
+pub fn Beast.with_wings(move b: Beast, pairs: u64, size: f32, draws: f32) -> Beast {
+    let s = b.segments[0]
+    let many = std.num.max(pairs, 1).to_f32()
+    // the bigger, the slower they beat: about 2 a second for a wing of 2.7 metres
+    let span = size * 2.7 * std.f32.pow(b.kilos() / 140.0, 0.36) * std.f32.pow(2.0 / many, 0.25) * (1.07 - 0.07 * draws)
+    // a bird's wing pushes only on its way down, so it has to be bigger
+    span *= 1.0 + 0.12 * draws
+    let quick = (3.6 - 0.70 * draws) * (2.7 / span).sqrt()
+    for i in 0..pairs {
+        let u = if pairs > 1 { i.to_f32() / (pairs - 1).to_f32() } else { 0.5f32 }
+        for side in [1.0f32, -1.0] {
+            b.wings.push(Wing { on: 0, hinge: v(side * s.half.x * 0.45, s.half.y * 0.75, s.half.z * (0.45 - 0.9 * u)), side, span: span * (1.0 - 0.12 * u), chord: span * (if draws > 0.5 { 0.34f32 } else { 0.25 }), quick, lag: if pairs > 1 { 0.35 * u } else { 0.0 }, draws, slant: 1.1 * (1.0 - draws), sweep: if pairs > 1 { -0.30 + 0.60 * u } else { 0.0 } })
+        }
+    }
+    move b
+}

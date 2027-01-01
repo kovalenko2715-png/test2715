@@ -1,0 +1,131 @@
+/// wear on WEAR.json IN.glb OUT.glb       sews on what the file tells. What the figure wore already is taken off first, so it can be run again.
+/// wear try FIGURE.glb [WIND [MOVE]]             lets it play each of its moves with everything on, and says how far cloth and hair stretch, sink into the body or fly off. Ends with 2 if it is too much.
+///                                               After that one move into the next, and blows that knock him over. MOVE `falls`: only those.
+/// wear cost FIGURE.glb [MOVE]                    how many milliseconds of a picture everything loose on it takes, as a film has it and as a game does
+/// wear still FIGURE.glb MOVE SECONDS WIND OUT.glb [BLAST]       him at one moment of a move, everything on, as a plain model to look at. BLAST: something went off in front of him so many seconds before.
+///                                               MOVE blow-behind, blow-right, blow-front or blow-left: so many seconds after such a blow.
+/// WEAR.json lies beside brief.json, its pictures too:
+///   robe   a coat, open in front, from two drawings of it spread out flat, arms straight out (`flats` in the brief). front, back: the pictures.
+///          thread: how wide its meshes are, metres. floor: how far the hem ends above the ground. open: how far each front edge hangs from the middle at the chest, and at the hem.
+///          neck: half the width of the hole for the neck. sewn: how far down from the shoulders it is sewn on. collar: how high it stands, how far it leans out. lining: its colour as light. reach: how far from his middle the sleeves end, metres; 0 leaves them as long as they are drawn. sleeve: the same as a share of the way from shoulder to wrist, 1 ends at the wrist; it wins over reach.
+///   hair   many: how many locks. long: shortest and longest. wide: of a lock. wild: 0 hangs, 1 stands off the head on all sides. curl: how much each lock waves. colour, as light.
+///          front: how high on the skull the hairline is over the face, 0 the middle of the head, 1 its top. nape: the same behind, below 0.
+namespace wear
+
+pub struct Bad { pub why: str }
+
+@derive(std.Json)
+pub struct Robe { pub front: str, pub back: str, pub thread: f32 = 0.04, pub floor: f32 = 0.02, pub open: Vec<f32> = [0.06, 0.12], pub neck: f32 = 0.085, pub reach: f32 = 0.0, pub sleeve: f32 = 0.0, pub sewn: f32 = 0.12, pub collar: Vec<f32> = [0.0, 0.0], pub lining: Vec<f32> = [0.03, 0.006, 0.045], pub rough: f32 = 0.85 }
+@derive(std.Json)
+pub struct Hair { pub many: u64 = 240, pub long: Vec<f32> = [0.25, 0.5], pub wide: f32 = 0.03, pub wild: f32 = 0.0, pub curl: f32 = 0.3, pub colour: Vec<f32> = [0.7, 0.68, 0.64], pub front: f32 = 0.45, pub nape: f32 = -0.45 }
+@derive(std.Json)
+pub struct Told { pub robe: Option<Robe> = .None, pub hair: Option<Hair> = .None }
+
+pub fn v3(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+fn f32_of(b: [u8], at: u64) -> f32 { std.f32.from_bits(std.bytes.load_u32_le(b, at)) }
+fn spot(p: model.Part, i: u64) -> math.Vec3 { place(p.points, i) }
+fn place(points: Vec<u8>, i: u64) -> math.Vec3 { v3(f32_of(points, i * model.POINT), f32_of(points, i * model.POINT + 4), f32_of(points, i * model.POINT + 8)) }
+
+/// The same number for the same question, spread evenly from 0 to 1.
+fn chance(seed: u64) -> f32 {
+    let h = seed.wrapping_mul(0x9E3779B97F4A7C15)
+    h = (h ^ (h >> 29)).wrapping_mul(0xBF58476D1CE4E5B9)
+    ((h ^ (h >> 32)) & 0xFFFFFF).to_f32() / 16777216.0
+}
+
+/// Where a bone begins, in the pose of rest.
+fn joint(m: model.Model, name: str) -> math.Vec3 fails { Bad } {
+    let i = m.bone(name) ?? fail Bad { why: "it has no bone called $name: only figures on the human skeleton can be dressed" }
+    (m.bones[i].undo.try_inverse() ?? math.Mat4.IDENTITY).transform_point3(math.Vec3.ZERO)
+}
+
+/// Points on their way into a part.
+struct Sheet { points: Vec<u8>, order: Vec<u8>, hold: Vec<f32> }
+fn sheet() -> Sheet { Sheet { points: [], order: [], hold: [] } }
+fn Sheet.point(mut s: Sheet, at: math.Vec3, up: math.Vec3, u: f32, v: f32, bones: [u8; 4], shares: [u8; 4], hold: f32) -> u32 {
+    for x in [at.x, at.y, at.z, up.x, up.y, up.z, u, v] { s.points.push_u32_le(x.to_bits()) }
+    for b in bones { s.points.push(b) }
+    for b in shares { s.points.push(b) }
+    for _ in 0u64..16 { s.points.push(0) }
+    s.hold.push(hold)
+    (s.hold.len() - 1).to_u32()
+}
+fn Sheet.part(move s: Sheet, name: str, material: u64) -> model.Part {
+    let (low, high) = (math.Vec3.splat(1.0e30), math.Vec3.splat(-1.0e30))
+    for i in 0..s.hold.len() {
+        let p = v3(f32_of(s.points, i * model.POINT), f32_of(s.points, i * model.POINT + 4), f32_of(s.points, i * model.POINT + 8))
+        low = low.min(p)
+        high = high.max(p)
+    }
+    let count = s.order.len() / 4
+    model.Part { name: name.clone(), points: s.points.clone(), order: s.order.clone(), count, material, bends: true, on: .None, lies: math.Mat4.IDENTITY, low, high, hold: s.hold.clone() }
+}
+fn stuff(name: str, colour: Vec<f32>, rough: f32, picture: Option<u64>, cut: f32, thin: f32) -> model.Material {
+    model.Material { name: name.clone(), colour: [colour[0], colour[1], colour[2], 1.0], rough, metal: 0.0, picture, painted: [], normal: .None, bumps: 0.0, surface: .None, shuts: false, glow: [0.0, 0.0, 0.0], glow_picture: .None, skin: 0.0, thin, thin_colour: [colour[0], colour[1], colour[2]], cut }
+}
+
+/// Everything on, in the pose of rest.
+pub fn dressed(mut m: model.Model, t: Told, front: Option<image.Image>, back: Option<image.Image>) -> (Vec<str>, bool) fails { Bad, image.Error } {
+    let text: Vec<str> = []
+    let good = true
+    m.worn = []
+    if t.robe is .Some(r) {
+        let .Some(f) = front else { fail Bad { why: "the robe has no picture of its front" } }
+        let .Some(b) = back else { fail Bad { why: "the robe has no picture of its back" } }
+        text.push(robe(mut m, r, f, b)?)
+    }
+    if t.hair is .Some(h) { let (line, covered) = hair(mut m, h)?; text.push(line); good = covered }
+    (move text, good)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { command()? } catch {
+            Bad { why } => { std.sys.Stdio.eprintln(why); 1u8 },
+            moves.Bad { why } => { std.sys.Stdio.eprintln(why); 1u8 },
+            model.Bad { why } => { std.sys.Stdio.eprintln(why); 1u8 },
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("can't read or write $path"); 1u8 },
+            _ => { std.sys.Stdio.eprintln("a picture, WEAR.json or a number isn't as it should be"); 1u8 },
+        }
+    }
+}
+priv fn picture(file: str) -> image.Image needs { std.sys.Fs } fails { std.sys.IoError, image.Error } { image.decode(std.sys.Fs.read(file)?, image.Caps.default())? }
+priv fn command() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Bad, model.Bad, moves.Bad, std.sys.IoError, std.json.Bad, std.Malformed, image.Error } {
+    let a = std.os.args()
+    if a.len() >= 2 && a[0] == "try" {
+        let m = model.read(std.sys.Fs.read(a[1])?)?
+        let wind = if a.len() > 2 { std.num.parse_f64(a[2])?.to_f32() } else { 0.0f32 }
+        // whoever stands on the human skeleton is knocked over too
+        let human: Vec<u8> = if m.bone("upperarm_l") is .Some(_) { std.sys.Fs.read(moves.HUMAN_MOVES)? } else { [] }
+        let (text, good) = tried(m, wind, if a.len() > 3 { a[3] } else { "" }, human)?
+        std.sys.Stdio.write_out(std.bytes.of_str(text))?
+        return if good { 0u8 } else { 2u8 }
+    }
+    if a.len() >= 2 && a[0] == "cost" {
+        let m = model.read(std.sys.Fs.read(a[1])?)?
+        std.sys.Stdio.write_out(std.bytes.of_str(cost(m, if a.len() > 2 { a[2] } else { "Jog_Fwd_Loop" })))?
+        return 0
+    }
+    if a.len() >= 6 && a[0] == "still" {
+        let m = model.read(std.sys.Fs.read(a[1])?)?
+        if a[2].starts_with("blow-") {
+            let from = ["behind", "right", "front", "left"].find_index { s => a[2] == "blow-$s" } ?? fail Bad { why: "a blow comes from behind, right, front or left" }
+            std.sys.Fs.write(a[5], struck(m, std.sys.Fs.read(moves.HUMAN_MOVES)?, from, std.num.parse_f64(a[3])?.to_f32())?.write()?)?
+            return 0
+        }
+        let which = m.move_named(a[2]) ?? fail Bad { why: "it has no move called ${a[2]}" }
+        let blast = if a.len() > 6 { std.num.parse_f64(a[6])?.to_f32() } else { -1.0f32 }
+        std.sys.Fs.write(a[5], still(m, which, std.num.parse_f64(a[3])?.to_f32(), std.num.parse_f64(a[4])?.to_f32(), blast).write()?)?
+        return 0
+    }
+    if a.len() != 4 || a[0] != "on" { fail Bad { why: "wear on WEAR.json IN.glb OUT.glb, wear try FIGURE.glb [WIND], or wear still FIGURE.glb MOVE SECONDS WIND OUT.glb [BLAST]" } }
+    let t = std.json.decode<Told>(std.sys.Fs.read_text(a[1])?)?
+    let home = std.path.parent(a[1]) catch { _ => "." }
+    let m = model.read(std.sys.Fs.read(a[2])?)?
+    let (front, back) = (Option<image.Image>.None, Option<image.Image>.None)
+    if t.robe is .Some(r) { front = .Some(picture("$home/${r.front}")?); back = .Some(picture("$home/${r.back}")?) }
+    let (lines, good) = dressed(mut m, t, front, back)?
+    for line in lines { std.sys.Stdio.write_out(std.bytes.of_str("$line\n"))? }
+    std.sys.Fs.write(a[3], m.write()?)?
+    if good { 0u8 } else { 2u8 }
+}

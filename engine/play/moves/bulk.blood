@@ -1,0 +1,526 @@
+/// What keeps a body out of itself: hands out of the belly, guts out of the thigh, one arm out of the other.
+///
+/// Both sides come out of the skin, clothes and packs too. A `Shell` is what gets hit: how far the skin of one link stands off a line through it,
+/// in ROWS along that line and ROUND steps round it. A `Bead` is what hits: a ball inside an arm, a hand or a hose, as thick as it is there.
+/// `physics/bump` moves loose balls apart. Here the balls hang on joints, so a touch goes into the sums of `Body.tick` as a push that is taken at
+/// the END of the step, like the muscles: however hard it is, it can't blow up.
+namespace moves
+
+priv const ROWS: u64 = 12
+priv const ROUND: u64 = 20
+/// What is out of reach is looked at again when it could have come near, going twice as fast as now and RUSH metres a second more, but at least every NAP steps
+priv const RUSH: f32 = 2.0
+priv const NAP: u64 = 6
+/// A touch is felt from this far off, so that nothing is in before it is noticed
+priv const NEAR: f32 = 0.03
+/// A slice this many times as wide as it is thick gets two balls, and an arm's balls are this much bigger than the mean of its skin
+priv const FLAT: f32 = 1.3
+priv const SNUG: f32 = 1.2
+/// How hard a touch is, in newtons a metre, how much it swallows, and how much it drags, both in newtons for a metre a second
+priv const HARD: f32 = 40000.0
+priv const DULL: f32 = 60.0
+priv const DRAG: f32 = 6.0
+
+@derive(Copy)
+priv struct Shell {
+    bone: u64
+    /// the link it goes with; LIMBS for a leg, which `Stride` places
+    link: u64
+    /// the line through it: from the joint at rest to its middle, and the turn that lays y along it
+    mid: math.Vec3
+    lies: math.Quat
+    low: f32
+    high: f32
+    /// a ball round all of it
+    core: math.Vec3
+    big: f32
+    /// where its rows begin in the body's `skins`: ROUND steps for each of ROWS, then the furthest of each row
+    row: u64
+    at: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    turn: math.Quat = math.Quat.IDENTITY
+    speed: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    spin: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// its middle in the world, and the way from the world into it
+    seat: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    into: math.Quat = math.Quat.IDENTITY
+    heart: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// how fast its skin goes round it at most
+    swing: f32 = 0.0
+}
+
+priv fn Shell.sit(mut s: Shell, at: math.Vec3, turn: math.Quat) {
+    s.at = at
+    s.turn = turn
+    s.seat = at.add(turn.mul_vec3(s.mid))
+    s.into = turn.mul(s.lies).conjugate()
+}
+
+/// Which step round it, 0 to ROUND. An arc within half a degree is enough here, and much cheaper than a true one.
+priv fn round(z: f32, x: f32) -> f32 {
+    let (a, b) = (x.abs(), z.abs())
+    let t = a.min(b) / a.max(b).max(1.0e-9)
+    let arc = t * (0.97239 - 0.19195 * t * t)
+    if b > a { arc = 0.25 * std.f32.TAU - arc }
+    if x < 0.0 { arc = 0.5 * std.f32.TAU - arc }
+    if z < 0.0 { arc = std.f32.TAU - arc }
+    arc / std.f32.TAU * ROUND.to_f32()
+}
+
+@derive(Copy)
+priv struct Bead {
+    link: u64
+    /// from the joint, at rest
+    mid: math.Vec3
+    wide: f32
+    /// which arm it belongs to, from 1. One arm stops the other and pushes aside what dangles, which is 0
+    arm: u64
+    /// the step until which no other arm can reach it
+    nap: u64 = 0
+    at: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    speed: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// the shells it grows out of, one bit each: a shoulder sits in the chest, the root of a tongue in the head
+    in_: u64 = 0
+}
+
+@derive(Copy)
+priv struct Touch { link: u64, other: u64, from: math.Vec3, spot: math.Vec3, n: math.Vec3, start: math.Vec3, hard: f32, soft_: f32 }
+
+/// One corner of the skin: where it is at rest and the bone that holds most of it.
+priv fn corners(m: model.Model) -> Vec<(math.Vec3, u64)> {
+    let out: Vec<(math.Vec3, u64)> = []
+    for p in m.parts {
+        if !p.bends { continue }
+        for i in 0..p.points.len() / model.POINT {
+            let k = i * model.POINT
+            let best = 0u64
+            for e in 1u64..4 { if p.points[k + 36 + e] > p.points[k + 36 + best] { best = e } }
+            out.push((math.Vec3.new(real(p.points, k), real(p.points, k + 4), real(p.points, k + 8)), p.points[k + 32 + best].to_u64()))
+        }
+    }
+    out
+}
+
+/// A spot on one link held to a spot on another, as by a screw or a strap: a hose on its pack, a second hand on a hilt.
+@derive(Copy)
+priv struct Tie { link: u64, mid: math.Vec3, other: u64, spot: math.Vec3, hard: f32 }
+
+/// Holds `mid` on one link to `spot` on another, both from their joints and at rest. `hard` in newtons a metre: 4000 holds a hose.
+/// The first gives way at once and may be light; the second feels it a step later and has to be the heavier.
+pub fn Body.tie(mut b: Body, link: u64, mid: math.Vec3, other: u64, spot: math.Vec3, hard: f32) { b.ties.push(Tie { link, mid, other, spot, hard }) }
+
+/// Makes the body solid, at the size of its own skin. `arms`: the bones where each arm begins; `loose`: the first bones of what dangles.
+/// Everything else on the trunk gets a shell, and so do the thighs. Do it after `load` and before `put`.
+pub fn Body.solid(mut b: Body, m: model.Model, f: Frame, arms: [u64], loose: [u64]) {
+    b.shells = []
+    b.skins = []
+    b.beads = []
+    let skin = corners(m)
+    // whose skin it is
+    for n in 0..b.limbs.len() {
+        let l = b.limbs[n]
+        let arm = 0u64
+        for a in 0..arms.len() { if f.within(l.bone, arms[a]) { arm = a + 1 } }
+        let hangs = false
+        for a in loose { if f.within(l.bone, a) { hangs = true } }
+        let mine: Vec<math.Vec3> = [p.sub(f.at[l.bone]) for (p, bone) in skin if b.owner[bone] == n]
+        if mine.len() < 8 { continue }
+        if arm > 0 || hangs { b.string(n, mine, arm) } else { b.shell(l.bone, n, mine, math.Vec3.Y) }
+    }
+    for i in 0u64..2 {
+        let mine: Vec<math.Vec3> = [p.sub(f.at[f.thigh[i]]) for (p, bone) in skin if f.within(bone, f.thigh[i]) && !f.within(bone, f.shin[i])]
+        if mine.len() >= 8 { b.shell(f.thigh[i], LIMBS, mine, f.at[f.shin[i]].sub(f.at[f.thigh[i]]).normalize_or_zero()) }
+    }
+    for k in 0..b.shells.len() {
+        let s = b.shells[k]
+        s.sit(f.at[s.bone], math.Quat.IDENTITY)
+        b.shells[k] = s
+        let last = LIMBS
+        for bead in mut b.beads {
+            let l = b.limbs[bead.link]
+            let root = bead.link != last && l.up == s.link
+            last = bead.link
+            // what dangles hangs beside a thigh and never grows out of it, however the drawn pose has it
+            let sits = (s.link != LIMBS || bead.arm > 0) && s.meets(b.skins, f.at[l.bone].add(bead.mid), bead.wide, 0.0).0 > 0.4 * bead.wide
+            if root || sits { bead.in_ = bead.in_ | (1u64 << k.to_u32()) }
+        }
+    }
+    b.arms = [i for i in 0..b.beads.len() if b.beads[i].arm > 0]
+    b.naps = Vec.filled<u64>(b.beads.len() * b.shells.len(), 0)
+    b.clock = 0
+}
+
+/// Balls down one link.
+priv fn Body.string(mut b: Body, n: u64, mine: [math.Vec3], arm: u64) {
+    let way = b.limbs[n].long.normalize_or_zero()
+    let far = 0.0f32
+    let thick = 0.0f32
+    for p in mine {
+        let t = p.dot(way)
+        far = far.max(t)
+        thick += p.sub(way.scale(t)).length() / mine.len().to_f32()
+    }
+    let count = least((far / (1.5 * thick).max(0.01)).round().max(1.0).to_u64(), if arm > 0 { 5u64 } else { 1u64 })
+    for k in 0..count {
+        let (a, z) = (far * k.to_f32() / count.to_f32(), far * (k + 1).to_f32() / count.to_f32())
+        b.ball(n, [p for p in mine if p.dot(way) >= a && p.dot(way) <= z], way, arm)
+    }
+}
+
+/// One ball for a slice of a link, or two side by side where it is flat, as a hand is.
+priv fn Body.ball(mut b: Body, n: u64, slice: [math.Vec3], way: math.Vec3, arm: u64) {
+    if slice.len() < 4 { return }
+    let share = 1.0 / slice.len().to_f32()
+    let mid = math.Vec3.ZERO
+    for p in slice { mid = mid.add(p.scale(share)) }
+    let flat: Vec<math.Vec3> = [p.sub(mid).sub(way.scale(p.sub(mid).dot(way))) for p in slice]
+    if arm > 0 {
+        // the way it is widest
+        let side_ = way.cross(math.Vec3.new(0.31, 0.52, 0.79))
+        for _ in 0u64..12 {
+            let next = math.Vec3.ZERO
+            for d in flat { next = next.add(d.scale(d.dot(side_))) }
+            side_ = next.normalize_or_zero()
+        }
+        let (long, thin) = (0.0f32, 0.0f32)
+        for d in flat {
+            let x = d.dot(side_)
+            long += x * x * share
+            thin += (d.dot(d) - x * x) * share
+        }
+        if long > FLAT * FLAT * thin {
+            for half in [1.0f32, -1.0] {
+                let mine: Vec<math.Vec3> = [slice[i] for i in 0..slice.len() if flat[i].dot(side_) * half >= 0.0]
+                b.ball_of(n, mine, way, arm)
+            }
+            return
+        }
+    }
+    b.ball_of(n, slice, way, arm)
+}
+priv fn Body.ball_of(mut b: Body, n: u64, slice: [math.Vec3], way: math.Vec3, arm: u64) {
+    if slice.len() < 4 { return }
+    let share = 1.0 / slice.len().to_f32()
+    let mid = math.Vec3.ZERO
+    for p in slice { mid = mid.add(p.scale(share)) }
+    let wide = 0.0f32
+    for p in slice { let d = p.sub(mid); wide += d.sub(way.scale(d.dot(way))).length() * share }
+    // a mean leaves half the skin outside; fingertips and folds of an arm have to be in
+    b.beads.push(Bead { link: n, mid, wide: (if arm > 0 { SNUG * wide } else { wide }).max(0.008), arm })
+}
+
+priv fn Body.shell(mut b: Body, bone: u64, link: u64, mine: [math.Vec3], way: math.Vec3) {
+    let lies = math.Quat.from_rotation_arc(math.Vec3.Y, way)
+    let back = lies.conjugate()
+    let sum = math.Vec3.ZERO
+    for p in mine { sum = sum.add(p.scale(1.0 / mine.len().to_f32())) }
+    let (low, high) = (1.0e9f32, -1.0e9f32)
+    for p in mine { let y = back.mul_vec3(p.sub(sum)).y; low = low.min(y); high = high.max(y) }
+    let off = [0.0f32; 240]
+    for p in mine {
+        let q = back.mul_vec3(p.sub(sum))
+        let k = least(((q.y - low) / (high - low).max(0.001) * ROWS.to_f32()).to_u64(), ROWS - 1) * ROUND + round(q.z, q.x).max(0.0).to_u64() % ROUND
+        off[k] = off[k].max((q.x * q.x + q.z * q.z).sqrt())
+    }
+    // where no corner fell, what stands beside it
+    for _ in 0u64..ROUND {
+        let was = off
+        for r in 0..ROWS { for c in 0..ROUND {
+            if was[r * ROUND + c] > 0.0 { continue }
+            let (all, some) = (0.0f32, 0.0f32)
+            for v in [was[r * ROUND + (c + 1) % ROUND], was[r * ROUND + (c + ROUND - 1) % ROUND], if r > 0 { was[(r - 1) * ROUND + c] } else { 0.0 }, if r + 1 < ROWS { was[(r + 1) * ROUND + c] } else { 0.0 }] { if v > 0.0 { all += v; some += 1.0 } }
+            if some > 0.0 { off[r * ROUND + c] = all / some }
+        } }
+    }
+    let most = [0.0f32; 12]
+    for r in 0..ROWS { for c in 0..ROUND { most[r] = most[r].max(off[r * ROUND + c]) } }
+    let core = sum.add(lies.mul_vec3(math.Vec3.Y.scale((low + high) * 0.5)))
+    let big = 0.0f32
+    for p in mine { big = big.max(p.distance(core)) }
+    b.shells.push(Shell { bone, link, mid: sum, lies, low, high, core, big, row: b.skins.len() })
+    for v in off { b.skins.push(v) }
+    for v in most { b.skins.push(v) }
+}
+
+/// How deep a ball is in it, less than 0 if it is outside, and the way out. Further off than `near` it is only roughly how far.
+priv fn Shell.meets(s: view Shell, skins: [f32], p: math.Vec3, wide: f32, near: f32) -> (f32, math.Vec3) {
+    let l = s.into.mul_vec3(p.sub(s.seat))
+    let reach = wide + near
+    let over = (l.y - s.high).max(s.low - l.y)
+    if over > reach { return (wide - over, math.Vec3.ZERO) }
+    let step = (s.high - s.low) / ROWS.to_f32()
+    let y = ((l.y - s.low) / step - 0.5).max(0.0).min(ROWS.to_f32() - 1.001)
+    // past the fattest spot at this height: the angle is dear, so ask that first
+    let rad = (l.x * l.x + l.z * l.z).sqrt()
+    let fat = skins[s.row + ROWS * ROUND + y.to_u64()].max(skins[s.row + ROWS * ROUND + y.to_u64() + 1])
+    if rad > fat + 1.5 * reach { return (wide - 0.6 * (rad - fat), math.Vec3.ZERO) }
+    let a = round(l.z, l.x) - 0.5
+    if a < 0.0 { a += ROUND.to_f32() }
+    let (r, c) = (y.to_u64(), least(a.to_u64(), ROUND - 1))
+    let (u, v) = (y - r.to_f32(), a - c.to_f32())
+    let d = (c + 1) % ROUND
+    let k = s.row + r * ROUND
+    let (p00, p01, p10, p11) = (skins[k + c], skins[k + d], skins[k + ROUND + c], skins[k + ROUND + d])
+    let skin = mix(mix(p00, p01, v), mix(p10, p11, v), u)
+    let out = if rad > 1.0e-5 { math.Vec3.new(l.x / rad, 0.0, l.z / rad) } else { math.Vec3.X }
+    let past = (l.y - s.high).max(0.0) - (s.low - l.y).max(0.0)
+    if past != 0.0 {
+        // over the end of it: the nearest spot of its lid
+        let side = (rad - skin).max(0.0)
+        let far = (side * side + past * past).sqrt()
+        return (wide - far, s.into.conjugate().mul_vec3(out.scale(side / far).add(math.Vec3.Y.scale(past / far))))
+    }
+    let climbs = ((mix(p10, p11, v) - mix(p00, p01, v)) / step).max(-2.0).min(2.0)
+    let turns = ((mix(p01, p11, u) - mix(p00, p10, u)) * ROUND.to_f32() / std.f32.TAU / skin.max(0.02)).max(-1.5).min(1.5)
+    let n = out.sub(math.Vec3.Y.scale(climbs)).sub(math.Vec3.new(-out.z, 0.0, out.x).scale(turns))
+    let steep = 1.0 / n.length()
+    let deep = (skin - rad) * steep + wide
+    if deep < -near { return (deep, math.Vec3.ZERO) }
+    (deep, s.into.conjugate().mul_vec3(n.scale(steep)))
+}
+
+/// Where a leg is now, for the shell of its thigh.
+pub fn Body.leg(mut b: Body, bone: u64, at: math.Vec3, turn: math.Quat, dt: f32) {
+    for s in mut b.shells {
+        if s.link != LIMBS || s.bone != bone { continue }
+        if s.big > 0.0 && s.at.distance(at) < 0.3 {
+            s.speed = at.sub(s.at).scale(1.0 / dt)
+            s.spin = spun(turn.mul(s.turn.conjugate())).scale(1.0 / dt)
+        }
+        s.sit(at, turn)
+    }
+}
+
+priv fn nap(gap: f32, fast: f32, dt: f32) -> u64 { least((gap.max(0.0) / (dt * (2.0 * fast + RUSH))).to_u64(), NAP) }
+
+/// Finds what touches, and adds it to the sums of the links: a push now, and how much it gives way as the link speeds up.
+pub fn Body.meet(mut b: Body, dt: f32) {
+    b.touches.clear()
+    for i in 0..b.ties.len() {
+        let t = b.ties[i]
+        let (at, speed) = b.spot(t.link, t.mid)
+        let (goal, goes) = b.spot(t.other, t.spot)
+        let c = t.hard * 0.01 + dt * t.hard
+        let slides = speed.sub(goes)
+        b.press(t.link, t.other, at, goal, math.Vec3.Y, goal.sub(at).scale(t.hard).sub(slides.scale(c)), dt * c, dt * c)
+    }
+    if b.beads.is_empty() { return }
+    for s in mut b.shells {
+        if s.link != LIMBS {
+            let l: view Limb = b.limbs[s.link]
+            s.sit(l.at, l.turn)
+            s.speed = l.speed
+            s.spin = l.spin
+        }
+        s.heart = s.at.add(s.turn.mul_vec3(s.core))
+        s.swing = s.spin.length() * (s.big + s.core.length())
+    }
+    // the widest of the arms' beads
+    let widest = 0.0f32
+    for bead in mut b.beads {
+        let l: view Limb = b.limbs[bead.link]
+        let r = l.turn.mul_vec3(bead.mid)
+        bead.at = l.at.add(r)
+        bead.speed = l.speed.add(l.spin.cross(r))
+        if bead.arm > 0 { widest = widest.max(bead.wide) }
+    }
+    let many = b.shells.len()
+    b.clock = b.clock + 1
+    let clock = b.clock
+    let row = 0u64
+    for i in 0..b.beads.len() {
+        let bead = b.beads[i]
+        for k in 0..many {
+            // most things are nowhere near each other, and can't be for a while
+            if b.naps[row + k] > clock { continue }
+            if (bead.in_ >> k.to_u32()) & 1 == 1 {
+                b.naps[row + k] = clock + 1000000
+                continue
+            }
+            let s: view Shell = b.shells[k]
+            let gap = bead.at.distance(s.heart) - s.big - bead.wide
+            // close by, the skin may come to meet it sideways: trust only half of what lies between
+            let (deep, n) = if gap > NEAR { (-gap, math.Vec3.ZERO) } else { s.meets(b.skins, bead.at, bead.wide, NEAR) }
+            if deep < -NEAR {
+                b.naps[row + k] = clock + nap(if gap > NEAR { gap } else { -0.5 * deep }, bead.speed.distance(s.speed) + s.swing, dt)
+                continue
+            }
+            let from = bead.at.sub(n.scale(bead.wide))
+            let still = s.speed.add(s.spin.cross(from.sub(s.at)))
+            b.touch(bead.link, if s.link == LIMBS { 0u64 } else { s.link }, bead.at, from, n, deep, bead.speed.sub(still), dt)
+        }
+        row += many
+        // one arm against the other, and what dangles against both: it gives way
+        if bead.nap > clock { continue }
+        let (closest, fastest) = (1.0e9f32, 0.0f32)
+        for k in b.arms {
+            let a: view Bead = b.beads[k]
+            if a.arm == bead.arm || bead.arm > 0 && k > i { continue }
+            let d = bead.at.sub(a.at)
+            let far = d.dot(d)
+            closest = closest.min(far)
+            fastest = fastest.max(bead.speed.sub(a.speed).dot(bead.speed.sub(a.speed)))
+            let reach = a.wide + bead.wide
+            if far > (reach + NEAR) * (reach + NEAR) { continue }
+            let long = far.sqrt()
+            let n = if long > 1.0e-5 { d.scale(1.0 / long) } else { math.Vec3.Z }
+            b.touch(bead.link, a.link, bead.at, bead.at.sub(n.scale(bead.wide)), n, reach - long, bead.speed.sub(a.speed), dt)
+        }
+        b.beads[i].nap = clock + nap(closest.sqrt() - bead.wide - widest - NEAR, fastest.sqrt(), dt)
+    }
+}
+
+priv fn Body.touch(mut b: Body, link: u64, other: u64, at: math.Vec3, spot: math.Vec3, n: math.Vec3, deep: f32, slides: math.Vec3, dt: f32) {
+    let l: view Limb = b.limbs[link]
+    // softer for what is light: nothing here has to stop more than its own weight
+    let share = (l.below * 2.0).min(1.0)
+    let k = HARD * share
+    let c = (if deep > 0.0 { DULL * share } else { 0.0 }) + dt * k
+    let into = slides.dot(n)
+    let push = k * deep - c * into
+    if push <= 0.0 { return }
+    let drag = if deep > 0.0 { DRAG * share } else { 0.0f32 }
+    b.press(link, other, at, spot, n, n.scale(push).sub(slides.sub(n.scale(into)).scale(drag)), dt * c, dt * drag)
+}
+
+/// Pushes a link, and lets the push give way as the link speeds up: `hard` along `n`, `soft_` across it.
+priv fn Body.press(mut b: Body, link: u64, other: u64, at: math.Vec3, spot: math.Vec3, n: math.Vec3, push: math.Vec3, hard: f32, soft_: f32) {
+    let l: view Limb = b.limbs[link]
+    let r = at.sub(l.at)
+    let bends = l.spin.cross(l.spin.cross(r)).sub(math.Vec3.Y.scale(PULL))
+    let along_ = bends.dot(n)
+    let start = push.sub(n.scale(hard * along_)).sub(bends.sub(n.scale(along_)).scale(soft_))
+    let g = plus(along(n, hard - soft_), even(soft_))
+    let rr = skew(r)
+    let h = rr.mul(g)
+    let (m, hh, j, bf, bt) = (plus(l.m, g), plus(l.h, h), less(l.j, h.mul(rr)), l.bf.sub(start), l.bt.sub(r.cross(start)))
+    b.limbs[link].m = m
+    b.limbs[link].h = hh
+    b.limbs[link].j = j
+    b.limbs[link].bf = bf
+    b.limbs[link].bt = bt
+    b.touches.push(Touch { link, other, from: r, spot, n, start, hard, soft_ })
+}
+
+/// What was hit feels it in the next step: the same push, the other way.
+pub fn Body.answer(mut b: Body) {
+    for i in 0..b.touches.len() {
+        let t = b.touches[i]
+        let l: view Limb = b.limbs[t.link]
+        let a = l.acc.add(l.ang.cross(t.from))
+        let across = a.sub(t.n.scale(a.dot(t.n)))
+        b.push(t.other, t.start.sub(t.n.scale(t.hard * a.dot(t.n))).sub(across.scale(t.soft_)).neg(), t.spot)
+    }
+}
+
+/// For a blade, a bag or somebody else: how deep a ball at `at` is in this body, the way out of it, and the link to push with `Body.push`.
+/// Less than 0 is how far off it is, roughly. A leg counts as the hips, which carry it. Good after a `tick` of a body made `solid`.
+pub fn Body.feel(b: Body, at: math.Vec3, wide: f32) -> (f32, math.Vec3, u64) {
+    let best = (-1.0e9f32, math.Vec3.Y, 0u64)
+    for s in b.shells {
+        let gap = at.distance(s.heart) - s.big - wide
+        if gap > 0.0 && -gap <= best.0 { continue }
+        let (deep, n) = s.meets(b.skins, at, wide, 0.0)
+        if deep > best.0 { best = (deep, n, if s.link == LIMBS { 0u64 } else { s.link }) }
+    }
+    for a in b.beads {
+        let d = at.sub(a.at)
+        let long = d.length()
+        if a.wide + wide - long > best.0 { best = (a.wide + wide - long, d.scale(1.0 / long.max(1.0e-6)), a.link) }
+    }
+    best
+}
+
+/// The same for every link that the ball touches: how deep, the way out of it, and the link. For a bag or a wall that a hand and a chest hit at once.
+pub fn Body.feels(b: Body, at: math.Vec3, wide: f32) -> Vec<(f32, math.Vec3, u64)> {
+    let out: Vec<(f32, math.Vec3, u64)> = []
+    for s in b.shells {
+        if at.distance(s.heart) - s.big - wide > 0.0 { continue }
+        let (deep, n) = s.meets(b.skins, at, wide, 0.0)
+        if deep > 0.0 { deepest(mut out, deep, n, if s.link == LIMBS { 0u64 } else { s.link }) }
+    }
+    for a in b.beads {
+        let d = at.sub(a.at)
+        let long = d.length()
+        if a.wide + wide > long { deepest(mut out, a.wide + wide - long, d.scale(1.0 / long.max(1.0e-6)), a.link) }
+    }
+    out
+}
+priv fn deepest(mut out: Vec<(f32, math.Vec3, u64)>, deep: f32, n: math.Vec3, link: u64) {
+    for i in 0..out.len() {
+        if out[i].2 != link { continue }
+        if deep > out[i].0 { out[i] = (deep, n, link) }
+        return
+    }
+    out.push((deep, n, link))
+}
+
+/// How deep the deepest ball is in the trunk, the head or a thigh now, in metres. 0: nothing goes through anything.
+pub fn Body.inside(b: Body) -> f32 {
+    let worst = 0.0f32
+    for bead in b.beads {
+        let (at, _) = b.spot(bead.link, bead.mid)
+        for k in 0..b.shells.len() {
+            if (bead.in_ >> k.to_u32()) & 1 == 1 { continue }
+            worst = worst.max(b.shells[k].meets(b.skins, at, bead.wide, 0.0).0)
+        }
+    }
+    worst
+}
+
+/// A corner of an arm's skin: from its bone's joint at rest, and where it is in the pose looked at.
+@derive(Copy)
+priv struct Prick { bone: u64, arm: u64, from: math.Vec3, at: math.Vec3 }
+
+/// Forearms and hands corner by corner, thinned to about `most` for each arm. What the balls only roughly are: good for work that has time.
+pub fn Body.pricks(b: Body, m: model.Model, f: Frame, most: u64) -> Vec<Prick> {
+    let out: Vec<Prick> = []
+    for arm in 0u64..2 {
+        let mine: Vec<Prick> = [Prick { bone, arm: arm + 1, from: p.sub(f.at[bone]), at: p } for (p, bone) in corners(m) if f.within(bone, f.fore[arm])]
+        let step = mine.len() / most + 1
+        for i in 0..mine.len() { if i % step == 0 { out.push(mine[i]) } }
+    }
+    out
+}
+
+/// Puts the surfaces and an arm's skin where a drawn pose has them, for a body that isn't moved by weight.
+pub fn Body.lay(mut b: Body, f: Frame, now: Vec<model.Stand>, mut skin: Vec<Prick>) {
+    for s in mut b.shells {
+        let j = f.joint(now, s.bone)
+        s.sit(j.at, j.turn.mul(f.turn[s.bone].conjugate()))
+    }
+    let last = NO_BONE
+    let j = model.Stand {}
+    for a in mut skin {
+        if a.bone != last {
+            last = a.bone
+            j = f.joint(now, last)
+            j.turn = j.turn.mul(f.turn[last].conjugate())
+        }
+        a.at = j.at.add(j.turn.mul_vec3(a.from))
+    }
+}
+priv const NO_BONE: u64 = 1000000
+/// How deep a spot is in trunk, head or thighs, after `lay`; 0 outside.
+pub fn Body.sinks(b: Body, at: math.Vec3) -> f32 {
+    let deep = 0.0f32
+    for s in b.shells { deep = deep.max(s.meets(b.skins, at, 0.0, 0.0).0) }
+    deep
+}
+
+/// How deep arm `arm`, from 1, is in trunk, head or thighs when it is turned by `q` about its shoulder, and the further turn that takes its deepest corner out.
+pub fn Body.pressed(b: Body, skin: [Prick], arm: u64, shoulder: math.Vec3, q: math.Quat) -> (f32, math.Vec3) {
+    let best = (0.0f32, math.Vec3.ZERO)
+    for a in skin {
+        if a.arm != arm { continue }
+        let r = q.mul_vec3(a.at.sub(shoulder))
+        for s in b.shells {
+            let (deep, n) = s.meets(b.skins, shoulder.add(r), 0.0, 0.0)
+            if deep <= best.0 { continue }
+            let axis = r.cross(n)
+            // no more than a few degrees at a time, and nothing for what a shoulder can't move
+            let push = axis.scale(deep / axis.dot(axis).max(0.01))
+            best = (deep, push.scale(0.15 / push.length().max(0.15)))
+        }
+    }
+    best
+}

@@ -1,0 +1,236 @@
+/// Long hair: ribbons of painted strands that grow from the skull. How they lie here is how they want to lie: at the root they are held, towards the tip less and less.
+namespace wear
+
+priv const STEPS: u64 = 11
+/// How much of the skin above the hairline may show, seen from the front, the sides or the back.
+priv const BALD: f32 = 0.05
+/// How much of the eyes it may hide, seen from the front, while nothing blows.
+priv const BLIND: f32 = 0.15
+
+/// Grows it as WEAR.json asks. Where skin shows, it takes more and wider locks; where it hangs in the eyes, it begins a little higher: up to eight tries.
+fn hair(mut m: model.Model, h: Hair) -> (str, bool) fails { Bad, image.Error } {
+    let bald = m.clone()
+    let now = Hair { many: h.many, long: h.long.clone(), wide: h.wide, wild: h.wild, curl: h.curl, colour: h.colour.clone(), front: h.front, nape: h.nape }
+    let tries = 1u64
+    loop {
+        let (line, worst, blind) = grown(mut m, now)?
+        if tries > 1 { line = "$line; after $tries tries, ${now.wide} wide, from ${now.front} up" }
+        if worst <= BALD && blind <= BLIND { return (move line, true) }
+        if tries == 8 { return ("$line   NOT GOOD: ${if worst > BALD { "a bald strip" } else { "hair in the eyes" }}", false) }
+        tries += 1
+        if worst > BALD { now.wide = now.wide * 1.08; now.many = now.many + now.many / 20 }
+        if blind > BLIND { now.front = (now.front + 0.03).min(0.7) }
+        m = bald.clone()
+    }
+}
+
+/// What it did, in words, how much skin shows and how much of the eyes it hides.
+priv fn grown(mut m: model.Model, h: Hair) -> (str, f32, f32) fails { Bad, image.Error } {
+    let head = m.bone("Head") ?? fail Bad { why: "it has no bone called Head" }
+    // the skull: what hangs on the head bone alone
+    let (at, ups): (Vec<math.Vec3>, Vec<math.Vec3>) = ([], [])
+    for p in m.parts {
+        if !p.bends || p.name.starts_with("eye") { continue }
+        for i in 0..p.points.len() / model.POINT {
+            let o = i * model.POINT
+            for k in 0u64..4 { if p.points[o + 32 + k].to_u64() == head && p.points[o + 36 + k] > 200 { at.push(spot(p, i)); ups.push(v3(f32_of(p.points, o + 12), f32_of(p.points, o + 16), f32_of(p.points, o + 20))) } }
+        }
+    }
+    if at.len() < 100 { fail Bad { why: "the head has too few points to grow hair on" } }
+    let top = 0.0f32
+    for q in at { top = top.max(q.y) }
+    // its middle and its size, from the upper half: noses and beards don't count
+    let neck = joint(m, "Head")?
+    let (low, high) = (math.Vec3.splat(1.0e9), math.Vec3.splat(-1.0e9))
+    for q in at { if q.y > neck.y + (top - neck.y) * 0.6 { low = low.min(q); high = high.max(q) } }
+    let size = (top - neck.y) * 0.5
+    let mid = v3((low.x + high.x) * 0.5, top - size * 0.95, (low.z + high.z) * 0.5)
+    // Hair grows all over the skin, not only where the mesh has a point: a smooth forehead has few, and stayed bald. So each stretch of skin gets spots by its size.
+    let (at, ups) = spread_out(m, head)
+    let roots: Vec<u64> = []
+    let edge: Vec<u64> = []
+    let under: Vec<(math.Vec3, math.Vec3)> = []
+    for i in 0..at.len() {
+        let d = at[i].sub(mid).normalize_or_zero()
+        // the line of the hair falls from the forehead over the ears to the nape
+        let line = h.nape + (h.front - h.nape) * ((d.z + 0.75) / 1.35).max(0.0).min(1.0)
+        // outwards only: not in the folds of an ear. A furrowed brow has no ear, so there more of it counts
+        if d.y > line && ups[i].dot(d) > (if d.z > 0.45 { 0.2 } else { 0.55 }) { roots.push(i); if d.y > line + 0.1 { under.push((at[i], ups[i])) }; if d.y < line + 0.16 && d.z > -0.3 { edge.push(i) } }
+    }
+    if roots.is_empty() { fail Bad { why: "no spot of the skull lies above the line of the hair" } }
+    // evenly over the skull: of some spots drawn by lot, the one farthest from all the others
+    // Every fifth grows along the hairline over face and temples: there nothing in front of it hides the skin.
+    let took: Vec<u64> = []
+    for k in 0..h.many {
+        let from: view Vec<u64> = if k % 5 == 4 && !edge.is_empty() { edge } else { roots }
+        let (best, most) = (from[0], -1.0f32)
+        for c in 0u64..10 {
+            let i = from[(chance(k * 31 + c) * from.len().to_f32()).to_u64() % from.len()]
+            let near = 1.0e9f32
+            for q in took { near = near.min(at[q].distance_sq(at[i])) }
+            if near > most { most = near; best = i }
+        }
+        took.push(best)
+    }
+    let w = sheet()
+    let share: [u8; 4] = [255, 0, 0, 0]
+    let bone: [u8; 4] = [head.to_u8(), 0, 0, 0]
+    for k in 0..took.len() {
+        let i = took[k]
+        let d = at[i].sub(mid).normalize_or_zero()
+        let long = h.long[0] + (h.long[1] - h.long[0]) * chance(k * 17 + 3)
+        let step = long / (STEPS - 1).to_f32()
+        let any = v3(chance(k * 17 + 4) - 0.5, chance(k * 17 + 5) - 0.5, chance(k * 17 + 6) - 0.5)
+        let stands = d.scale(0.9).add(v3(0.0, 0.25, -0.12)).add(any.scale(0.9)).normalize_or_zero()
+        let falls = d.scale(0.45).add(v3(0.0, -0.75, -0.25)).add(any.scale(0.25)).normalize_or_zero()
+        // over the face it is combed out of the eyes: up and back where it stands, over the skull and to the sides where it hangs
+        let face = ((d.z + 0.1) / 0.5).max(0.0).min(1.0)
+        stands = stands.lerp(v3(d.x * 0.8, 1.0, -0.45).add(any.scale(0.6)).normalize_or_zero(), face)
+        falls = falls.lerp(v3((d.x * 1.6).max(-0.8).min(0.8), 0.45 - 0.9 * d.x.abs(), -0.8).add(any.scale(0.2)).normalize_or_zero(), face)
+        let way = d.scale(1.0 - 0.5 * face).add(stands.scale(0.3 + 0.7 * face)).normalize_or_zero()
+        let wants = falls.lerp(stands, h.wild).normalize_or_zero()
+        // each lock waves in a plane of its own
+        let side = way.cross(any.add(v3(0.01, 0.0, 0.0))).normalize_or_zero()
+        // over the face it lies flat, broad side out: on its edge it would hide nothing
+        if face > 0.0 { let flat = way.cross(d).normalize_or_zero(); side = side.lerp(if flat.dot(side) < 0.0 { flat.neg() } else { flat }, face).normalize_or_zero() }
+        let (turns, begins) = (5.0 + 6.0 * chance(k * 17 + 7), std.f32.TAU * chance(k * 17 + 8))
+        let p = at[i].sub(ups[i].scale(0.004))
+        let u0 = (k % 4).to_f32() * 0.25
+        let half = h.wide * 0.5 * (0.7 + 0.6 * chance(k * 17 + 9))
+        let first = w.hold.len().to_u32()
+        for j in 0..STEPS {
+            let t = j.to_f32() / (STEPS - 1).to_f32()
+            // narrow where it leaves the skin, and at its tip
+            let wide = half * (0.55 + 1.1 * t - 0.75 * t * t)
+            let hold = if j < 2 { 1.0f32 } else { (0.02 + 0.10 * h.wild) * (1.0 + 2.0 * face) * (1.0 - t) * (1.0 - t) + 0.012 * h.wild }
+            // light falls on it as on the whole head of hair, not as on a ribbon
+            let up = p.sub(mid).normalize_or_zero()
+            let _ = w.point(p.sub(side.scale(wide)), up, u0 + 0.005, t, bone, share, hold)
+            let _ = w.point(p.add(side.scale(wide)), up, u0 + 0.245, t, bone, share, hold)
+            way = way.lerp(wants, 0.35).add(side.cross(wants).scale(h.curl * (0.4 + t) * (begins + t * turns).sin())).normalize_or_zero()
+            // not through the skull
+            let to = p.add(way.scale(step))
+            let off = to.sub(mid)
+            let round = at[i].distance(mid) * 1.04
+            if off.length() < round { to = mid.add(off.normalize_or_zero().scale(round)); way = to.sub(p).normalize_or_zero() }
+            p = to
+        }
+        for j in 0u32..(STEPS - 1).to_u32() { for q in [0u32, 1, 3, 0, 3, 2] { w.order.push_u32_le(first + j * 2 + q) } }
+    }
+    m.pictures.push(image.png_encode(strands())?)
+    m.materials.push(stuff("hair", h.colour, 0.6, .Some(m.pictures.len() - 1), 0.35, 0.35))
+    let count = w.hold.len()
+    m.worn.push(w.part("hair-long", m.materials.len() - 1))
+    let hangs = settled(m)
+    let (worst, side) = (0.0f32, "")
+    for (name, way) in [("front", v3(0.0, 0.0, 1.0)), ("left", v3(1.0, 0.0, 0.0)), ("right", v3(-1.0, 0.0, 0.0)), ("back", v3(0.0, 0.0, -1.0))] {
+        let shows = bare(under, hangs, way, 2)
+        if shows > worst || side == "" { worst = shows; side = name.clone() }
+    }
+    let eyes: Vec<(math.Vec3, math.Vec3)> = []
+    for p in m.parts { if p.name.starts_with("eye") { for i in 0..p.points.len() / model.POINT { eyes.push((spot(p, i), v3(f32_of(p.points, i * model.POINT + 12), f32_of(p.points, i * model.POINT + 16), f32_of(p.points, i * model.POINT + 20)))) } } }
+    let blind = 1.0 - bare(eyes, hangs, v3(0.0, 0.0, 1.0), 1)
+    if eyes.is_empty() { blind = 0.0 }
+    ("hair: ${took.len()} locks, $count points; ${(worst * 100.0).round()} % of the skin under it shows from the $side, ${(blind * 100.0).round()} % of the eyes is hidden", worst, blind)
+}
+
+/// Spots spread evenly over the skin of one bone, about one to four square millimetres, and which way the skin faces there.
+priv fn spread_out(m: model.Model, bone: u64) -> (Vec<math.Vec3>, Vec<math.Vec3>) {
+    let (at, ups): (Vec<math.Vec3>, Vec<math.Vec3>) = ([], [])
+    let (left, n) = (0.0f32, 0u64)
+    for p in m.parts {
+        if !p.bends || p.name.starts_with("eye") { continue }
+        for t in 0..p.count / 3 {
+            let c = [std.bytes.load_u32_le(p.order, t * 12).to_u64(), std.bytes.load_u32_le(p.order, t * 12 + 4).to_u64(), std.bytes.load_u32_le(p.order, t * 12 + 8).to_u64()]
+            let own = true
+            for i in c { let much = 0u32; for k in 0u64..4 { if p.points[i * model.POINT + 32 + k].to_u64() == bone { much += p.points[i * model.POINT + 36 + k].to_u32() } }; if much <= 200 { own = false } }
+            if !own { continue }
+            let (x, y, z) = (spot(p, c[0]), spot(p, c[1]), spot(p, c[2]))
+            let up = y.sub(x).cross(z.sub(x))
+            left += up.length() * 0.5 / 4.0e-6
+            while left >= 1.0 {
+                left -= 1.0
+                n += 1
+                let (u, v) = (chance(n * 7 + 500001), chance(n * 7 + 500002))
+                if u + v > 1.0 { u = 1.0 - u; v = 1.0 - v }
+                at.push(x.add(y.sub(x).scale(u)).add(z.sub(x).scale(v)))
+                ups.push(up.normalize_or_zero())
+            }
+        }
+    }
+    (at, ups)
+}
+
+/// The hair as it lies once it has hung for two seconds on somebody who stands still.
+priv fn settled(m: model.Model) -> Vec<u8> {
+    let w = cloth.Worn.of(m)
+    let a = air.Air {}
+    let still = Vec.filled(m.bones.len(), math.Mat4.IDENTITY)
+    for _ in 0u64..120 { a.tick(math.Vec3.ZERO, 1.0 / 60.0); w.step(math.Mat4.IDENTITY, still, a, math.Vec3.ZERO, 1.0 / 60.0) { _, _ => 0.0 } }
+    let out: Vec<u8> = []
+    w.points(m.worn.len() - 1, math.Vec3.ZERO, still, math.Mat4.IDENTITY, mut out)
+    out
+}
+/// Which share of these spots of skin nothing hides, for somebody who looks at them from there. layers: how many locks hide a spot; they have gaps, so one is not enough for skin.
+priv fn bare(skin: Vec<(math.Vec3, math.Vec3)>, hair: Vec<u8>, way: math.Vec3, layers: u64) -> f32 {
+    let side = math.Vec3.Y.cross(way)
+    let (seen, shows) = (0u64, 0u64)
+    for n in 0..skin.len() {
+        // some hundred spots are enough
+        if n % (skin.len() / 1500 + 1) != 0 { continue }
+        let (p, up) = skin[n]
+        if up.dot(way) < 0.35 { continue }
+        seen += 1
+        let (over, x, y, z) = (0u64, p.dot(side), p.y, p.dot(way))
+        for k in 0..hair.len() / model.POINT / 2 - 1 {
+            // roots at the top of the picture: where it jumps back up, the next lock begins
+            if f32_of(hair, (k * 2 + 2) * model.POINT + 28) == 0.0 { continue }
+            let (a, b, c, d) = (place(hair, k * 2), place(hair, k * 2 + 1), place(hair, k * 2 + 2), place(hair, k * 2 + 3))
+            if a.add(d).scale(0.5).dot(way) < z { continue }
+            let q = [(a.dot(side) - x, a.y - y), (b.dot(side) - x, b.y - y), (d.dot(side) - x, d.y - y), (c.dot(side) - x, c.y - y)]
+            let (left, right) = (true, true)
+            for i in 0u64..4 {
+                let (u, v) = (q[i], q[(i + 1) % 4])
+                let turn = u.0 * v.1 - u.1 * v.0
+                if turn < 0.0 { left = false }
+                if turn > 0.0 { right = false }
+            }
+            if left || right { over += 1; if over == layers { break } }
+        }
+        if over < layers { shows += 1 }
+    }
+    if seen == 0 { 0.0 } else { shows.to_f32() / seen.to_f32() }
+}
+
+/// Four locks side by side, roots at the top. Lightness and, in alpha, strand or nothing.
+priv fn strands() -> image.Image {
+    let (wide, high) = (512u64, 512u64)
+    let light = Vec.filled(wide * high, 0.55f32)
+    let there = Vec.filled(wide * high, 0.0f32)
+    for k in 0u64..4 * 18 {
+        let (root, tip) = (0.2 + 0.6 * chance(k * 13 + 90000), 0.08 + 0.84 * chance(k * 13 + 90001))
+        let long = 0.55 + 0.45 * chance(k * 13 + 90002)
+        let (thick, shade, bends, begins) = (1.6 + 2.6 * chance(k * 13 + 90003), 0.5 + 0.5 * chance(k * 13 + 90004), 0.05 + 0.08 * chance(k * 13 + 90005), std.f32.TAU * chance(k * 13 + 90006))
+        for y in 0..high {
+            let t = (y.to_f32() + 0.5) / high.to_f32() / long
+            if t > 1.0 { break }
+            let x = (root + (tip - root) * t + bends * t * (begins + t * 6.0).sin()).max(0.03).min(0.97)
+            let mid = ((k % 4).to_f32() + x) * 128.0
+            let half = thick * (1.0 - 0.75 * t * t)
+            for q in (mid - half - 1.0).max(0.0).to_u64()..std.num.min((mid + half + 2.0).to_u64(), wide) {
+                let much = (half - (q.to_f32() + 0.5 - mid).abs() + 0.5).max(0.0).min(1.0)
+                let i = y * wide + q
+                light[i] = light[i] * (1.0 - much) + shade * much
+                there[i] = there[i].max(much)
+            }
+        }
+    }
+    let pixels: Vec<u8> = []
+    for i in 0..light.len() {
+        // it is darker where it grows out of all the other hair
+        let deep = 0.45 + 0.55 * ((i / wide).to_f32() / high.to_f32() * 2.2).min(1.0)
+        let v = ((light[i] * deep).max(0.0).min(1.0) * 255.0).to_u8()
+        for c in [v, v, v, (there[i] * 255.0).to_u8()] { pixels.push(c) }
+    }
+    image.Image { w: wide.to_u32(), h: high.to_u32(), pixels: move pixels }
+}

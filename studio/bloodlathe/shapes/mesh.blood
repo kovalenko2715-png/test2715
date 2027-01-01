@@ -1,0 +1,159 @@
+/// From a field to triangles, by "surface nets": lay a grid over space, and wherever a small cube has
+/// one corner inside and another outside, put one point there. Then join neighbouring points.
+namespace shapes
+
+pub struct Mesh { pub at: Vec<math.Vec3>, pub tri: Vec<u32> }
+
+const NONE: u32 = 4294967295
+
+pub fn mesh_of<F: Field + std.Shareable>(f: F, lo: math.Vec3, hi: math.Vec3, step: f32) -> Mesh needs { std.tasks.Tasks } {
+    let nx = ((hi.x - lo.x) / step).to_u64() + 2
+    let ny = ((hi.y - lo.y) / step).to_u64() + 2
+    let nz = ((hi.z - lo.z) / step).to_u64() + 2
+    let slab = nx * ny
+    let v: Vec<f32> = Vec.filled(slab * nz, 0.0)
+    std.tasks.par_for_chunks_mut(mut v.view_of_mut(), slab, { (k: u64, mut out: [f32]) -> () =>
+        let z = lo.z + k.to_f32() * step
+        for j in 0..ny {
+            for i in 0..nx {
+                out[j * nx + i] = f.form(v3(lo.x + i.to_f32() * step, lo.y + j.to_f32() * step, z))
+            }
+        }
+    })
+    let at: Vec<math.Vec3> = []
+    let cell: Vec<u32> = Vec.filled(slab * nz, NONE)
+    let off: [u64; 8] = [0, 1, nx, nx + 1, slab, slab + 1, slab + nx, slab + nx + 1]
+    let ea: [u64; 12] = [0, 2, 4, 6, 0, 1, 4, 5, 0, 1, 2, 3]
+    let eb: [u64; 12] = [1, 3, 5, 7, 2, 3, 6, 7, 4, 5, 6, 7]
+    for k in 0..nz - 1 {
+        for j in 0..ny - 1 {
+            for i in 0..nx - 1 {
+                let c = k * slab + j * nx + i
+                let inside: u32 = 0
+                for q in 0..8 { if v[c + off[q]] < 0.0 { inside += 1 } }
+                if inside > 0 && inside < 8 {
+                    let s = math.Vec3.ZERO
+                    let n: f32 = 0.0
+                    for e in 0..12 {
+                        let a = v[c + off[ea[e]]]
+                        let b = v[c + off[eb[e]]]
+                        if (a < 0.0) != (b < 0.0) {
+                            let t = a / (a - b)
+                            let pa = corner(ea[e])
+                            s = s.add(pa.add(corner(eb[e]).sub(pa).scale(t)))
+                            n += 1.0
+                        }
+                    }
+                    cell[c] = at.len().to_u32()
+                    let m = s.scale(1.0 / n)
+                    at.push(v3(lo.x + (i.to_f32() + m.x) * step, lo.y + (j.to_f32() + m.y) * step, lo.z + (k.to_f32() + m.z) * step))
+                }
+            }
+        }
+    }
+    let tri: Vec<u32> = []
+    for k in 1..nz - 1 {
+        for j in 1..ny - 1 {
+            for i in 1..nx - 1 {
+                let c = k * slab + j * nx + i
+                let a = v[c] < 0.0
+                if a != (v[c + 1] < 0.0) { quad(mut tri, cell[c - nx - slab], cell[c - slab], cell[c], cell[c - nx], a) }
+                if a != (v[c + nx] < 0.0) { quad(mut tri, cell[c - 1 - slab], cell[c - 1], cell[c], cell[c - slab], a) }
+                if a != (v[c + slab] < 0.0) { quad(mut tri, cell[c - 1 - nx], cell[c - nx], cell[c], cell[c - 1], a) }
+            }
+        }
+    }
+    // pull every point onto the true surface
+    std.tasks.par_for_chunks_mut(mut at.view_of_mut(), 2048, { (_k: u64, mut out: [math.Vec3]) -> () =>
+        for i in 0..out.len() {
+            let p = out[i]
+            for _r in 0..2 {
+                let d = std.f32.min(std.f32.max(f.form(p), -step * 0.5), step * 0.5)
+                p = p.sub(lean(f, p, step * 0.25).scale(d))
+            }
+            out[i] = p
+        }
+    })
+    Mesh { at: move at, tri: move tri }
+}
+
+priv fn corner(q: u64) -> math.Vec3 { v3((q & 1).to_f32(), ((q >> 1) & 1).to_f32(), (q >> 2).to_f32()) }
+
+priv fn quad(mut tri: Vec<u32>, a: u32, b: u32, c: u32, d: u32, out: bool) {
+    if out {
+        tri.push(a)
+        tri.push(b)
+        tri.push(c)
+        tri.push(a)
+        tri.push(c)
+        tri.push(d)
+    } else {
+        tri.push(a)
+        tri.push(c)
+        tri.push(b)
+        tri.push(a)
+        tri.push(d)
+        tri.push(c)
+    }
+}
+
+/// Throws away crumbs: whatever hangs together with less than `share` of all triangles.
+pub fn Mesh.without_crumbs(m: Mesh, share: f32) -> Mesh {
+    let root: Vec<u32> = []
+    for i in 0..m.at.len() { root.push(i.to_u32()) }
+    let nt = m.tri.len() / 3
+    for t in 0..nt {
+        for e in 1..3 {
+            let a = top(mut root, m.tri[t * 3])
+            let b = top(mut root, m.tri[t * 3 + e])
+            if a != b { root[a.to_u64()] = b }
+        }
+    }
+    let count: Vec<u32> = Vec.filled(m.at.len(), 0)
+    for t in 0..nt { count[top(mut root, m.tri[t * 3]).to_u64()] += 1 }
+    let least = (nt.to_f32() * share).to_u32()
+    let tri: Vec<u32> = []
+    for t in 0..nt {
+        if count[top(mut root, m.tri[t * 3]).to_u64()] >= least {
+            for e in 0..3 { tri.push(m.tri[t * 3 + e]) }
+        }
+    }
+    packed(m.at, tri)
+}
+
+priv fn top(mut root: Vec<u32>, i: u32) -> u32 {
+    let a = i
+    while root[a.to_u64()] != a {
+        let up = root[root[a.to_u64()].to_u64()]
+        root[a.to_u64()] = up
+        a = up
+    }
+    a
+}
+
+/// Leaves out points that no triangle uses.
+pub fn packed(at: Vec<math.Vec3>, tri: Vec<u32>) -> Mesh {
+    let to: Vec<u32> = Vec.filled(at.len(), NONE)
+    let a2: Vec<math.Vec3> = []
+    let t2: Vec<u32> = Vec.with_capacity(tri.len())
+    for i in tri {
+        if to[i.to_u64()] == NONE {
+            to[i.to_u64()] = a2.len().to_u32()
+            a2.push(at[i.to_u64()])
+        }
+        t2.push(to[i.to_u64()])
+    }
+    Mesh { at: move a2, tri: move t2 }
+}
+
+/// The same with a colour for every point; those of points left out go too.
+pub fn packed_with(m: Mesh, mut tint: Vec<math.Vec3>) -> Mesh {
+    let used: Vec<bool> = Vec.filled(m.at.len(), false)
+    for i in m.tri { used[i.to_u64()] = true }
+    let to: Vec<u32> = Vec.filled(m.at.len(), NONE)
+    let at: Vec<math.Vec3> = []
+    let own: Vec<math.Vec3> = []
+    for i in 0..used.len() { if used[i] { to[i] = at.len().to_u32(); at.push(m.at[i]); own.push(tint[i]) } }
+    tint = move own
+    Mesh { at: move at, tri: [to[i.to_u64()] for i in m.tri] }
+}

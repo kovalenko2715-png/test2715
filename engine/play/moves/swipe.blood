@@ -1,0 +1,362 @@
+/// An open-handed blow with the right arm that nobody has drawn. The trunk, the upper arm and the forearm weigh what they weigh, and torques at
+/// the waist, the shoulder and the elbow turn them. Hold to wind up, let go to strike. What the hand meets pushes back, so a hit throws the arm
+/// back and a miss carries on. It holds no clock and plays no move. Any body on the human skeleton that stands with its arms out at rest will do.
+namespace moves
+
+/// One step of the blow, in seconds.
+pub const SWIPE_TICK: f32 = 1.0 / 480.0
+
+// Fitted on the goat man (studio/creatures/crag-horn). Each torque is given for one kg m^2 of what its joint turns, so a mouse and a giant wind up
+// and let go in the same time, and what differs is how hard they hit.
+priv const DRIVE: math.Vec3 = math.Vec3.new(44.769, 70.640, 67.558)
+priv const WIND: math.Vec3 = math.Vec3.new(18.261, 13.855, 0.0)
+priv const STIFF: math.Vec3 = math.Vec3.new(20.617, 48.199, 67.558)
+priv const DAMP: math.Vec3 = math.Vec3.new(4.8892, 10.5374, 9.1604)
+/// how much of that goes while the blow is driven
+priv const LOOSE: math.Vec3 = math.Vec3.new(2.6508, 6.4395, 0.0)
+priv const FLINCH: math.Vec3 = math.Vec3.new(33.871, 86.836, 97.330)
+/// a rod about its own length, for the upper arm and the forearm, as a share of what the joint turns
+priv const THICK: [f32; 2] = [0.0046833, 0.0103055]
+/// how far the hips sink into the stance, as a share of their height
+priv const SINK: f32 = 0.12658
+
+/// What a body strikes with, measured once from its bones, its skin and its weight.
+pub struct Swiper {
+    /// kilos of all of it
+    pub kg: f32
+    /// how its trunk resists turning about the spine, in kg m^2
+    pub trunk: f32
+    /// kilos of the upper arm, and of everything past the elbow
+    pub upper: f32
+    pub lower: f32
+    /// the skin of the hand, from the tip of its middle finger
+    pub skin: Vec<math.Vec3>
+    /// from the middle of the chest to the fingertip of an arm held straight out
+    pub reach: f32
+    /// how far the hand rolls about the forearm, in radians. 2 lays palm, fingers and thumb of a human hand on the face together.
+    pub palm: f32 = 2.0
+    /// where the hips rest, then the way from each bone of the back to the next, up to the chest
+    hips: math.Vec3
+    back: Vec<math.Vec3>
+    shoulder: math.Vec3
+    elbow: math.Vec3
+    wrist: math.Vec3
+    finger: math.Vec3
+    /// what the waist, the shoulder and the elbow each have to turn, arm straight out
+    heft: math.Vec3
+    /// farthest skin of the hand from that fingertip
+    span: f32
+}
+
+/// The blow as it goes: angles and speeds, nothing else.
+@derive(Copy)
+pub struct Swipe {
+    /// which way the chest, the upper arm and the forearm face, about the upright
+    pub angle: math.Vec3 = math.Vec3.new(0.0, 0.38, 1.02)
+    pub omega: math.Vec3 = math.Vec3.ZERO
+    /// letting go drives the blow; the end of the stroke or a hit stops it
+    pub driving: bool = false
+    wound: bool = false
+    reflex: f32 = 0.0
+    pub lift: Spring = Spring {}
+    pub bend: Spring = Spring { is: 0.21 }
+    pub sway: Spring = Spring {}
+    pub head: Spring = Spring {}
+    pub guard: Spring = Spring {}
+}
+
+/// Something to hit: a round face that gives way along +x and comes back.
+@derive(Copy)
+pub struct Target {
+    /// the middle of its face, before anything touched it
+    pub at: math.Vec3
+    pub radius: f32
+    pub kg: f32
+    pub travel: f32 = 0.0
+    pub speed: f32 = 0.0
+}
+
+/// What one step did to the rest of the world. No impulse: the hand met nothing.
+@derive(Copy)
+pub struct Meeting {
+    /// N s, the same on both
+    pub impulse: f32 = 0.0
+    /// speed of the hand into the face, before and after, in m/s
+    pub before: f32 = 0.0
+    pub after: f32 = 0.0
+    /// how far the arm's own sums are out, in N m s
+    pub residual: f32 = 0.0
+    /// how much of the step had gone by
+    pub fraction: f32 = 0.0
+    /// N s along the ground that the feet had to find to swing and stop the arm. Give it to Balance.brace.
+    pub feet: math.Vec3 = math.Vec3.ZERO
+}
+
+/// Where the hand is and how the arm moves about the upright.
+@derive(Copy)
+pub struct Linkage {
+    pub tip: math.Vec3
+    pub hand: math.Quat
+    jac: math.Vec3
+    dx: math.Vec3
+    pub mass: math.Mat3
+    bias: math.Vec3
+}
+
+@derive(Copy)
+priv struct Held { hip: math.Vec3, chest: math.Vec3, trunk: math.Quat, upper: math.Quat, fore: math.Quat, hand: math.Quat }
+
+/// True if the bone hangs from `from`, however far down, or is that bone.
+pub fn Frame.within(f: Frame, bone: u64, from: u64) -> bool {
+    let i = bone
+    while i > from { i = f.up[i] }
+    i == from
+}
+
+pub fn Swiper.of(m: model.Model, f: Frame, w: Weight) -> Swiper fails { Bad } {
+    let trunk = 0.0f32
+    let lower = 0.0f32
+    for i in 0..f.bones {
+        let kg = w.mass[i].to_f32()
+        if f.within(i, f.fore[1]) { lower += kg }
+        if f.within(i, f.arm[1]) || f.within(i, f.thigh[0]) || f.within(i, f.thigh[1]) { continue }
+        let d = f.at[i].add(w.centre[i]).sub(f.at[f.chest])
+        // the left arm folds in to the chest, which halves what it adds
+        let share = if f.within(i, f.arm[0]) { 0.5f32 } else { 1.0f32 }
+        trunk += share * (w.inertia[i][1].to_f32() + kg * (d.x * d.x + d.z * d.z))
+    }
+    let skin: Vec<math.Vec3> = []
+    for p in m.parts {
+        if !p.bends { continue }
+        for i in 0..p.points.len() / model.POINT {
+            let k = i * model.POINT
+            let best = 0u64
+            for e in 1u64..4 { if p.points[k + 36 + e] > p.points[k + 36 + best] { best = e } }
+            if !f.within(p.points[k + 32 + best].to_u64(), f.hand[1]) { continue }
+            skin.push(math.Vec3.new(real(p.points, k), real(p.points, k + 4), real(p.points, k + 8)))
+        }
+    }
+    let upper = w.mass[f.arm[1]].to_f32()
+    if skin.is_empty() || upper <= 0.0 || lower <= 0.0 { fail Bad { why: "its right arm has no skin to strike with" } }
+    // the finger that reaches farthest from the elbow
+    let finger = f.at[f.hand[1]]
+    let far = 0.0f32
+    for i in f.hand[1]..f.bones {
+        let d = f.at[i].distance(f.at[f.fore[1]])
+        if f.within(i, f.hand[1]) && d > far {
+            far = d
+            finger = f.at[i]
+        }
+    }
+    let span = 0.0f32
+    for i in 0..skin.len() {
+        skin[i] = skin[i].sub(finger)
+        span = span.max(skin[i].length())
+    }
+    let back: Vec<math.Vec3> = []
+    let i = f.chest
+    while i != f.hips {
+        if f.up[i] == i { fail Bad { why: "its chest doesn't hang from its hips" } }
+        back.push(f.at[i].sub(f.at[f.up[i]]))
+        i = f.up[i]
+    }
+    back.reverse()
+    let shoulder = f.at[f.arm[1]].sub(f.at[f.chest])
+    let elbow = f.at[f.fore[1]].sub(f.at[f.arm[1]])
+    let wrist = f.at[f.hand[1]].sub(f.at[f.fore[1]])
+    let hand = finger.sub(f.at[f.hand[1]])
+    let a = level(shoulder).length()
+    let b = elbow.length()
+    let c = wrist.add(hand).length()
+    let ab = a + b
+    let heft = math.Vec3.new(
+        trunk + upper * (a * a + a * b + b * b / 3.0) + lower * (ab * ab + ab * c + c * c / 3.0),
+        upper * b * b / 3.0 + lower * (b * b + b * c + c * c / 3.0),
+        lower * c * c / 3.0)
+    Swiper { kg: w.all().to_f32(), trunk, upper, lower, skin: move skin, reach: ab + c, hips: f.at[f.hips], back: move back, shoulder, elbow, wrist, finger: hand, heft, span }
+}
+
+priv fn pitched(a: f32) -> math.Quat { math.Quat.from_rotation_x(a) }
+priv fn rolled(a: f32) -> math.Quat { math.Quat.from_rotation_z(a) }
+
+/// How the trunk and the striking arm are turned from rest. The hand keeps its line with the forearm and only rolls palm forward.
+priv fn Swiper.hold(b: Swiper, s: Swipe) -> Held {
+    let tall = b.hips.y
+    let hip = b.hips.add(math.Vec3.new(s.sway.is, -SINK - 0.106821 * s.bend.is - 0.050269 * s.lift.is, 0.062836 * s.bend.is).scale(tall))
+    let chest = hip
+    let n = (b.back.len() + 1).to_f32()
+    for i in 0..b.back.len() {
+        let u = (i + 1).to_f32() / n
+        chest = chest.add(pitched(s.bend.is * u).mul(turned(s.angle.x * u)).mul_vec3(b.back[i]))
+    }
+    let fore = turned(s.angle.z).mul(rolled(0.86 - 0.87 * s.lift.is))
+    Held {
+        hip, chest, fore,
+        trunk: turned(s.angle.x).mul(pitched(s.bend.is)),
+        upper: turned(s.angle.y).mul(rolled(1.08 - 1.40 * s.lift.is)),
+        hand: fore.mul(pitched(-b.palm * s.lift.is)),
+    }
+}
+
+/// Two even rods on a turning trunk, seen from above. What a rod has about its own length keeps an arm that hangs straight down finite.
+pub fn Swiper.linkage(b: Swiper, s: Swipe) -> Linkage {
+    let h = b.hold(s)
+    let p = h.trunk.mul_vec3(b.shoulder)
+    let q = h.upper.mul_vec3(b.elbow)
+    let r = h.fore.mul_vec3(b.wrist).add(h.hand.mul_vec3(b.finger))
+    let jac = math.Vec3.new(p.z, q.z, r.z)
+    let dx = math.Vec3.new(-p.x, -q.x, -r.x)
+    let ab = 0.5 * b.upper + b.lower
+    let ac = 0.5 * b.lower
+    let m = math.Mat3.from_cols(math.Vec3.new(b.upper + b.lower, ab, ac), math.Vec3.new(ab, b.upper / 3.0 + b.lower, ac), math.Vec3.new(ac, ac, b.lower / 3.0))
+    let x = m.x_axis.mul(jac.scale(jac.x).add(dx.scale(dx.x))).add(math.Vec3.new(b.trunk, 0.0, 0.0))
+    let y = m.y_axis.mul(jac.scale(jac.y).add(dx.scale(dx.y))).add(math.Vec3.new(0.0, THICK[0] * b.heft.y, 0.0))
+    let z = m.z_axis.mul(jac.scale(jac.z).add(dx.scale(dx.z))).add(math.Vec3.new(0.0, 0.0, THICK[1] * b.heft.z))
+    let square = s.omega.mul(s.omega)
+    let bias = dx.mul(m.mul_vec3(jac.mul(square))).sub(jac.mul(m.mul_vec3(dx.mul(square))))
+    Linkage { tip: h.chest.add(p).add(q).add(r), hand: h.hand, jac, dx, mass: math.Mat3.from_cols(x, y, z), bias }
+}
+
+/// How much the arm carries along the ground, in kg m/s, at these speeds about the upright.
+priv fn Swiper.carries(b: Swiper, c: Linkage, omega: math.Vec3) -> math.Vec3 {
+    let w = omega.mul(math.Vec3.new(b.upper + b.lower, 0.5 * b.upper + b.lower, 0.5 * b.lower))
+    math.Vec3.new(w.dot(c.jac), 0.0, w.dot(c.dx))
+}
+
+/// Each torque turns its own part and pushes back on the one before it; the feet hold the trunk. After the drive only springs and damping are left.
+priv fn Swiper.torque(b: Swiper, s: Swipe, held: bool) -> math.Vec3 {
+    let drive = if s.driving { 1.0f32 } else { 0.0f32 }
+    let pull = if held { 1.0f32 } else { 0.0f32 }
+    let off = math.Vec3.new(s.angle.x, s.angle.y - s.angle.x - 0.38, s.angle.z - s.angle.y - 0.64)
+    let fast = math.Vec3.new(s.omega.x, s.omega.y - s.omega.x, s.omega.z - s.omega.y)
+    // the elbow opens for the blow instead of driving it
+    let push = math.Vec3.new(DRIVE.x, DRIVE.y, -0.59 * DRIVE.z).scale(drive).sub(WIND.scale(pull)).sub(STIFF.mul(off))
+    let each = b.heft.mul(push.sub(DAMP.sub(LOOSE.scale(drive)).mul(fast)).sub(FLINCH.scale(s.reflex)))
+    math.Vec3.new(each.x - each.y, each.y - each.z, each.z)
+}
+
+/// Moves a target on by itself.
+priv fn Target.rest(mut t: Target) { t.speed -= SWIPE_TICK * (56.0 * t.travel + 9.0 * t.speed) }
+
+/// The same with nobody striking at it.
+pub fn Target.settle(mut t: Target) {
+    t.rest()
+    t.travel += t.speed * SWIPE_TICK
+}
+
+/// One step of SWIPE_TICK. Held: wind up and wait. Let go: strike. The hand and the target meet within the step, at the first point of skin that
+/// crosses the face, and push each other apart by the same amount.
+pub fn Swipe.tick(mut s: Swipe, b: Swiper, held: bool, mut t: Target) -> Meeting {
+    if !held && s.wound { s.driving = true }
+    s.wound = held
+    let c = b.linkage(s)
+    let had = b.carries(c, s.omega)
+    let inv = c.mass.try_inverse() ?? math.Mat3.IDENTITY
+    // an arm that hangs straight down is so easy to spin that its own damping would throw it past a standstill: there it counts as a little heavier
+    let d = b.heft.mul(DAMP).scale(SWIPE_TICK)
+    let slow = c.mass
+    slow.y_axis.y = slow.y_axis.y.max(d.y + d.z)
+    slow.z_axis.z = slow.z_axis.z.max(d.z)
+    s.omega = s.omega.add((slow.try_inverse() ?? math.Mat3.IDENTITY).mul_vec3(b.torque(s, held).add(c.bias)).scale(SWIPE_TICK))
+    t.rest()
+    let face = t.at.x + t.travel
+    s.reflex *= 1.0 - 6.4 * SWIPE_TICK
+    s.angle = s.angle.add(s.omega.scale(SWIPE_TICK))
+    t.travel += t.speed * SWIPE_TICK
+    if s.angle.z > 2.0 || s.angle.x > 0.95 { s.driving = false }
+    let active = held || s.driving
+    s.lift.swing(if active { 1.0 } else { 0.0 }, if active { 8.0 } else { 5.4 }, 0.39, SWIPE_TICK)
+    s.bend.swing((0.21 + 0.40 * s.angle.x + 0.045 * s.omega.x).max(-0.1), 9.0, 0.65, SWIPE_TICK)
+    s.sway.swing(0.094254 * s.angle.x, 7.0, 0.65, SWIPE_TICK)
+    s.head.swing(s.angle.x, 10.0, 0.72, SWIPE_TICK)
+    s.guard.swing(s.lift.is - 0.1 * s.omega.x, 7.0, 0.7, SWIPE_TICK)
+    let next = b.linkage(s)
+    let feet = b.carries(next, s.omega).sub(had)
+    if (next.tip.x - face).abs() > b.span || (next.tip.y - t.at.y).abs() > t.radius + b.span || (next.tip.z - t.at.z).abs() > t.radius + b.span { return Meeting { feet } }
+    let left = 0.0f32
+    let approach = 0.0f32
+    let j = math.Vec3.ZERO
+    for p in b.skin {
+        let to = next.hand.mul_vec3(p)
+        let end = t.at.x + t.travel - next.tip.x - to.x
+        if end >= 0.0 { continue }
+        let from = c.hand.mul_vec3(p)
+        let gap = face - c.tip.x - from.x
+        if gap < -0.002 || end >= gap { continue }
+        let u = (-end / (gap - end)).min(1.0)
+        if u * SWIPE_TICK <= left { continue }
+        let at = next.tip.add(to).lerp(c.tip.add(from), u)
+        let y = at.y - t.at.y
+        let z = at.z - t.at.z
+        if y * y + z * z > t.radius * t.radius { continue }
+        left = u * SWIPE_TICK
+        approach = (gap - end) / SWIPE_TICK
+        j = next.jac.lerp(c.jac, u)
+        j.z += to.z + (from.z - to.z) * u
+    }
+    if left == 0.0 { return Meeting { feet } }
+    let response = inv.mul_vec3(j)
+    // a hand that only leans on it doesn't bounce
+    let bounce = if approach > 1.5 { 0.32f32 } else { 0.0f32 }
+    let impulse = (1.0 + bounce) * approach / (j.dot(response) + 1.0 / t.kg)
+    let was = s.omega
+    let before = approach + t.speed
+    s.omega = s.omega.sub(response.scale(impulse))
+    s.angle = s.angle.sub(response.scale(impulse * left))
+    t.speed += impulse / t.kg
+    t.travel += impulse * left / t.kg
+    let residual = c.mass.mul_vec3(s.omega.sub(was)).add(j.scale(impulse)).length()
+    s.driving = false
+    s.reflex = (s.reflex + impulse * b.reach / (2.8321 * b.heft.x)).min(1.0)
+    // the target takes its share, and the feet have to find the rest
+    feet = b.carries(next, s.omega).sub(had).add(math.Vec3.X.scale(impulse))
+    Meeting { impulse, feet, before, after: before - j.dot(response) * impulse, residual, fraction: 1.0 - left / SWIPE_TICK }
+}
+
+/// Where the feet stand for the blow, left one forward. Start a Balance on them.
+pub fn Swiper.stance(b: Swiper) -> [math.Vec3; 2] {
+    let left = math.Vec3.new(0.333, 0.0, 0.163).scale(b.hips.y)
+    [left, left.scale(-1.0)]
+}
+
+/// Where a full blow into empty air brings the fingertip across in front of the body: the place to put what it should hit.
+pub fn Swiper.mark(b: Swiper) -> math.Vec3 {
+    let s = Swipe {}
+    let air = Target { at: math.Vec3.new(1.0e6, 0.0, 0.0), radius: 0.0, kg: 1.0 }
+    let tip = math.Vec3.ZERO
+    for i in 0u64..960 {
+        s.tick(b, i < 480, mut air)
+        tip = b.linkage(s).tip
+        if i >= 480 && tip.x >= 0.1 * b.reach { break }
+    }
+    tip
+}
+
+/// Where the hips are, and how every bone is turned in the body's space from the way it rests. The left arm guards. The legs hang as they rest.
+pub fn Swiper.turns(b: Swiper, s: Swipe, f: Frame) -> (math.Vec3, [math.Quat; 96]) {
+    let h = b.hold(s)
+    let q = [math.Quat.IDENTITY; 96]
+    let n = (b.back.len() + 1).to_f32()
+    let i = f.chest
+    for k in 0..b.back.len() {
+        i = f.up[i]
+        let u = (b.back.len() - k).to_f32() / n
+        q[i] = pitched(s.bend.is * u).mul(turned(s.angle.x * u))
+    }
+    q[f.chest] = h.trunk
+    let pull = s.guard.is
+    for i in 0..f.bones {
+        if i == f.hips || i == f.chest || !f.within(i, f.hips) || f.within(f.chest, i) { continue }
+        if f.within(i, f.thigh[0]) || f.within(i, f.thigh[1]) { continue }
+        q[i] = if i == f.neck { turned(0.42 * s.head.is).mul(pitched(0.54 * s.bend.is)) }
+            else if i == f.head { turned(0.18 * s.head.is).mul(pitched(0.63 * s.bend.is - 0.15)) }
+            else if i == f.arm[1] { h.upper }
+            else if i == f.fore[1] { h.fore }
+            else if i == f.hand[1] { h.hand }
+            else if i == f.arm[0] { turned(-0.12 - 1.27 * pull + 0.43 * s.angle.x).mul(rolled(-1.18 + pull)) }
+            else if i == f.fore[0] { turned(-0.58 - 1.14 * pull).mul(rolled(-0.98 + 1.18 * pull)) }
+            else if i != f.hand[0] && f.within(i, f.hand[0]) { q[f.up[i]].mul(rolled(-0.18 - 0.17 * pull)) }
+            else { q[f.up[i]] }
+    }
+    (h.hip, q)
+}

@@ -1,0 +1,211 @@
+/// Tries what a figure wears, without a window: every move twice over, at 60 pictures a second. In a walk or a run it meets the air it goes into, as in a game.
+namespace wear
+
+/// So much of a cloth may be bunched up in a move that goes on and on. The wizard's robe has 4 to 5 % where its sleeves sit in a heap at the shoulder, and under 1 when it streams behind.
+/// Who lands in a crouch folds it for a moment, and that is right, so only loops are asked.
+priv const BUNCHED: f32 = 0.025
+/// So much of the cloth may lie under the skin that is drawn, on average over a move. Where one sees him through his coat it is 2 % and more.
+priv const UNDER: f32 = 0.01
+/// So much of a narrow sleeve may be on the wrong side of the arm. Where one sees its inside it is 8 % and more.
+priv const TURNED: f32 = 0.03
+
+/// only: just this move.
+/// human: the file of the moves he falls and gets up with; none: he isn't knocked over.
+pub fn tried(m: model.Model, wind: f32, only: str = "", human: [u8] = []) -> (str, bool) fails { moves.Bad } {
+    let out = ""
+    let good = true
+    if m.worn.is_empty() { return ("it wears nothing loose\n", true) }
+    let w = cloth.Worn.of(m)
+    let spans = w.spans()
+    let a = air.Air {}
+    out.push("${w.at.len()} spots\n")
+    let (now, at, skin): (Vec<model.Stand>, Vec<math.Mat4>, Vec<math.Mat4>) = ([], [], [])
+    for k in 0..m.moves.len() {
+        if only != "" && m.moves[k].name != only { continue }
+        let (long, count) = (m.moves[k].seconds, 0u64)
+        let (stretch, mean, fast) = (0.0f32, 0.0f32, 0.0f32)
+        let runs = cloth.pace(m, k)
+        let (bunched, turned) = (0.0f32, 0.0f32)
+        let (under, worst, looks) = (0.0f32, 0.0f32, 0u64)
+        let whose = Vec.filled(m.bones.len() + m.parts.len(), 0u64)
+        w.again()
+        let t = 0.0f32
+        while t < (long * 2.0).min(8.0) {
+            m.pose(k, std.f32.rem_euclid(t, long.max(0.01)), mut now)
+            m.stand(now, mut at, mut skin)
+            a.tick(v3(wind * 0.6, 0.0, wind * 0.8), 1.0 / 60.0)
+            w.step(math.Mat4.IDENTITY, skin, a, runs, 1.0 / 60.0) { _, _ => 0.0 }
+            t += 1.0 / 60.0
+            // the first half second it is still settling
+            if t < 0.5 { continue }
+            let (most, even) = w.strain()
+            stretch = stretch.max(most)
+            mean += even
+            for v in w.speed { fast = fast.max(v.length()) }
+            count += 1
+            if count % 6 != 0 { continue }
+            bunched += w.bunched(spans)
+            turned += w.turned()
+            let (share, _) = through(w, flesh(m, at, skin), m.bones.len(), mut whose)
+            under += share
+            worst = worst.max(share)
+            looks += 1
+        }
+        let even = mean / count.to_f32().max(1.0)
+        let folds = bunched / looks.to_f32().max(1.0)
+        let heap = m.moves[k].loops && folds > BUNCHED
+        let wrong = turned / looks.to_f32().max(1.0)
+        let bad = heap || wrong > TURNED || !even.is_finite() || even > 0.08 || under / looks.to_f32().max(1.0) > UNDER
+        if bad { good = false }
+        out.push("${m.moves[k].name}: threads ${(even * 1000.0).round() / 10.0} % out of length, at worst ${(stretch * 100.0).round()} %; ${(folds * 1000.0).round() / 10.0} % bunched up; ${(under / looks.to_f32().max(1.0) * 1000.0).round() / 10.0} % of it under his skin, at worst ${(worst * 1000.0).round() / 10.0} % (${most_of(m, whose)}); fastest ${(fast * 10.0).round() / 10.0} m/s${if bad { if heap { "   NOT GOOD: it gathers in a heap" } else if wrong > TURNED { "   NOT GOOD: ${(wrong * 1000.0).round() / 10.0} % of the sleeves is on the wrong side of the arm" } else { "   NOT GOOD" } } else { "" }}\n")
+    }
+    if only == "" {
+        let (text, fine) = chained(m, mut w, spans, wind)
+        out.push(text)
+        if !fine { good = false }
+    }
+    if human.len() > 0 && (only == "" || only == "falls") {
+        let (text, fine) = falls(m, human, mut w, spans)?
+        out.push(text)
+        if !fine { good = false }
+    }
+    (move out, good)
+}
+
+/// One move into the next, twice over, as in a game, where nobody dresses him afresh in between: what a run has done to a coat is still there when he stands.
+priv fn chained(m: model.Model, mut w: cloth.Worn, spans: Vec<(u32, u32, f32)>, wind: f32) -> (str, bool) {
+    let a = air.Air {}
+    let (now, last, at, skin): (Vec<model.Stand>, Vec<model.Stand>, Vec<math.Mat4>, Vec<math.Mat4>) = ([], [], [], [])
+    let whose = Vec.filled(m.bones.len() + m.parts.len(), 0u64)
+    let (under, worst, when, heap, heaped, looks) = (0.0f32, 0.0f32, "", 0.0f32, "", 0u64)
+    w.again()
+    for turn in 0..m.moves.len() * 2 {
+        let k = turn % m.moves.len()
+        let long = m.moves[k].seconds.max(0.01)
+        let runs = cloth.pace(m, k)
+        for step in 0u64..90 {
+            let t = step.to_f32() / 60.0
+            m.pose(k, if m.moves[k].loops { std.f32.rem_euclid(t, long) } else { t.min(long * 0.9999) }, mut now)
+            // the first time with a jump, as a page does that shows moves, the second time eased
+            if step < 15 && turn >= m.moves.len() { model.blend(last, mut now, step.to_f32() / 15.0) }
+            m.stand(now, mut at, mut skin)
+            a.tick(v3(wind * 0.6, 0.0, wind * 0.8), 1.0 / 60.0)
+            w.step(math.Mat4.IDENTITY, skin, a, runs, 1.0 / 60.0) { _, _ => 0.0 }
+            if step % 6 != 5 || turn == 0 && step < 30 { continue }
+            let (share, _) = through(w, flesh(m, at, skin), m.bones.len(), mut whose)
+            under += share
+            looks += 1
+            if share > worst { worst = share; when = "${m.moves[k].name} ${(t * 10.0).round() / 10.0} s" }
+        }
+        last = now.clone()
+        // a second and a half on, a coat hangs as it should again
+        let folds = w.bunched(spans)
+        if m.moves[k].loops && folds > heap { heap = folds; heaped = m.moves[k].name.clone() }
+    }
+    let mean = under / looks.to_f32().max(1.0)
+    let bad = mean > UNDER || heap > BUNCHED * 2.0 || w.turned() > TURNED
+    ("one move into the next: ${(mean * 1000.0).round() / 10.0} % of it under his skin, at worst ${(worst * 1000.0).round() / 10.0} % ($when; ${most_of(m, whose)}); ${(heap * 1000.0).round() / 10.0} % bunched up at the end of $heaped${if bad { "   NOT GOOD" } else { "" }}\n", !bad)
+}
+
+/// The three bones with the most cloth under their skin.
+priv fn most_of(m: model.Model, whose: Vec<u64>) -> str {
+    let out = ""
+    let left = whose.clone()
+    let all = 0u64
+    for n in whose { all += n }
+    for k in 0u64..4 {
+        let best = 0u64
+        for i in 0..left.len() { if left[i] > left[best] { best = i } }
+        if left[best] == 0 { break }
+        out.push("${if k > 0 { ", " } else { "" }}${if best >= m.bones.len() { m.parts[best - m.bones.len()].name } else { m.bones[best].name }} ${left[best] * 100 / all}")
+        left[best] = 0
+    }
+    out
+}
+
+/// The figure and all it wears as they are at one moment, as a plain model without bones: to be looked at with anything that opens a GLB.
+/// blast: so many seconds before that moment something goes off in front of his knees; below 0: nothing does.
+pub fn still(m: model.Model, which: u64, seconds: f32, wind: f32, blast: f32) -> model.Model {
+    let w = cloth.Worn.of(m)
+    let a = air.Air {}
+    let (now, at, skin): (Vec<model.Stand>, Vec<math.Mat4>, Vec<math.Mat4>) = ([], [], [])
+    let runs = cloth.pace(m, which)
+    let long = m.moves[which].seconds.max(0.01)
+    let steps = (seconds * 60.0).round().to_u64()
+    for k in 0..steps + 1 {
+        let t = k.to_f32() / 60.0
+        m.pose(which, if m.moves[which].loops { std.f32.rem_euclid(t, long) } else { t.min(long * 0.9999) }, mut now)
+        m.stand(now, mut at, mut skin)
+        if blast >= 0.0 && steps - k == (blast * 60.0).round().to_u64() { a.blast(v3(0.0, 0.5, 1.3), 22.0, 1.6) }
+        a.tick(v3(wind * 0.6, 0.0, wind * 0.8), 1.0 / 60.0)
+        w.step(math.Mat4.IDENTITY, skin, a, runs, 1.0 / 60.0) { _, _ => 0.0 }
+    }
+    drawn(m, w, at, skin)
+}
+
+/// Everything as it stands now, without bones.
+fn drawn(m: model.Model, w: cloth.Worn, at: [math.Mat4], skin: [math.Mat4]) -> model.Model {
+    let out = m.clone()
+    for p in mut out.parts {
+        for i in 0..p.points.len() / model.POINT {
+            let o = i * model.POINT
+            let (q, n) = (spot(p, i), v3(f32_of(p.points, o + 12), f32_of(p.points, o + 16), f32_of(p.points, o + 20)))
+            let (a, b) = (math.Vec3.ZERO, math.Vec3.ZERO)
+            if p.bends {
+                for h in 0u64..4 {
+                    let much = p.points[o + 36 + h].to_f32() / 255.0
+                    if much <= 0.0 { continue }
+                    let by = skin[p.points[o + 32 + h].to_u64()]
+                    a = a.add(by.transform_point3(q).scale(much))
+                    b = b.add(by.transform_vector3(n).scale(much))
+                }
+            } else {
+                let by = if p.on is .Some(j) { at[j].mul(p.lies) } else { p.lies }
+                a = by.transform_point3(q)
+                b = by.transform_vector3(n)
+            }
+            b = b.normalize_or_zero()
+            for (k, v) in [(0u64, a.x), (4, a.y), (8, a.z), (12, b.x), (16, b.y), (20, b.z)] { p.points.put_u32_le(o + k, v.to_bits()) }
+        }
+        p.bends = false
+        p.on = .None
+        p.lies = math.Mat4.IDENTITY
+    }
+    for k in 0..m.worn.len() {
+        let p = m.worn[k].clone()
+        w.points(k, math.Vec3.ZERO, skin, math.Mat4.IDENTITY, mut p.points)
+        p.bends = false
+        p.hold = []
+        out.parts.push(move p)
+    }
+    out.worn = []
+    out.bones = []
+    out.moves = []
+    out
+}
+
+/// What it costs to let everything on him hang and swing: milliseconds a picture at 60 a second, and of what there is how much.
+/// As a film has it, and as the game does.
+pub fn cost(m: model.Model, which: str) -> str {
+    let (film, game) = (cloth.Worn.of(m), cloth.Worn.game(m))
+    "for a film, ${costs(m, which, mut film)}in a game, ${costs(m, which, mut game)}"
+}
+priv fn costs(m: model.Model, which: str, mut w: cloth.Worn) -> str {
+    let k = m.move_named(which) ?? 0
+    let a = air.Air {}
+    let (now, at, skin, bytes): (Vec<model.Stand>, Vec<math.Mat4>, Vec<math.Mat4>, Vec<u8>) = ([], [], [], [])
+    let runs = cloth.pace(m, k)
+    let (steps, points, worst) = (0u64, 0u64, 0u64)
+    for n in 0u64..240 {
+        m.pose(k, std.f32.rem_euclid(n.to_f32() / 60.0, m.moves[k].seconds.max(0.01)), mut now)
+        m.stand(now, mut at, mut skin)
+        a.tick(v3(2.4, 0.0, 3.2), 1.0 / 60.0)
+        let from = std.perf.now_ns()
+        w.step(math.Mat4.IDENTITY, skin, a, runs, 1.0 / 60.0) { _, _ => 0.0 }
+        let mid = std.perf.now_ns()
+        for p in 0..m.worn.len() { w.points(p, math.Vec3.ZERO, skin, math.Mat4.IDENTITY, mut bytes) }
+        if n >= 60 { steps += mid - from; points += std.perf.now_ns() - mid; worst = std.num.max(worst, mid - from) }
+    }
+    "${m.moves[k].name}: ${ms(steps)} ms a picture to work out, ${ms(points)} ms to hand over, ${ms(worst * 180)} ms at worst; threads ${(w.strain().1 * 1000.0).round() / 10.0} % out of length; ${w.size()}\n"
+}
+priv fn ms(t: u64) -> f64 { (t.to_f64() / 180.0 / 10000.0).round() / 100.0 }

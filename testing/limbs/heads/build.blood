@@ -1,0 +1,110 @@
+/// What a beast is made of, read off its finished file: how many necks, how long and how thick, where the legs are, what it weighs and what its heads can do.
+/// The bones are those of studio/bloodlathe/kit: Neck1_0 onwards with Head1 and Jaw1, Tail0 onwards, FrontLeft, FrontRight, BackLeft and BackRight, each with Thigh, Shin and Foot. What bones can't tell stands in the file as engine/model/attack.blood says; without it, it is guessed from the size.
+namespace heads
+
+fn v(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+pub const LEGS: [str; 4] = ["FrontLeft", "FrontRight", "BackLeft", "BackRight"]
+/// A beast that a game can't use, and why.
+pub struct Bad { pub why: str }
+
+/// One neck, or the tail. first: its first bone; links: how many, the head not counted. root, way, up: where it begins, seen from the trunk's middle, where it goes and where its back is. jaw: 0 for a tail.
+pub struct Stem { pub first: u64, pub links: u64, pub long: f32, pub root: math.Vec3, pub way: math.Vec3, pub up: math.Vec3, pub thick: Vec<f32>, pub jaw: u64 = 0, pub gape: f32 = 0.0, pub kilos: f32 = 0.0, pub bites: bool = true, pub spits: bool = true }
+/// hip: how high its hips are in the file. size: that, beside the hydra all of this was first made for. wide, deep: how far apart its legs stand, likewise. spot, rest: where each bone lies and how it is turned, from the file's own root.
+pub struct Build { pub necks: Vec<Stem>, pub tail: Vec<Stem>, pub hip: f32, pub size: f32, pub wide: f32, pub deep: f32, pub kilos: f32, pub thigh: [u64; 4], pub spot: Vec<math.Vec3>, pub rest: Vec<math.Quat> }
+
+/// How a neck and a tail get thinner towards their end. They are a little slimmer than their skin, so that two may lean on each other.
+fn tapers(thick: f32, off: f32, links: u64) -> Vec<f32> { [thick * (1.0 - off * i.to_f32() / links.to_f32()) for i in 0..=links] }
+
+fn Stem.of(m: model.Model, spot: Vec<math.Vec3>, rest: Vec<math.Quat>, hip: f32, first: u64, links: u64) -> Stem {
+    Stem { first, links, long: m.bones[first + 1].rest.at.length(), root: spot[first].sub(v(0.0, hip, 0.0)), way: rest[first].mul_vec3(math.Vec3.Z), up: rest[first].mul_vec3(math.Vec3.Y), thick: [] }
+}
+pub fn Build.of(m: model.Model) -> Build fails { Bad } {
+    let faults = m.attack_faults()
+    if !faults.is_empty() { fail Bad { why: faults[0].clone() } }
+    let (rest, spot): (Vec<math.Quat>, Vec<math.Vec3>) = ([], [])
+    for b in m.bones {
+        if b.up is .Some(u) { spot.push(spot[u].add(rest[u].mul_vec3(b.rest.at))); rest.push(rest[u].mul(b.rest.turn).normalize_or_identity()) } else { spot.push(b.rest.at); rest.push(b.rest.turn) }
+    }
+    let thigh = [0u64; 4]
+    for k in 0u64..4 {
+        thigh[k] = m.bone("${LEGS[k]}Thigh") ?? fail Bad { why: "there is no bone ${LEGS[k]}Thigh" }
+        if m.bone("${LEGS[k]}Shin") != .Some(thigh[k] + 1) || m.bone("${LEGS[k]}Foot") != .Some(thigh[k] + 2) { fail Bad { why: "${LEGS[k]}: shin and foot have to follow the thigh" } }
+    }
+    let hip = 0.0f32
+    for t in thigh { hip += spot[t].y * 0.25 }
+    let size = hip / 1.05
+    let wide = (spot[thigh[0]].x - spot[thigh[1]].x + spot[thigh[2]].x - spot[thigh[3]].x) * 0.5 / 1.02
+    let deep = (spot[thigh[0]].z + spot[thigh[1]].z - spot[thigh[2]].z - spot[thigh[3]].z) * 0.5 / 1.67
+    if !(size > 0.0) || !(wide > 0.0) || !(deep > 0.0) { fail Bad { why: "its legs don't stand where a beast's do" } }
+    let kilos = if m.attack is .Some(a) { a.kilos } else { 5000.0 * size * wide * deep }
+    let necks: Vec<Stem> = []
+    loop {
+        let k = necks.len() + 1
+        let .Some(first) = m.bone("Neck${k}_0") else { break }
+        let links = 0u64
+        while m.bone("Neck${k}_$links") == .Some(first + links) { links += 1 }
+        if links < 5 || m.bone("Head$k") != .Some(first + links) { fail Bad { why: "neck $k needs at least 5 links in a row, and Head$k after them" } }
+        let n = Stem.of(m, spot, rest, hip, first, links)
+        n.thick = tapers(around(m, first, first + links / 2) * 0.90, 0.35, links)
+        n.jaw = m.bone("Jaw$k") ?? first + links
+        n.gape = 0.8
+        n.kilos = kilos * 0.038
+        if m.attack is .Some(a) { if a.parts.find_index({ p => p.to == "Head$k" }) is .Some(i) {
+            let p: view model.Strike = a.parts[i]
+            n.kilos = p.kilos
+            n.gape = if p.jaw.is_empty() { 0.0 } else { p.gape }
+            n.bites = p.does.find_index({ d => d == "bite" || d == "grab" || d == "sting" }) is .Some(_)
+            n.spits = p.does.find_index({ d => d == "spit" }) is .Some(_)
+        } else { n.bites = false; n.spits = false } }
+        necks.push(move n)
+    }
+    if necks.is_empty() { fail Bad { why: "it has no neck: there is no bone Neck1_0" } }
+    let tail: Vec<Stem> = []
+    if m.bone("Tail0") is .Some(first) {
+        let links = 0u64
+        while m.bone("Tail$links") == .Some(first + links) { links += 1 }
+        if links > 4 {
+            let t = Stem.of(m, spot, rest, hip, first, links)
+            t.thick = tapers(around(m, first, first + 2) * 1.30, 0.92, links)
+            t.kilos = kilos * 0.076
+            tail.push(move t)
+        }
+    }
+    Build { necks: move necks, tail: move tail, hip, size, wide, deep, kilos, thigh, spot: move spot, rest: move rest }
+}
+/// How far the skin lies from the bones first to last, on average.
+fn around(m: model.Model, first: u64, last: u64) -> f32 {
+    let (sum, many) = (0.0f32, 0.0f32)
+    for p in m.parts { if p.bends { for i in 0..p.points.len() / model.POINT {
+        let o = i * model.POINT
+        let best = 0u64
+        for k in 1u64..4 { if p.points[o + 36 + k] > p.points[o + 36 + best] { best = k } }
+        let b = p.points[o + 32 + best].to_u64()
+        if b < first || b > last { continue }
+        let q = m.bones[b].undo.transform_point3(v(at(p, o), at(p, o + 4), at(p, o + 8)))
+        sum += std.f32.hypot(q.x, q.y)
+        many += 1.0
+    } } }
+    // bare bones: as a beast's neck usually is
+    if many == 0.0 { return m.bones[first + 1].rest.at.length() * 0.8 }
+    sum / many
+}
+fn at(p: model.Part, o: u64) -> f32 { f32.from_bits(std.bytes.load_u32_le(p.points, o)) }
+
+/// How long the necks are, from root to head.
+pub fn Build.long(b: Build) -> f32 { let most = 0.0f32; for n in b.necks { most = most.max(n.long * n.links.to_f32()) }; most }
+
+/// The body that walks, by the places of its own bones. limbs/kinds.blood has the same for the first hydra, with its numbers written down.
+pub fn Build.walker(b: Build) -> limbs.Beast {
+    let legs: Vec<limbs.Leg> = []
+    for k in 0u64..4 {
+        let (hip, knee, foot) = (b.spot[b.thigh[k]], b.spot[b.thigh[k] + 1], b.spot[b.thigh[k] + 2])
+        // the side its knee is on when it bends: a front leg's elbow points back
+        let t = (hip.y - knee.y) / (hip.y - foot.y).max(0.001)
+        let bends = knee.z - (hip.z + (foot.z - hip.z) * t)
+        let front = if bends.abs() > 0.01 * b.size { bends > 0.0 } else { k > 1 }
+        legs.push(limbs.Leg { on: 0, hip: v(hip.x, hip.y - b.hip, hip.z), rest: v(foot.x, 0.0, foot.z), bones: [hip.distance(knee), knee.distance(foot)], folds: [2.7], thick: [0.3 * b.size, 0.24 * b.size, 0.2 * b.size], knee: v(0.0, 0.0, if front { 1.0 } else { -1.0 }), sole: foot.y })
+    }
+    let slow = b.size.sqrt()
+    limbs.Beast { segments: [limbs.Segment { kilos: b.kilos, half: v(0.72 * b.wide, 0.62 * b.size, 1.45 * b.deep) }], legs: move legs, stand: b.hip * 0.933, reach: 0.30 * b.size, lift: 0.16 * b.size, swing: 0.36 * slow, strong: 1.1, fastest: 2.2 * slow }
+}

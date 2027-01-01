@@ -1,0 +1,109 @@
+namespace limbs
+
+fn paving(x: f32, z: f32) -> f32 { let _ = x + z; 0.0 }
+fn cobbles(x: f32, z: f32) -> f32 { 0.05 * std.f32.sin(x * 5.0) * std.f32.sin(z * 4.0) + 0.18 * z.max(0.0).min(8.0) }
+struct Strode { far: f32, steps: f32, most: f32, least: f32, slid: f32, tall: f32, low: f32, toes: f32, knee: f32, mid: f32, both: f32, reached: f32, tipped: f32 }
+/// Walks for so long after two seconds to get going, and tells what the feet did.
+fn strode(fast: f32, seconds: f32) -> Strode {
+    let b = person(1.95, 100.0)
+    b.put(math.Vec3.ZERO, 0.0, { x, z => paving(x, z) })
+    let r = Strode { far: 0.0, steps: 0.0, most: 0.0, least: 9.0, slid: 0.0, tall: 0.0, low: 9.0, toes: -9.0, knee: 9.0, mid: 9.0, both: 0.0, reached: 0.0, tipped: 0.0 }
+    let from = 0.0f32
+    let ticks = ((seconds + 2.0) / TICK).to_u64()
+    for t in 0..ticks {
+        let was = [b.legs[0].foot, b.legs[1].foot]
+        let did = [b.legs[0].does, b.legs[1].does]
+        b.wish = Wish { go: v(0.0, 0.0, fast) }
+        b.step(TICK * 1.0001, { x, z => paving(x, z) })
+        if t.to_f32() * TICK < 2.0 { from = b.segments[0].at.z; continue }
+        for k in 0u64..2 {
+            if did[k] == .Stands && b.legs[k].does == .Stands { r.slid = r.slid.max(was[k].distance(b.legs[k].foot)) }
+            if did[k] == .Steps && b.legs[k].does == .Stands { r.steps += 1.0; r.toes = r.toes.max(b.legs[k].pitch); r.knee = r.knee.min(b.legs[k].stretch(b.segments[0], b.legs[k].foot)); let ahead = b.legs[k].foot.z - b.legs[1 - k].foot.z; r.most = r.most.max(ahead); r.least = r.least.min(ahead) }
+            if b.legs[k].does == .Stands { r.reached = r.reached.max(b.legs[k].stretch(b.segments[0], b.legs[k].foot)) }
+        }
+        if b.standing() == 1 { for k in 0u64..2 { if b.legs[k].does == .Stands { r.mid = r.mid.min(b.legs[k].stretch(b.segments[0], b.legs[k].foot)) } } }
+        if b.standing() == 2 { r.both += TICK / seconds }
+        r.tall = r.tall.max(b.segments[0].at.y)
+        r.low = r.low.min(b.segments[0].at.y)
+        r.tipped = r.tipped.max(1.0 - b.segments[0].turn.mul_vec3(math.Vec3.Y).y)
+    }
+    r.far = b.segments[0].at.z - from
+    r
+}
+test "a person walks to an even time, one foot past the other" {
+    for fast in [0.7f32, 1.0, 1.4, 1.8, 2.8] {
+        let r = strode(fast, 8.0)
+        sure(r.far > fast * 8.0 * 0.9, "$fast is too slow: ${r.far}")
+        sure(r.least > 0.75 * r.most && r.least > 0.3 * fast.min(1.6), "$fast uneven: ${r.least} to ${r.most}")
+        sure(r.steps > 8.0 && r.steps < 28.0, "$fast has ${r.steps} steps")
+        sure(r.toes < -0.2 && r.knee > 0.93, "$fast comes down on the toes or a bent knee: ${r.toes} ${r.knee}")
+        sure(r.slid < 0.001 && r.tipped < 0.1, "$fast slides or tips")
+    }
+}
+test "it sets out, stops with both feet down, and a shove only costs it a step" {
+    let b = person(1.95, 100.0)
+    b.put(math.Vec3.ZERO, 0.0, { x, z => paving(x, z) })
+    for t in 0u64..2400 {
+        b.wish = Wish { go: v(0.0, 0.0, if t < 1680 { 1.4f32 } else { 0.0 }) }
+        if t == 960 { let at = b.segments[0].at; b.push(0, at, v(110.0, 0.0, 0.0)) }
+        b.step(TICK * 1.0001, { x, z => paving(x, z) })
+        sure(b.segments[0].turn.mul_vec3(math.Vec3.Y).y > 0.7, "falls at $t")
+    }
+    sure(b.standing() == 2 && b.stride.goes < 0.01 && b.segments[0].speed.length() < 0.05, "doesn't come to rest")
+    sure(b.segments[0].at.z > 7.0, "comes only ${b.segments[0].at.z} m far")
+}
+test "it walks over stones and up a slope without falling" {
+    let b = person(1.95, 100.0)
+    b.put(math.Vec3.ZERO, 0.0, { x, z => cobbles(x, z) })
+    for t in 0u64..2400 { b.wish = Wish { go: v(0.0, 0.0, 1.3) }; b.step(TICK * 1.0001, { x, z => cobbles(x, z) }); sure(b.segments[0].turn.mul_vec3(math.Vec3.Y).y > 0.7, "falls at $t") }
+    sure(b.segments[0].at.z > 9.0, "comes only ${b.segments[0].at.z} m far")
+}
+test "it turns round on small steps without crossing its legs" {
+    let b = person(1.95, 100.0)
+    b.put(math.Vec3.ZERO, 0.0, { x, z => paving(x, z) })
+    let (narrow, wide) = (9.0f32, 0.0f32)
+    let face = 0.0f32
+    for t in 0u64..960 {
+        if t > 240 { face = (face + 2.4 * TICK).min(3.0) }
+        let (sn, cs) = std.f32.sin_cos(face)
+        b.wish = Wish { go: v(sn, 0.0, cs).scale(if t < 240 { 1.4f32 } else { 0.3 }), face }
+        b.step(TICK * 1.0001, { x, z => paving(x, z) })
+        let apart = b.segments[0].turn.conjugate().mul_vec3(b.legs[0].foot.sub(b.legs[1].foot))
+        if b.standing() == 2 { narrow = narrow.min(apart.x); wide = wide.max(apart.length()) }
+    }
+    sure(narrow > -0.05 && wide < 1.15, "crosses its legs: $narrow $wide")
+}
+test "it sets out in another direction without going to its knees" {
+    for wants in [1.2f32, 2.4, 3.1] {
+        let b = person(1.95, 100.0)
+        b.put(math.Vec3.ZERO, 0.0, { x, z => paving(x, z) })
+        let face = 0.0f32
+        let low = 9.0f32
+        for t in 0u64..960 {
+            if t > 120 { face = (face + 2.4 * TICK).min(wants) }
+            let (sn, cs) = std.f32.sin_cos(face)
+            b.wish = if t > 120 { Wish { go: v(sn, 0.0, cs).scale(1.6 * (0.1 + 0.9 * std.f32.cos(wants - face).max(0.0))), face } } else { Wish {} }
+            b.step(TICK * 1.0001, { x, z => paving(x, z) })
+            low = low.min(b.segments[0].at.y / b.stand)
+        }
+        sure(low > 0.92, "goes down to $low")
+    }
+}
+test "it stops from any moment of a stride, upright, and stands with its feet together" {
+    let worst = 0.0f32
+    for i in 0u64..16 {
+        let b = person(1.95, 100.0)
+        b.put(math.Vec3.ZERO, 0.0, { x, z => paving(x, z) })
+        let stop = 380 + i * 20
+        let (tips, spins, low, wide) = (0.0f32, 0.0f32, 9.0f32, 0.0f32)
+        for t in 0u64..stop + 600 {
+            b.wish = Wish { go: v(0.0, 0.0, if t < stop { 1.5f32 } else { 0.0 }) }
+            b.step(TICK * 1.0001, { x, z => paving(x, z) })
+            let s = b.segments[0]
+            if t > stop { tips = tips.max(1.0 - s.turn.mul_vec3(math.Vec3.Y).y); spins = spins.max(s.face().abs()); low = low.min(s.at.y / b.stand) }
+        }
+        wide = flat(b.legs[0].foot.sub(b.legs[1].foot)).length()
+        worst = worst.max(tips * 10.0).max(spins).max((0.94 - low) * 10.0).max(wide - 0.35)
+    }
+    sure(worst < 0.3, "stops badly: $worst")
+}

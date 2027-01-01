@@ -1,0 +1,222 @@
+/// The skin of a wing, made on the spread one, in spans, for the left side: a bat's, stretched between arm and fingers, or feather upon feather.
+namespace wings
+
+/// A point: where, which way it faces, its place on the picture, and up to four bones of the wing with their shares.
+@derive(Copy)
+struct Dot { at: math.Vec3, face: math.Vec3, uv: math.Vec2, on: Hold }
+struct Skin { dots: Vec<Dot>, tri: Vec<u32> }
+
+/// Bones and their shares: at most four count.
+@derive(Copy)
+struct Hold { bone: [u64; 6] = [0; 6], much: [f32; 6] = [0.0; 6] }
+fn one(bone: u64) -> Hold { let h = Hold {}; h.bone[0] = bone; h.much[0] = 1.0; h }
+fn Hold.with(h: Hold, o: Hold, t: f32) -> Hold {
+    let all = Hold {}
+    for i in 0u64..6 { all.gets(h.bone[i], h.much[i] * (1.0 - t)); all.gets(o.bone[i], o.much[i] * t) }
+    all
+}
+fn Hold.gets(mut h: Hold, bone: u64, much: f32) {
+    if much <= 0.0 { return }
+    for i in 0u64..6 { if h.much[i] > 0.0 && h.bone[i] == bone { h.much[i] += much; return } }
+    for i in 0u64..6 { if h.much[i] <= 0.0 { h.bone[i] = bone; h.much[i] = much; return } }
+}
+/// The four heaviest, as they stand in the file: bytes that add up to 255.
+fn Hold.bytes(h: Hold) -> ([u64; 4], [u8; 4]) {
+    let left = h.much
+    let (bones, shares): ([u64; 4], [f32; 4]) = ([0; 4], [0.0; 4])
+    let sum = 0.0f32
+    for k in 0u64..4 {
+        let best = 0u64
+        for i in 1u64..6 { if left[i] > left[best] { best = i } }
+        bones[k] = h.bone[best]
+        shares[k] = left[best].max(0.0)
+        sum += shares[k]
+        left[best] = -1.0
+    }
+    let out: [u8; 4] = [0; 4]
+    let rest = 255u64
+    for k in 1u64..4 { let b = (shares[k] / sum * 255.0).round().to_u64(); out[k] = b.to_u8(); rest -= b }
+    out[0] = rest.to_u8()
+    (bones, out)
+}
+
+const ARM: u64 = 0
+const FORE: u64 = 1
+const FLANK: u64 = 8
+
+/// The lines the skin of a bat is stretched between, from u 0 to 1: where on the spread wing, and what holds it there.
+enum Line { Upper, Lower, Finger { k: u64 }, Hind, Side }
+fn go(u: f32, a: (f32, f32), e: (f32, f32)) -> math.Vec3 { v(a.0 + (e.0 - a.0) * u, 0.0, a.1 + (e.1 - a.1) * u) }
+fn Line.at(l: Line, u: f32) -> (math.Vec3, Hold) {
+    let s = bat(0.0, 0.0)
+    let elbow = one(ARM).with(one(FORE), 0.5)
+    match l {
+        // both from the elbow: to the shoulder, and to the wrist
+        .Upper => (go(u, s[1], s[0]), one(ARM).with(one(FORE), 0.5 * (1.0 - u / 0.2).max(0.0))),
+        .Lower => (go(u, s[1], s[2]), one(FORE).with(one(ARM), 0.5 * (1.0 - u / 0.2).max(0.0))),
+        .Finger { k } => {
+            let (a, m, e) = (s[2], s[3 + k], s[6 + k])
+            let (p, q, r) = ((1.0 - u) * (1.0 - 2.0 * u), 4.0 * u * (1.0 - u), u * (2.0 * u - 1.0))
+            (v(a.0 * p + m.0 * q + e.0 * r, 0.0, a.1 * p + m.1 * q + e.1 * r), one(2 + k * 2).with(one(3 + k * 2), soft(0.38, 0.62, u)))
+        }
+        .Hind => (go(u, s[1], s[9]).add(v(0.0, 0.0, -0.05 * u * (1.0 - u) * 4.0 * 0.4)), elbow.with(one(FLANK), u)),
+        .Side => (go(u, s[0], s[9]), one(ARM).with(one(FLANK), u)),
+    }
+}
+
+/// Skin between two lines that begin close together, seen from both sides. cut: how deep its free edge is bowed in. belly: how far it stands up in the middle.
+fn Skin.sheet(mut s: Skin, a: Line, e: Line, cut: f32, belly: f32) {
+    let (long, wide) = (10u64, 8u64)
+    let at: Vec<math.Vec3> = []
+    let on: Vec<Hold> = []
+    for i in 0..=long { for j in 0..=wide {
+        let t = j.to_f32() / wide.to_f32()
+        let arc = 4.0 * t * (1.0 - t)
+        let u = i.to_f32() / long.to_f32() * (1.0 - cut * arc)
+        let ((p, h), (q, k)) = (a.at(u), e.at(u))
+        at.push(p.lerp(q, t).add(v(0.0, belly * arc * std.f32.sin(u * std.f32.PI * 0.85), 0.0)))
+        on.push(h.with(k, t))
+    } }
+    let face: Vec<math.Vec3> = Vec.filled(at.len(), math.Vec3.ZERO)
+    let tri: Vec<u32> = []
+    let row = wide + 1
+    for i in 0..long { for j in 0..wide {
+        let q = i * row + j
+        for t in [[q, q + 1, q + row], [q + 1, q + row + 1, q + row]] {
+            let n = at[t[1]].sub(at[t[0]]).cross(at[t[2]].sub(at[t[0]]))
+            // all of it looks up
+            let t = if n.y >= 0.0 { t } else { [t[0], t[2], t[1]] }
+            let n = if n.y >= 0.0 { n } else { n.neg() }
+            if n.length() < 1.0e-9 { continue }
+            for k in t { face[k] = face[k].add(n); tri.push(k.to_u32()) }
+        }
+    } }
+    for side in [1.0f32, -1.0] {
+        let from = s.dots.len().to_u32()
+        // a hair apart, so that neither shines through the other
+        for i in 0..at.len() { let f = face[i].normalize_or_zero().scale(side); s.dots.push(Dot { at: at[i].add(f.scale(0.0006)), face: f, uv: map(at[i]), on: on[i] }) }
+        for i in 0..tri.len() / 3 { let t = [tri[i * 3], tri[i * 3 + 1], tri[i * 3 + 2]]; for k in (if side > 0.0 { t } else { [t[0], t[2], t[1]] }) { s.tri.push(from + k) } }
+    }
+}
+/// A bone under the skin, round, with a knob where it is `knob` times as thick.
+fn Skin.bone(mut s: Skin, line: [(math.Vec3, Hold, f32)]) {
+    let sides = 7u64
+    let from = s.dots.len()
+    for i in 0..line.len() {
+        let (p, on, thick) = line[i]
+        let way = line[std.num.min(i + 1, line.len() - 1)].0.sub(line[if i > 0 { i - 1 } else { 0 }].0).normalize_or_zero()
+        let flat_ = way.cross(math.Vec3.Y).normalize_or_zero()
+        let high = flat_.cross(way)
+        for k in 0..=sides {
+            let (sn, cs) = std.f32.sin_cos(k.to_f32() * 2.0 * std.f32.PI / sides.to_f32())
+            let n = flat_.scale(cs).add(high.scale(sn))
+            s.dots.push(Dot { at: p.add(n.scale(thick)), face: n, uv: map(p.add(n.scale(thick * 0.8))), on })
+        }
+    }
+    let row = sides + 1
+    for i in 0..line.len() - 1 { for k in 0..sides {
+        let q = from + i * row + k
+        s.faces([q, q + 1, q + row + 1, q + row])
+    } }
+}
+/// Four corners as two triangles that look the way their points do.
+fn Skin.faces(mut s: Skin, q: [u64; 4]) {
+    for t in [[q[0], q[1], q[2]], [q[0], q[2], q[3]]] {
+        let (a, b, c) = (s.dots[t[0]], s.dots[t[1]], s.dots[t[2]])
+        let n = b.at.sub(a.at).cross(c.at.sub(a.at))
+        if n.length() < 1.0e-12 { continue }
+        for k in (if n.dot(a.face.add(b.face).add(c.face)) >= 0.0 { t } else { [t[0], t[2], t[1]] }) { s.tri.push(k.to_u32()) }
+    }
+}
+
+/// The picture of a bat's wing shows it from above, spread.
+const LEFT: f32 = -0.04
+const AHEAD: f32 = 0.14
+const ACROSS: f32 = 1.10
+const DEEP: f32 = 0.55
+fn map(p: math.Vec3) -> math.Vec2 { math.Vec2.new((p.x - LEFT) / ACROSS, (AHEAD - p.z) / DEEP) }
+
+fn thick(k: u64, u: f32) -> f32 {
+    if k == ARM { return 0.034 - 0.018 * u }
+    if k == FORE { return 0.017 - 0.004 * u + 0.004 * std.f32.exp(-u * u * 60.0) }
+    // knuckles at the wrist and in the middle
+    0.0095 - 0.0070 * u + 0.0030 * std.f32.exp(-(u - 0.5) * (u - 0.5) * 300.0)
+}
+fn bat_skin() -> Skin {
+    let s = Skin { dots: [], tri: [] }
+    s.sheet(.Upper, .Lower, 0.13, 0.006)
+    s.sheet(.Finger { k: 0 }, .Finger { k: 1 }, 0.17, 0.016)
+    s.sheet(.Finger { k: 1 }, .Finger { k: 2 }, 0.15, 0.014)
+    // from the last finger to the flank: they begin at wrist and elbow, not in one spot
+    s.sheet(.Finger { k: 2 }, .Hind, 0.12, 0.020)
+    s.sheet(.Hind, .Side, 0.0, 0.010)
+    let line: Vec<(math.Vec3, Hold, f32)> = []
+    for i in 0u64..=6 { let u = i.to_f32() / 6.0; let (p, on) = Line.Upper.at(1.0 - u); line.push((p, on, thick(ARM, u))) }
+    for i in 1u64..=6 { let u = i.to_f32() / 6.0; let (p, on) = Line.Lower.at(u); line.push((p, on, thick(FORE, u))) }
+    s.bone(line)
+    for k in 0u64..3 {
+        line.clear()
+        for i in 0u64..=10 { let u = i.to_f32() / 10.0; let (p, on) = Line.Finger { k }.at(u); line.push((p, on, thick(2 + k, u))) }
+        s.bone(line)
+    }
+    // the thumb is a claw
+    let (w, on) = Line.Lower.at(1.0)
+    s.bone([(w, on, 0.013), (w.add(v(0.006, 0.004, 0.030)), on, 0.010), (w.add(v(0.020, 0.002, 0.055)), on, 0.006), (w.add(v(0.040, -0.008, 0.072)), on, 0.0008)])
+    s
+}
+
+/// One feather, lying in the frame of a bone: z along it, y its upper side. side: 1 seen from above, -1 from below. shade: which of the four painted feathers.
+fn Skin.feather(mut s: Skin, j: Joint, long: f32, wide: f32, on: Hold, side: f32, lift: f32, shade: u64, pieces: u64) {
+    let across = j.face.cross(j.way).normalize_or_zero()
+    let up = j.way.cross(across)
+    let from = s.dots.len()
+    for i in 0..=pieces {
+        let t = i.to_f32() / pieces.to_f32()
+        // narrow at the root, full in the middle, round at the tip
+        let half = wide * 0.5 * (0.30 + 0.70 * soft(0.0, 0.35, t)) * (if t > 0.72 { let q = (t - 0.72) / 0.28; (1.0 - q * q * 0.94).max(0.0).sqrt() } else { 1.0 })
+        for k in 0u64..3 {
+            let x = k.to_f32() - 1.0
+            // the front vane is narrower than the hind one, and both hang a little from the shaft
+            let w = half * x * (if x > 0.0 { 0.72f32 } else { 1.16 })
+            let p = j.at.add(j.way.scale(t * long)).add(across.scale(w)).add(up.scale(lift * side - 0.10 * w.abs() - 0.05 * long * t * t))
+            let n = up.add(across.scale(0.25 * x)).normalize_or_zero().scale(side)
+            s.dots.push(Dot { at: p, face: n, uv: math.Vec2.new((shade.to_f32() + 0.5 + 0.44 * w / (wide * 0.58)) / 4.0, 0.01 + 0.98 * t), on })
+        }
+    }
+    for i in 0..pieces { for k in 0u64..2 { let q = from + i * 3 + k; s.faces([q, q + 1, q + 4, q + 3]) } }
+}
+fn feather_skin() -> Skin {
+    let s = Skin { dots: [], tri: [] }
+    let spots = arm(0.0, 0.0, 0.0)
+    // the arm under them
+    let line: Vec<(math.Vec3, Hold, f32)> = []
+    for i in 0u64..=12 {
+        let place = i.to_f32() * 0.25
+        let p = part_of(spots, place)
+        let j = place.min(2.99).to_u64()
+        let t = place - j.to_f32()
+        let on = if t < 0.3 && j > 0 { one(j).with(one(j - 1), 0.5 - t / 0.6) } else if t > 0.7 && j < 2 { one(j).with(one(j + 1), (t - 0.7) / 0.6) } else { one(j) }
+        line.push((v(p.0, 0.0, p.1), on, 0.034 - 0.027 * place / 3.0))
+    }
+    let from = s.dots.len()
+    s.bone(line)
+    for i in from..s.dots.len() { s.dots[i].uv = math.Vec2.new(3.5 / 4.0 + 0.02 * s.dots[i].face.z, 0.3 + 0.4 * s.dots[i].at.x) }
+    for q in 0..FLIGHT.len() { let r = FLIGHT[q]; for i in 0..r.many {
+        let (place, long, _) = r.one(i)
+        let (bone, t) = quills(place)
+        let j = Lie { now: .None }.quill(spots, r, i, 0.0, 0.0)
+        for side in [1.0f32, -1.0] { s.feather(j, long, r.wide * 1.30, one(bone).with(one(bone + 1), t), side, 0.0005, q, 6) }
+    } }
+    for q in 0..COVER.len() { let r = COVER[q]; for i in 0..r.many {
+        let (place, long, open) = r.one(i)
+        let little = std.f32.sin(i.to_f32() * 12.9 + q.to_f32() * 4.1) * 0.03
+        let (sn, cs) = std.f32.sin_cos(open + little)
+        let root = part_of(spots, place)
+        let way = v(cs, 0.0, sn)
+        // it goes with the long ones it lies over
+        let (bone, t) = quills(place)
+        let j = Joint { up: .None, at: v(root.0, 0.0, root.1), way, face: v(0.0, 1.0, 0.0).add(way.cross(math.Vec3.Y).scale(0.16)).normalize_or_zero() }
+        for side in [1.0f32, -1.0] { s.feather(j, long, r.wide * 1.25, one(bone).with(one(bone + 1), t), side, 0.0045 * r.lift + 0.002, if r.colour > 0.2 { 2 } else { 3 }, 4) }
+    } }
+    s
+}

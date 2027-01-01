@@ -1,0 +1,538 @@
+/// Walking as falling and catching. The feet are the only thing that pushes a body: its weight tips over the one it stands on, and the next foot
+/// has to come down where it catches it. Walking, stopping, standing and stumbling are the same sum with other steps.
+///
+/// The unstable part of the motion, x + v / w, is where the body would come to rest if it stepped there now (Hof's capture point). It is planned
+/// backwards from the last of the next steps (Englsberger and others 2015), the pressure under the feet keeps the body on that plan as far as a
+/// foot reaches, and what the pressure can't do, the next step does: it lands somewhere else, sooner. So a shove, a miss or a hill need no move of
+/// their own. The hips, trunk and arms above are a `Body` with weight and muscles; the legs reach from its hips to the feet.
+namespace moves
+
+/// One step of the sums, in seconds.
+pub const STRIDE_TICK: f32 = 1.0 / 240.0
+priv const AHEAD: u64 = 4
+/// A foot is looked at every TILT radians, STEEP times down and as often up.
+priv const TILT: f32 = 0.05
+priv const STEEP: u64 = 24
+
+/// How one foot steps.
+@derive(Copy)
+pub struct Tread {
+    /// seconds in the air, or dragged
+    pub takes: f32 = 0.42
+    /// seconds with both feet down after it has landed
+    pub both: f32 = 0.14
+    /// its share of the way both feet make in two steps: how far past the other it comes down. 0.5 is even; more than 1 and the other never passes it.
+    pub share: f32 = 0.5
+    /// how high it is lifted, in leg lengths. 0 drags it along the ground.
+    pub lift: f32 = 0.06
+    /// how it is tipped on its way and as it lands, in radians: toes up is more than 0
+    pub tip: f32 = -0.2
+    pub lands: f32 = 0.2
+    /// 0 comes down softly, 1 is stamped down
+    pub stamp: f32 = 0.0
+    /// toes out, in radians
+    pub out: f32 = 0.1
+}
+
+/// How somebody walks. Lengths in leg lengths, so it fits any size.
+@derive(Copy)
+pub struct Tramp {
+    pub left: Tread = Tread {}
+    pub right: Tread = Tread {}
+    /// from the middle to each foot
+    pub wide: f32 = 0.12
+    /// how far the legs stretch: 1 is straight, 0.94 walks with bent knees
+    pub tall: f32 = 0.985
+    /// how eagerly the legs hold the hips up, in radians a second, and how much that is damped: 14 is firm, 8 sinks into every step
+    pub springs: f32 = 12.0
+    pub damps: f32 = 0.7
+    /// how firmly the pressure under the feet keeps to the plan
+    pub firm: f32 = 3.0
+    /// how much the hips turn with the legs and drop on the side that steps, in radians
+    pub twist: f32 = 0.12
+    pub drop: f32 = 0.06
+    /// how far the hips are tipped forward, in radians
+    pub stoop: f32 = 0.0
+    /// seconds from wanting to go until the first foot leaves the ground: 0.45 strolls off, 0.12 is somebody on their guard
+    pub starts: f32 = 0.45
+    /// how eagerly they turn to where they want to look, a second
+    pub turns: f32 = 3.0
+    /// how far beside the middle the feet can press to keep the hips from tipping, in leg lengths. A narrow stance has 0.09, a wide one more.
+    pub braced: f32 = 0.09
+    /// the foot that is ahead goes first, as fencers do, and not the one behind
+    pub leads: bool = false
+    /// how much of their own weight the legs still hold the hips with when the feet hardly press: they are heavy too. 0: none
+    pub legs: f32 = 0.0
+}
+
+@derive(Copy)
+priv struct Tramped {
+    /// the spot of the ground under its ankle, which way it points, and how it is tipped over heel or ball
+    at: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    face: f32 = 0.0
+    tip: f32 = 0.0
+    /// above that
+    high: f32 = 0.0
+    from: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    from_face: f32 = 0.0
+    from_tip: f32 = 0.0
+    trod: bool = false
+}
+
+pub struct Stride {
+    pub frame: Frame
+    pub body: Body
+    pub tramp: Tramp
+    /// where they want to go and look
+    pub wish: Wish = Wish {}
+    /// where they lean while they stand, in metres from the middle of their feet
+    pub sway: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub steps: u64 = 0
+    pub fallen: bool = false
+    /// newtons under the feet now, and where they press
+    pub load: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub press: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// how far off the plan they are, in metres at the next landing
+    pub off: f32 = 0.0
+    face: f32 = 0.0
+    turning: Spring = Spring {}
+    soles: [Tramped; 2]
+    /// the foot that steps, or that stepped last while they stand
+    swing: u64 = 0
+    still: bool = true
+    /// seconds into this step. It begins with both feet down.
+    t: f32 = 0.0
+    both: f32 = 0.14
+    takes: f32 = 0.42
+    /// where the foot in the air is to land, planned and as it has to be now
+    land: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    shift: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// from where the pressure comes over, and the end of the plan as seen from the next foot
+    came: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    leaves: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// how high the hips stand over the soles in the wanted pose with both feet under them
+    rise: f32
+    omega: f32
+    rest: f32 = 0.0
+    sink: Spring = Spring {}
+    leans: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    high: f32 = 0.0
+    /// how much higher each foot stands on its own skin, tilt by tilt (see `shod`)
+    raise: Vec<f32> = []
+}
+
+pub fn Stride.new(frame: Frame, move body: Body, tramp: Tramp) -> Stride {
+    let s = Stride { frame, body: move body, tramp, soles: [Tramped {}, Tramped {}], rise: frame.at[frame.hips].y, omega: 3.2 }
+    s.put(math.Vec3.ZERO, 0.0)
+    s
+}
+
+priv fn Tramp.of(t: Tramp, i: u64) -> Tread { if i == 0 { t.left } else { t.right } }
+priv fn side(i: u64) -> f32 { if i == 0 { 1.0f32 } else { -1.0f32 } }
+
+/// The spot under the middle of a sole.
+priv fn Stride.middle(s: Stride, i: u64) -> math.Vec3 { s.soles[i].at.add(turned(s.soles[i].face).mul_vec3(math.Vec3.new(0.0, 0.0, 0.07 * s.frame.leg))) }
+/// Where a foot stands beside its middle when the body is over `at`.
+priv fn Stride.home(s: Stride, i: u64, at: math.Vec3) -> math.Vec3 { at.add(turned(s.face).mul_vec3(math.Vec3.new(side(i) * s.tramp.wide * s.frame.leg, 0.0, -0.07 * s.frame.leg))) }
+
+/// Stands them there in the wanted pose, feet and all.
+pub fn Stride.put(mut s: Stride, at: math.Vec3, face: f32) {
+    s.face = face
+    s.turning = Spring { is: face }
+    for i in 0u64..2 { s.soles[i] = Tramped { at: s.home(i, at), face: face + side(i) * s.tramp.of(i).out } }
+    let hips = s.frame.at[s.frame.hips]
+    let drop = hips.y - s.reach(at)
+    s.body.limbs[0].want = turned(face).mul(math.Quat.from_rotation_x(s.tramp.stoop))
+    s.body.put(at.add(math.Vec3.new(0.0, hips.y - drop, 0.0)), s.body.limbs[0].want)
+    // the middle of the weight over the middle of the feet
+    let off = level(s.body.centre.sub(at))
+    s.body.limbs[0].at = s.body.limbs[0].at.sub(off)
+    s.body.settle()
+    s.high = s.body.limbs[0].at.y
+    s.omega = (PULL / (s.body.centre.y - at.y)).sqrt()
+    s.still = true
+    s.fallen = false
+    s.shift = math.Vec3.ZERO
+}
+
+/// How high the hips may be over `at` with the feet that carry them where they are.
+priv fn Stride.reach(s: Stride, at: math.Vec3) -> f32 {
+    let f: view Frame = s.frame
+    let best = 1.0e9f32
+    // the foot on its way: the hips come down to it before it lands
+    let nears = if s.still || s.t < s.both { 0.0f32 } else { soft(0.35, 0.95, (s.t - s.both) / s.takes) }
+    for i in 0u64..2 {
+        let steps = !s.still && s.swing == i
+        // the foot about to leave rolls up over its ball and doesn't hold the hips down
+        if steps && s.t > 0.35 * s.both && nears <= 0.0 { continue }
+        let sole = s.soles[i]
+        // seen from where the hips will be by then
+        if nears > 0.0 && steps { sole.at = level(s.land).add(s.shift).sub(level(s.body.speed).scale((s.both + s.takes - s.t).max(0.0))).add(math.Vec3.Y.scale(s.land.y)) }
+        let hip = level(at).add(turned(s.face).mul_vec3(level(f.at[f.thigh[i]].sub(f.at[f.hips]))))
+        let d = level(sole.at).distance(hip).min(0.8 * f.leg)
+        let r = f.leg * s.tramp.tall
+        let high = sole.at.y + f.at[f.foot[i]].y + (r * r - d * d).sqrt() + f.at[f.hips].y - f.at[f.thigh[i]].y
+        let lets = if nears > 0.0 && steps { (1.0 - nears) * 0.3 * f.leg } else { 0.0f32 }
+        best = best.min(high + lets)
+    }
+    best
+}
+
+/// Where the ground may be pressed: on a disc under a sole, or anywhere between two that stand.
+priv fn Stride.support(s: Stride, p: math.Vec3) -> math.Vec3 {
+    let a = s.middle(1 - s.swing)
+    let span = s.middle(s.swing).sub(a)
+    let stands = s.still || s.t < s.both
+    let u = if stands { (level(p.sub(a)).dot(level(span)) / level(span).dot(level(span)).max(0.0001)).max(0.0).min(1.0) } else { 0.0f32 }
+    let near = a.add(span.scale(u))
+    let gap = level(p.sub(near))
+    near.add(gap.normalize_or_zero().scale(gap.length().min(0.085 * s.frame.leg)))
+}
+
+/// The next landing spots from here on, and where the plan is as this step ends, seen from the foot that lands then.
+priv fn Stride.plan(mut s: Stride, ground: (f32, f32) -> f32) {
+    let leg = s.frame.leg
+    let tread = s.tramp.of(s.swing)
+    let goes = level(s.wish.go)
+    let round = s.tramp.left.takes + s.tramp.left.both + s.tramp.right.takes + s.tramp.right.both
+    let ahead = turned(s.face)
+    // middles of soles, one after the other
+    let spots = [math.Vec3.ZERO; 6]
+    let from = level(s.middle(1 - s.swing))
+    for k in 0u64..AHEAD {
+        let i = if k % 2 == 0 { s.swing } else { 1 - s.swing }
+        let way = goes.scale(round * s.tramp.of(i).share)
+        let next = from.add(way).add(ahead.mul_vec3(math.Vec3.new(side(i) * 2.0 * s.tramp.wide * leg, 0.0, 0.0)))
+        spots[k] = next
+        from = next
+    }
+    // backwards from standing over the last two
+    let xi = spots[AHEAD - 1].lerp(spots[AHEAD - 2], 0.5)
+    if goes.length() > 0.05 { xi = spots[AHEAD - 2].add(goes.scale(0.5 / s.omega)) }
+    for n in 1..AHEAD {
+        let k = AHEAD - 1 - n
+        // the step in which foot k carries, begun by the pressure coming over from the one before
+        let i = if k % 2 == 0 { 1 - s.swing } else { s.swing }
+        let before = if k == 0 { level(s.middle(1 - s.swing)) } else { spots[k - 1] }
+        xi = s.back(xi, before, spots[k], s.tramp.of(1 - i).both, s.tramp.of(i).takes)
+    }
+    let sole = turned(s.face + side(s.swing) * tread.out).mul_vec3(math.Vec3.new(0.0, 0.0, 0.07 * leg))
+    s.land = spots[0].sub(sole)
+    s.land.y = ground(s.land.x, s.land.z)
+    s.leaves = xi.sub(spots[0])
+}
+/// The unstable point at the beginning of a step, from where it is to be at its end.
+priv fn Stride.back(s: Stride, end: math.Vec3, before: math.Vec3, on: math.Vec3, both: f32, takes: f32) -> math.Vec3 {
+    let w = s.omega
+    let mid = on.add(end.sub(on).scale(std.f32.exp(-w * takes)))
+    let slope = on.sub(before).scale(1.0 / both.max(0.01))
+    let lead = slope.scale(1.0 / w)
+    before.add(lead).add(mid.sub(on).sub(lead).scale(std.f32.exp(-w * both.max(0.01))))
+}
+/// Where the plan is now: the unstable point and the pressure.
+priv fn Stride.now(s: Stride) -> (math.Vec3, math.Vec3) {
+    let w = s.omega
+    let on = level(s.middle(1 - s.swing))
+    if s.still {
+        let mid = level(s.middle(0).lerp(s.middle(1), 0.5)).add(turned(s.face).mul_vec3(s.sway))
+        return (mid, mid)
+    }
+    let next = s.shift.add(level(s.land)).add(turned(s.face + side(s.swing) * s.tramp.of(s.swing).out).mul_vec3(math.Vec3.new(0.0, 0.0, 0.07 * s.frame.leg)))
+    let end = next.add(s.leaves)
+    let left = s.both + s.takes - s.t
+    if s.t >= s.both { return (on.add(end.sub(on).scale(std.f32.exp(-w * left))), on) }
+    let mid = on.add(end.sub(on).scale(std.f32.exp(-w * s.takes)))
+    let slope = on.sub(s.came).scale(1.0 / s.both.max(0.01))
+    let lead = slope.scale(1.0 / w)
+    let c = s.came.add(slope.scale(s.t))
+    (c.add(lead).add(mid.sub(on).sub(lead).scale(std.f32.exp(-w * (s.both - s.t)))), c)
+}
+
+/// Begins the step of one foot. Both stay down for `both` seconds first.
+priv fn Stride.lift(mut s: Stride, foot: u64, both: f32) {
+    s.came = level(s.press)
+    s.swing = foot
+    s.still = false
+    s.t = 0.0
+    s.both = both
+    s.takes = s.tramp.of(foot).takes
+    s.shift = math.Vec3.ZERO
+}
+
+/// One moment further. `ground` says how high the ground is at x, z. Before it, say in `body` what the arms and the trunk want.
+pub fn Stride.step(mut s: Stride, dt: f32, ground: (f32, f32) -> f32) {
+    for i in 0u64..2 { s.soles[i].trod = false }
+    s.rest += dt
+    while s.rest >= STRIDE_TICK {
+        s.tick(ground)
+        s.rest -= STRIDE_TICK
+    }
+}
+
+/// One step of the sums, for whoever pushes the body meanwhile.
+pub fn Stride.tick(mut s: Stride, ground: (f32, f32) -> f32) {
+    let dt = STRIDE_TICK
+    let leg = s.frame.leg
+    let w = s.omega
+    s.face = s.turning.to(s.turning.is + wrap(s.wish.face - s.turning.is), s.tramp.turns, dt)
+    let xi = level(s.body.centre).add(level(s.body.speed).scale(1.0 / w))
+    if s.still {
+        let mid = level(s.middle(0).lerp(s.middle(1), 0.5))
+        let off = xi.sub(s.support(xi))
+        s.off = off.length()
+        if level(s.wish.go).length() > 0.05 {
+            // the foot that is behind goes first, or the one ahead if they fence; the pressure has to come off it
+            let back = (s.soles[0].at.sub(s.soles[1].at).dot(level(s.wish.go)) <= 0.0) != s.tramp.leads
+            s.press = mid
+            s.lift(if back { 0 } else { 1 }, s.tramp.starts)
+            s.plan(ground)
+        } else if level(off).length() > 0.004 {
+            s.lift(if turned(-s.face).mul_vec3(xi.sub(mid)).x >= 0.0 { 0 } else { 1 }, 0.02)
+            s.plan(ground)
+        }
+    } else {
+        s.t += dt
+        if s.t < s.both + s.takes * 0.7 { s.plan(ground) }
+    }
+    let (want, on) = s.now()
+    let press = s.support(on.add(xi.sub(want).scale(1.0 + s.tramp.firm / w)))
+    if !s.still && s.t >= s.both {
+        // where they will be at the landing if nothing changes, and so where the foot has to go
+        let left = (s.both + s.takes - s.t).max(0.0)
+        let u = 1.0 - left / s.takes
+        let ends = level(press).add(xi.sub(level(press)).scale(std.f32.exp(w * left)))
+        let sole = turned(s.face + side(s.swing) * s.tramp.of(s.swing).out).mul_vec3(math.Vec3.new(0.0, 0.0, 0.07 * leg))
+        let miss = ends.sub(s.leaves).sub(level(s.land).add(sole))
+        s.off = miss.sub(s.shift).length()
+        if u < 0.85 {
+            let to = level(s.land).add(miss)
+            // no farther than a leg can step, and not through the other foot
+            let stands = level(s.soles[1 - s.swing].at)
+            let way = turned(-s.face).mul_vec3(to.sub(stands))
+            way.x = side(s.swing) * (way.x * side(s.swing)).max(0.10 * leg)
+            if way.length() > 0.95 * leg { way = way.scale(0.95 * leg / way.length()) }
+            let goal = stands.add(turned(s.face).mul_vec3(way)).sub(level(s.land))
+            s.shift = s.shift.lerp(goal, 1.0 - std.f32.exp(-30.0 * dt))
+            // far off: the foot hurries
+            if miss.length() > 0.22 * leg { s.t += dt * 0.8 }
+        }
+    }
+    s.carry(press, dt, ground)
+    s.feet(dt, ground)
+    if s.body.centre.y - s.soles[1 - s.swing].at.y < 0.55 * (PULL / (w * w)) || xi.distance(level(s.soles[1 - s.swing].at)) > 1.5 * leg { s.fallen = true }
+}
+
+/// The ground pushes the body, from under the feet and nowhere else.
+priv fn Stride.carry(mut s: Stride, press: math.Vec3, dt: f32, ground: (f32, f32) -> f32) {
+    let hips = s.body.limbs[0]
+    let kg = s.body.kg
+    // the edge of a foot answers a moment later than the hips ask
+    s.leans = s.leans.lerp(s.body.tips, 1.0 - std.f32.exp(-20.0 * dt))
+    let tips = s.leans
+    let goal = s.reach(hips.at)
+    s.high += (goal - s.high) * (1.0 - std.f32.exp(-25.0 * dt))
+    let k = s.tramp.springs
+    let up = (kg * (PULL + k * k * (s.high - hips.at.y) - 2.0 * s.tramp.damps * k * hips.speed.y)).max(0.0).min(3.0 * kg * PULL)
+    let d = press.sub(s.body.centre)
+    d.y = ground(press.x, press.z) - s.body.centre.y
+    // turning the hips upright presses on the edge of the foot too; one point under the feet has to do both
+    let push = math.Vec3.new((d.x * up - tips.z) / d.y, up, (tips.x + d.z * up) / d.y)
+    let slide = level(push).length()
+    let grip = 0.9 * up
+    if slide > grip { push = math.Vec3.new(push.x * grip / slide, up, push.z * grip / slide) }
+    let sum = s.body.centre
+    // the hips turn with the legs, and hang a little on the side that has no foot down
+    let apart = turned(-s.face).mul_vec3(s.soles[0].at.sub(s.soles[1].at)).z / s.frame.leg
+    let hangs = if s.still || s.t < s.both { 0.0f32 } else { side(s.swing) * std.f32.sin(((s.t - s.both) / s.takes).min(1.0) * std.f32.PI) }
+    let sink = s.sink.to(hangs, 14.0, dt)
+    s.body.limbs[0].want = turned(s.face - s.tramp.twist * apart * 2.0).mul(math.Quat.from_rotation_z(-s.tramp.drop * sink)).mul(math.Quat.from_rotation_x(s.tramp.stoop))
+    s.body.push(0, push, sum)
+    if !s.body.shells.is_empty() {
+        for i in 0u64..2 {
+            let g = s.leg(i)
+            s.body.leg(s.frame.thigh[i], g.hip, g.thigh, dt)
+        }
+    }
+    s.body.tick(dt, s.tramp.braced * s.frame.leg * up.max(s.tramp.legs * kg * PULL))
+    s.load = push
+    s.press = press
+}
+
+/// The feet: one stands where it stands, the other goes where it has to.
+priv fn Stride.feet(mut s: Stride, dt: f32, ground: (f32, f32) -> f32) {
+    for i in 0u64..2 {
+        let f = s.soles[i]
+        let tread = s.tramp.of(i)
+        if s.still || s.swing != i || s.t < s.both {
+            // down flat, soon after it has landed
+            f.tip += (0.0 - f.tip) * (1.0 - std.f32.exp(-dt * 22.0))
+            f.from = f.at
+            f.from_face = f.face
+            f.from_tip = f.tip
+            s.soles[i] = f
+            continue
+        }
+        let u = ((s.t - s.both) / s.takes).min(1.0)
+        let to = level(s.land).add(s.shift)
+        let way = mix(soft(0.0, 1.0, u), 1.0 - (1.0 - u) * (1.0 - u), 0.25)
+        let at = level(f.from).lerp(to, way)
+        at.y = mix(f.from.y, ground(to.x, to.z), way).max(ground(at.x, at.z))
+        f.at = at
+        f.face = f.from_face + wrap(s.face + side(i) * tread.out - f.from_face) * soft(0.0, 0.9, u)
+        let bow = mix(6.75 * u * (1.0 - u) * (1.0 - u), mix(16.0 * u * u * (1.0 - u) * (1.0 - u), 6.75 * u * u * (1.0 - u), 0.85), tread.stamp)
+        f.high = tread.lift * s.frame.leg * bow
+        f.tip = if u < 0.5 { mix(f.from_tip, tread.tip, soft(0.0, 0.45, u)) } else { mix(tread.tip, tread.lands, soft(0.55, 1.0, u)) }
+        if u >= 1.0 {
+            f.high = 0.0
+            f.trod = true
+        }
+        s.soles[i] = f
+        if u < 1.0 { continue }
+        s.steps += 1
+        s.shift = math.Vec3.ZERO
+        // on with the other foot, unless they are where they want to be
+        let other = 1 - i
+        let xi = level(s.body.centre).add(level(s.body.speed).scale(1.0 / s.omega))
+        let square = turned(-s.face).mul_vec3(s.soles[0].at.sub(s.soles[1].at)).sub(math.Vec3.X.scale(2.0 * s.tramp.wide * s.frame.leg))
+        let mid = s.middle(0).lerp(s.middle(1), 0.5)
+        s.still = true
+        if level(s.wish.go).length() > 0.05 || level(square).length() > 0.16 * s.frame.leg || xi.distance(s.support(xi)) > 0.01 || xi.distance(level(mid)) > 0.2 * s.frame.leg {
+            s.lift(other, tread.both)
+            s.plan(ground)
+        }
+        return
+    }
+}
+
+/// The ankle of a foot, and the turn of the foot from rest, in the world. A leg that is too short lifts the heel over the ball.
+priv fn Stride.ankle(s: Stride, i: u64, hip: math.Vec3) -> (math.Vec3, f32) {
+    let sole = s.soles[i]
+    let tip = sole.tip
+    let most = s.frame.leg * 0.997
+    let at = s.rolled(i, tip)
+    // far ahead: the foot isn't there yet, and it comes heel first, never on a pointed toe
+    if at.sub(hip).dot(turned(s.face).mul_vec3(math.Vec3.Z)) > 0.0 {
+        let way = at.sub(hip)
+        let long = way.length()
+        return (if long > most { hip.add(way.scale(most / long)) } else { at }, tip)
+    }
+    // far behind: up on the toes, as much as it takes
+    for _ in 0u64..24 {
+        if at.distance(hip) <= most || tip < -1.15 { break }
+        tip -= 0.05
+        at = s.rolled(i, tip)
+    }
+    (at, tip)
+}
+priv fn Stride.rolled(s: Stride, i: u64, tip: f32) -> math.Vec3 {
+    s.soles[i].at.add(turned(s.soles[i].face).mul_vec3(s.over(i, tip))).add(math.Vec3.Y.scale(s.frame.at[s.frame.foot[i]].y + s.raised(i, tip) + s.soles[i].high))
+}
+/// How the ankle moves when the foot tips over its toes' joint or its heel.
+priv fn Stride.over(s: Stride, i: u64, tip: f32) -> math.Vec3 {
+    let foot = s.frame.at[s.frame.foot[i]]
+    let ball = s.frame.at[s.frame.toes[i]].sub(foot)
+    let pivot = if tip > 0.0 { math.Vec3.new(0.0, -foot.y, -ball.z * 0.38) } else { math.Vec3.new(0.0, -foot.y, ball.z) }
+    pivot.sub(math.Quat.from_rotation_x(-tip).mul_vec3(pivot))
+}
+
+/// Lets the feet stand on their own skin. Without it they roll over the joint of the toes, and what is in front of that sinks in.
+pub fn Stride.shod(mut s: Stride, m: model.Model) {
+    s.raise = []
+    for i in 0u64..2 {
+        let f: view Frame = s.frame
+        let (foot, ball) = (f.at[f.foot[i]], f.at[f.toes[i]])
+        // from the ankle and from the toes' joint, and how much of it goes with the toes
+        let skin: Vec<(math.Vec3, math.Vec3, f32)> = []
+        for p in m.parts {
+            if !p.bends { continue }
+            for n in 0..p.points.len() / model.POINT {
+                let k = n * model.POINT
+                let (heel, toes) = (0.0f32, 0.0f32)
+                for e in 0u64..4 {
+                    let (bone, share) = (p.points[k + 32 + e].to_u64(), p.points[k + 36 + e].to_f32() / 255.0)
+                    if bone == f.foot[i] { heel += share } else if f.within(bone, f.toes[i]) { toes += share }
+                }
+                if heel + toes < 0.6 { continue }
+                let at = math.Vec3.new(real(p.points, k), real(p.points, k + 4), real(p.points, k + 8))
+                skin.push((at.sub(foot), at.sub(ball), toes / (heel + toes)))
+            }
+        }
+        for n in 0..2 * STEEP + 1 {
+            let tip = (n.to_f32() - STEEP.to_f32()) * TILT
+            let (whole, front) = (math.Quat.from_rotation_x(-tip), math.Quat.from_rotation_x(-tip.max(0.0)))
+            let joint = whole.mul_vec3(ball.sub(foot))
+            let low = 1.0e9f32
+            for (a, b, toes) in skin { low = low.min(mix(whole.mul_vec3(a).y, joint.y + front.mul_vec3(b).y, toes)) }
+            s.raise.push(if skin.is_empty() { 0.0 } else { -(foot.y + s.over(i, tip).y + low) })
+        }
+    }
+}
+
+/// How much higher the ankle has to be than over the joint of the toes alone.
+priv fn Stride.raised(s: Stride, i: u64, tip: f32) -> f32 {
+    if s.raise.is_empty() { return 0.0 }
+    let x = (tip / TILT + STEEP.to_f32()).max(0.0).min(2.0 * STEEP.to_f32() - 0.001)
+    let n = x.to_u64()
+    let k = i * (2 * STEEP + 1) + n
+    mix(s.raise[k], s.raise[k + 1], x - n.to_f32())
+}
+
+/// Has this foot come down in the last step?
+pub fn Stride.trod(s: Stride, i: u64) -> bool { s.soles[i].trod }
+/// Where that foot stands, or None while it is on its way.
+pub fn Stride.stands(s: Stride, i: u64) -> Option<math.Vec3> { if !s.still && s.swing == i && s.t >= s.both { .None } else { .Some(s.soles[i].at) } }
+/// The spot of the ground the body is drawn from, and which way it looks.
+pub fn Stride.at(s: Stride) -> math.Vec3 { math.Vec3.new(s.body.limbs[0].at.x, s.soles[1 - s.swing].at.y, s.body.limbs[0].at.z) }
+pub fn Stride.facing(s: Stride) -> f32 { s.face }
+pub fn Stride.world(s: Stride) -> math.Mat4 { math.Mat4.from_rotation_translation(turned(s.face), s.at()) }
+
+/// A leg between the hips and its foot: where it begins, how thigh and shin are turned in the world, and how the foot is tipped.
+@derive(Copy)
+priv struct Legged { hip: math.Vec3, thigh: math.Quat, shin: math.Quat, tip: f32 }
+priv fn Stride.leg(s: Stride, i: u64) -> Legged {
+    let f: view Frame = s.frame
+    let hips = s.body.limbs[0]
+    let rest_hip = f.at[f.thigh[i]]
+    let rest_knee = f.at[f.shin[i]]
+    let rest_foot = f.at[f.foot[i]]
+    let hip = hips.at.add(hips.turn.mul_vec3(rest_hip.sub(f.at[f.hips])))
+    let (ankle, tip) = s.ankle(i, hip)
+    let ahead = hips.turn.slerp(turned(s.soles[i].face), 0.6).mul_vec3(math.Vec3.Z)
+    ahead.y = 0.0
+    let knee = bend(hip, ankle, rest_knee.distance(rest_hip), rest_foot.distance(rest_knee), ahead)
+    Legged { hip, tip, thigh: aim(rest_knee.sub(rest_hip), math.Vec3.Z, knee.sub(hip), ahead), shin: aim(rest_foot.sub(rest_knee), math.Vec3.Z, ankle.sub(knee), ahead) }
+}
+
+/// Every bone's own turn and place in the body's space, which stands at `world()`.
+pub fn Stride.pose(s: Stride, mut now: Vec<model.Stand>) {
+    let f: view Frame = s.frame
+    let back = turned(-s.face)
+    let from = s.at()
+    let turn = [math.Quat.IDENTITY; 96]
+    let named = [false; 96]
+    for l in s.body.limbs {
+        turn[l.bone] = back.mul(l.turn)
+        named[l.bone] = true
+    }
+    let hips = s.body.limbs[0]
+    for i in 0u64..2 {
+        let g = s.leg(i)
+        let (points, tip) = (turned(s.soles[i].face), g.tip)
+        turn[f.thigh[i]] = back.mul(g.thigh)
+        turn[f.shin[i]] = back.mul(g.shin)
+        turn[f.foot[i]] = back.mul(points).mul(math.Quat.from_rotation_x(-tip))
+        turn[f.toes[i]] = back.mul(points).mul(math.Quat.from_rotation_x(-tip.max(0.0)))
+        for b in [f.thigh[i], f.shin[i], f.foot[i], f.toes[i]] { named[b] = true }
+    }
+    now.clear()
+    let all = [math.Quat.IDENTITY; 96]
+    for i in 0..f.bones {
+        let u = f.up[i]
+        let alone = u == i
+        if !named[i] && !alone { turn[i] = turn[u] }
+        all[i] = turn[i].mul(f.turn[i])
+        let hangs = if alone { math.Quat.IDENTITY } else { all[u] }
+        let at = if i == f.hips { hangs.conjugate().mul_vec3(back.mul_vec3(hips.at.sub(from)).sub(if alone { math.Vec3.ZERO } else { f.at[u] })) } else { f.rest[i] }
+        now.push(model.Stand { turn: hangs.conjugate().mul(all[i]).normalize_or_identity(), at })
+    }
+}

@@ -1,0 +1,185 @@
+/// Lays the four drawn views of a prop on its measured pieces, and measures how well the two agree.
+/// The sheet: front, the profile with its nose to the left, back, and from above with the nose to the left.
+namespace spin
+
+pub const SIDES: [str; 4] = ["front", "side", "back", "top"]
+
+/// Where one view stands in its quarter of the sheet: column and row of the prop's origin, and dots to the metre.
+@derive(Copy)
+pub struct Frame { pub x: f32, pub y: f32, pub s: f32 }
+
+/// The four views apart from their backdrop. A dot is backdrop if it has the colour of the cell's rim, also in a gap between ropes.
+pub struct Drawn { pub w: u64, pub h: u64, pub views: Vec<View>, pub backs: Vec<math.Vec3> }
+
+/// Across and up in a view, in metres, and how near.
+priv fn seen(p: math.Vec3, side: u64) -> math.Vec3 {
+    if side == 0 { p } else if side == 1 { math.Vec3.new(-p.z, p.y, p.x) } else if side == 2 { math.Vec3.new(-p.x, p.y, -p.z) } else { math.Vec3.new(-p.z, -p.x, p.y) }
+}
+
+pub fn drawn(p: image.Image) -> Drawn fails { Unreadable } {
+    let (wide, high) = (p.w.to_u64(), p.h.to_u64())
+    if wide < 512 || wide != high { fail Unreadable { why: "prop.png has to be square, at least 512 wide, with four views: front, side, back, top" } }
+    let (w, h) = (wide / 2, high / 2)
+    let (views, backs): (Vec<View>, Vec<math.Vec3>) = ([], [])
+    for k in 0u64..4 {
+        let (x0, y0) = (k % 2 * w, k / 2 * h)
+        let back = math.Vec3.ZERO
+        for y in 8..h - 8 { back = back.add(dot(p, x0 + 8, y0 + y)).add(dot(p, x0 + w - 9, y0 + y)) }
+        back = back.scale(0.5 / (h - 16).to_f32())
+        let (solid, light): (Vec<f32>, Vec<f32>) = ([], [])
+        for y in 0..h {
+            for x in 0..w {
+                let c = dot(p, x0 + x, y0 + y)
+                // a line drawn between the cells is no part of the prop
+                let rim = x < 6 || y < 6 || x + 6 >= w || y + 6 >= h
+                solid.push(if rim { 0.0 } else { (c.distance(back) / 0.22).min(1.0) })
+                light.push(grey(c).x)
+            }
+        }
+        let on = 0u64
+        for s in solid { if s > 0.5 { on += 1 } }
+        if on * 200 < w * h { fail Unreadable { why: "prop.png shows no ${SIDES[k]} view apart from its backdrop" } }
+        views.push(View { w, h, d: distances(solid, w, h), light: move light })
+        backs.push(back)
+    }
+    Drawn { w, h, views: move views, backs: move backs }
+}
+
+/// The whole prop from one side, as large as that view.
+priv fn shown(m: shapes.Mesh, side: u64, f: Frame, w: u64, h: u64) -> Shot {
+    let flat = shapes.Mesh { at: [seen(p, side) for p in m.at], tri: m.tri.clone() }
+    shot(flat, flat.ups(), Cam { yaw: 0.0, cx: f.x, cy: f.y, s: f.s }, w, h)
+}
+
+/// Where a view was drawn: first by its rims, then moved and sized until most of it agrees.
+priv fn placed_in(m: shapes.Mesh, side: u64, v: View, like: f32) -> Frame {
+    let (x0, x1, y0, y1) = rim_box(v)
+    let lo = seen(m.at[0], side)
+    let hi = lo
+    for p in m.at { let q = seen(p, side); lo = lo.min(q); hi = hi.max(q) }
+    let s = ((x1 - x0).to_f32() / (hi.x - lo.x).max(0.001)).min((y1 - y0).to_f32() / (hi.y - lo.y).max(0.001))
+    // the sheet has one scale: a scale already found in another view is tried too, and the better start wins
+    let (f, best) = (Frame { x: 0.0, y: 0.0, s }, -1.0f32)
+    for t in [s, if like > 0.0 { like } else { s }] {
+        for (low, side_way) in [(0.5f32, 0.5f32), (0.0, 0.5), (0.5, 0.0), (0.5, 1.0)] {
+            let g = Frame { x: x0.to_f32() + (x1 - x0).to_f32() * side_way - t * (lo.x + (hi.x - lo.x) * side_way), y: y1.to_f32() - (y1 - y0).to_f32() * low + t * (lo.y + (hi.y - lo.y) * low), s: t }
+            let now = match_of(shown(m, side, g, v.w, v.h), v)
+            if now > best { best = now; f = g }
+        }
+    }
+    let mid = lo.add(hi).scale(0.5)
+    for step in [12.0f32, 5.0, 2.0, 0.7] {
+        for _again in 0..5 {
+            let moved = false
+            for (dx, dy, ds) in [(1.0f32, 0.0f32, 0.0f32), (-1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, -1.0, 0.0), (0.0, 0.0, 1.0), (0.0, 0.0, -1.0)] {
+                // larger or smaller about its own middle
+                let t = f.s * (1.0 + ds * step * 2.0 / v.w.to_f32())
+                let g = Frame { x: f.x + dx * step + (f.s - t) * mid.x, y: f.y + dy * step - (f.s - t) * mid.y, s: t }
+                let now = match_of(shown(m, side, g, v.w, v.h), v)
+                if now > best { best = now; f = g; moved = true }
+            }
+            if !moved { break }
+        }
+    }
+    f
+}
+
+/// Two dots of the sheet a piece may cover, over all its points: left, top, right, bottom.
+priv fn covers(e: shapes.Extra, side: u64, f: Frame, d: Drawn) -> [u64; 4] {
+    let (lo, hi) = (math.Vec2.new(1.0e9, 1.0e9), math.Vec2.new(-1.0e9, -1.0e9))
+    for p in e.at { let q = seen(p, side); let u = math.Vec2.new(f.x + q.x * f.s, f.y - q.y * f.s); lo = lo.min(u); hi = hi.max(u) }
+    let (w, h) = (d.w.to_f32() - 1.0, d.h.to_f32() - 1.0)
+    [lo.x.max(0.0).min(w).to_u64(), lo.y.max(0.0).min(h).to_u64(), hi.x.max(0.0).min(w).to_u64(), hi.y.max(0.0).min(h).to_u64()]
+}
+
+/// The sheet without its backdrop: under a painted piece, gaps take the middle colour of the piece's own material.
+/// Largest pieces first, so that a small one in front has the last word. Then paint, relief and finish. gilded: warm bright dots are gold.
+priv fn sheet_maps(p: image.Image, d: Drawn, spots: Vec<([u64; 4], u64, [u8; 3])>, gilded: bool) -> Vec<Vec<u8>> fails { image.Error } {
+    let art = p.pixels.clone()
+    let wide = p.w.to_u64()
+    let order = [i for i in 0..spots.len()]
+    order.sort_by_key { i => { let b = spots[i].0; 0 - ((b[2] - b[0] + 1) * (b[3] - b[1] + 1)).to_i64() } }
+    for i in order {
+        let (b, side, rgb) = spots[i]
+        for y in b[1]..=b[3] { for x in b[0]..=b[2] {
+            // two dots into the drawing too: its rim is half backdrop
+            if d.views[side].d[y * d.w + x] < -2.0 { continue }
+            let at = ((side / 2 * d.h + y) * wide + side % 2 * d.w + x) * 4
+            for c in 0u64..3 { art[at + c] = rgb[c] }
+        } }
+    }
+    let gold: Vec<bool> = [gilded && art[i * 4] > 105 && art[i * 4 + 1] > art[i * 4 + 2] && art[i * 4] > art[i * 4 + 1] for i in 0..art.len() / 4]
+    let maps = maps_from(image.png_encode(image.Image { w: p.w, h: p.h, pixels: move art })?, [0.91, 0.91, 0.91, 0.91], [0.0, 0.0, 0.0, 0.0])?
+    if gilded {
+        let finish: Vec<u8> = []
+        for g in gold { for c in [255u8, if g { 130u8 } else { 201u8 }, if g { 175u8 } else { 0u8 }, 255u8] { finish.push(c) } }
+        maps[2] = image.png_encode(image.Image { w: p.w, h: p.h, pixels: move finish })?
+    }
+    maps
+}
+
+/// The middle colour of one of the four materials.
+priv fn plain_colour(p: image.Image, k: u64) -> [u8; 3] {
+    let (w, h) = (p.w.to_u64() / 2, p.h.to_u64() / 2)
+    let sum = [0u64, 0, 0]
+    for y in 0..h { for x in 0..w { let at = ((k / 2 * h + y) * p.w.to_u64() + k % 2 * w + x) * 4; for c in 0u64..3 { sum[c] += p.pixels[at + c].to_u64() } } }
+    [(sum[0] / (w * h)).to_u8(), (sum[1] / (w * h)).to_u8(), (sum[2] / (w * h)).to_u8()]
+}
+
+/// All pieces as one mesh.
+priv fn together(all: Vec<shapes.Extra>) -> shapes.Mesh {
+    let m = shapes.Mesh { at: [], tri: [] }
+    for e in all { let n = m.at.len().to_u32(); for p in e.at { m.at.push(p) }; for t in e.tri { m.tri.push(n + t) } }
+    m
+}
+
+/// Pieces that touch nothing else, by the boxes round them: a lamp in midair, a rope that ends before its ring.
+priv fn adrift(all: Vec<shapes.Extra>) -> Vec<str> {
+    let boxes: Vec<(math.Vec3, math.Vec3)> = []
+    for e in all { let (lo, hi) = (e.at[0], e.at[0]); for p in e.at { lo = lo.min(p); hi = hi.max(p) }; boxes.push((lo, hi)) }
+    // all that hangs together with the largest piece
+    let most = 0u64
+    for i in 0..boxes.len() { let (a, b) = (boxes[i].1.sub(boxes[i].0), boxes[most].1.sub(boxes[most].0)); if a.length() > b.length() { most = i } }
+    let slack = boxes[most].1.distance(boxes[most].0) * 0.002
+    let held: Vec<bool> = Vec.filled(all.len(), false)
+    held[most] = true
+    let todo: Vec<u64> = [most]
+    while !todo.is_empty() {
+        let i = todo.pop() ?? 0
+        let (lo, hi) = boxes[i]
+        for j in 0..boxes.len() {
+            if held[j] { continue }
+            let (a, b) = boxes[j]
+            if a.x > hi.x + slack || b.x < lo.x - slack || a.y > hi.y + slack || b.y < lo.y - slack || a.z > hi.z + slack || b.z < lo.z - slack { continue }
+            held[j] = true
+            todo.push(j)
+        }
+    }
+    [all[i].name.clone() for i in 0..all.len() if !held[i]]
+}
+
+/// Can the four views be used, and where does each stand, to measure by. Views of different sizes still work, for each finds its own scale; one that is turned or cut off gives wrong shapes, so somebody has to look.
+priv fn try_views(file: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, image.Error, Unreadable } {
+    let d = drawn(image.decode(std.sys.Fs.read(file)?, image.Caps.default())?)?
+    let sizes: Vec<(f32, f32)> = []
+    let bad: Vec<str> = []
+    for k in 0u64..4 {
+        let (x0, x1, y0, y1) = rim_box(d.views[k])
+        sizes.push(((x1 - x0 + 1).to_f32(), (y1 - y0 + 1).to_f32()))
+        std.sys.Stdio.write_out("${SIDES[k]}: columns $x0 to $x1, rows $y0 to $y1 of its quarter, ${x1 - x0 + 1} by ${y1 - y0 + 1} dots\n")?
+        if x0 < 8 || y0 < 8 || x1 + 9 > d.w || y1 + 9 > d.h { bad.push("${SIDES[k]}: it reaches the rim of its quarter, or into it from the one beside it") }
+    }
+
+    for (what, a, b) in [("the front is not as high as the side", sizes[0].1, sizes[1].1), ("the back is not as high as the side", sizes[2].1, sizes[1].1), ("the front is not as wide as the back: one of them is turned or in perspective", sizes[0].0, sizes[2].0), ("from above it is not as long as from the side", sizes[3].0, sizes[1].0), ("from above it is not as wide as from the front", sizes[3].1, sizes[0].0)] {
+        if (a / b - 1.0).abs() > 0.08 { bad.push("$what: ${a.to_u64()} and ${b.to_u64()} dots") }
+    }
+    for b in bad { std.sys.Stdio.write_out("LOOK, $b\n")? }
+    0
+}
+
+/// Left, right, top and bottom dot of a drawn view.
+priv fn rim_box(v: View) -> (u64, u64, u64, u64) {
+    let (x0, x1, y0, y1) = (v.w, 0u64, v.h, 0u64)
+    for i in 0..v.d.len() { if v.d[i] < 0.0 { let (x, y) = (i % v.w, i / v.w); if x < x0 { x0 = x }; if x > x1 { x1 = x }; if y < y0 { y0 = y }; if y > y1 { y1 = y } } }
+    (x0, x1, y0, y1)
+}

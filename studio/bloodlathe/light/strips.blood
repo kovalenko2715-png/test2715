@@ -1,0 +1,259 @@
+/// Locks of hair as flat strips. Every loose lump of the heavy hair becomes a few bent ribbons that follow it,
+/// and a painted sheet of fine tufts, cut out along each hair, takes the place of the thick blade.
+namespace light
+
+const ROWS: u64 = 6
+const TUFTS: u64 = 4
+
+/// The same number for the same question, spread evenly from 0 to 1.
+priv fn dice(a: u64, b: u64) -> f32 {
+    let x = std.f64.sin(a.to_f64() * 12.9898 + b.to_f64() * 78.233 + 1.7) * 43758.5453
+    (x - std.f64.floor(x)).to_f32()
+}
+
+priv fn root_of(mut up: Vec<u32>, i: u32) -> u32 {
+    let a = i
+    while up[a.to_u64()] != a {
+        let b = up[up[a.to_u64()].to_u64()]
+        up[a.to_u64()] = b
+        a = b
+    }
+    a
+}
+
+/// The points of each lump that hangs together.
+pub fn Heavy.lumps(h: Heavy) -> Vec<Vec<u32>> {
+    let up: Vec<u32> = []
+    for i in 0..h.at.len() { up.push(i.to_u32()) }
+    for t in 0..h.tri.len() / 3 {
+        for e in 1..3 {
+            let a = root_of(mut up, h.tri[t * 3])
+            let b = root_of(mut up, h.tri[t * 3 + e])
+            if a != b { up[a.to_u64()] = b }
+        }
+    }
+    let place: Map<u32, u64> = Map.new()
+    let out: Vec<Vec<u32>> = []
+    for i in 0..h.at.len() {
+        let r = root_of(mut up, i.to_u32())
+        let k = match place.lookup(r) {
+            .Some(k) => k,
+            .None => out.len(),
+        }
+        if k == out.len() {
+            place.insert(r, k)
+            out.push([])
+        }
+        out[k].push(i.to_u32())
+    }
+    out
+}
+
+/// One lock measured: its middle line from root to tip, how wide and how thick it is there, and its colour.
+pub struct Lock { pub mid: Vec<math.Vec3>, pub wide: Vec<f32>, pub thick: Vec<f32>, pub colour: Vec<math.Vec3>, pub side: math.Vec3 }
+
+priv fn farthest(h: Heavy, own: Vec<u32>, from: math.Vec3) -> math.Vec3 {
+    let best = from
+    let most: f32 = -1.0
+    for i in own {
+        let d = h.at[i.to_u64()].distance_sq(from)
+        if d > most {
+            most = d
+            best = h.at[i.to_u64()]
+        }
+    }
+    best
+}
+
+pub fn Heavy.lock(h: Heavy, own: Vec<u32>) -> Lock {
+    let a = farthest(h, own, h.at[own[0].to_u64()])
+    let b = farthest(h, own, a)
+    let along = b.sub(a)
+    let long = std.f32.max(along.length_sq(), 1.0e-12)
+    let mid: Vec<math.Vec3> = []
+    let colour: Vec<math.Vec3> = []
+    for k in 0..ROWS + 1 {
+        let t = k.to_f32() / ROWS.to_f32()
+        let sum = math.Vec3.ZERO
+        let paint = math.Vec3.ZERO
+        let all: f32 = 0.0
+        for i in own {
+            let p = h.at[i.to_u64()]
+            let w = 1.0 - std.f32.abs(p.sub(a).dot(along) / long - t) * ROWS.to_f32()
+            if w > 0.0 {
+                sum = sum.add(p.scale(w))
+                paint = paint.add(h.colour[i.to_u64()].scale(w))
+                all += w
+            }
+        }
+        if all > 0.0 {
+            mid.push(sum.scale(1.0 / all))
+            colour.push(paint.scale(1.0 / all))
+        } else {
+            mid.push(a.add(along.scale(t)))
+            colour.push(if k > 0 { colour[k - 1] } else { h.colour[own[0].to_u64()] })
+        }
+    }
+    // the strips reach the very ends
+    mid[0] = a
+    mid[ROWS] = b
+    // the widest way across, by asking the spread of the points again and again
+    let d = along.normalize_or_zero()
+    let side = (if std.f32.abs(d.y) < 0.9 { math.Vec3.Y } else { math.Vec3.X }).cross(d).normalize_or_zero().add(d.cross(math.Vec3.new(0.3, 0.5, 0.8)).scale(0.3))
+    for _r in 0..12 {
+        let next = math.Vec3.ZERO
+        for i in own {
+            let p = h.at[i.to_u64()]
+            let k = std.f32.min(std.f32.max(p.sub(a).dot(along) / long, 0.0), 1.0) * ROWS.to_f32()
+            let j = std.num.min(k.to_u64(), ROWS - 1)
+            let q = p.sub(mid[j].lerp(mid[j + 1], k - j.to_f32()))
+            let flat = q.sub(d.scale(q.dot(d)))
+            next = next.add(flat.scale(flat.dot(side)))
+        }
+        if next.length() > 0.0 { side = next.normalize_or_zero() }
+    }
+    let over = d.cross(side).normalize_or_zero()
+    let wide: Vec<f32> = Vec.filled(ROWS + 1, 0.0)
+    let thick: Vec<f32> = Vec.filled(ROWS + 1, 0.0)
+    for i in own {
+        let p = h.at[i.to_u64()]
+        let j = std.num.min((std.f32.max(p.sub(a).dot(along) / long, 0.0) * ROWS.to_f32() + 0.5).to_u64(), ROWS)
+        let q = p.sub(mid[j])
+        wide[j] = std.f32.max(wide[j], std.f32.abs(q.dot(side)))
+        thick[j] = std.f32.max(thick[j], std.f32.abs(q.dot(over)))
+    }
+    // the root is the thick end
+    if wide[1] + thick[1] < wide[ROWS - 1] + thick[ROWS - 1] {
+        let l = Lock { mid: [], wide: [], thick: [], colour: [], side: side }
+        for i in 0..ROWS + 1 {
+            l.mid.push(mid[ROWS - i])
+            l.wide.push(wide[ROWS - i])
+            l.thick.push(thick[ROWS - i])
+            l.colour.push(colour[ROWS - i])
+        }
+        return l
+    }
+    Lock { mid: move mid, wide: move wide, thick: move thick, colour: move colour, side: side }
+}
+
+/// Ribbons for all locks, at most `most` triangles, two for each lock at the least. The shade of the body is asked in `room`.
+pub fn strips(h: Heavy, name: str, made_of: str, most: u64, side: u64, all: Heavy, room: Cells, far: f32) -> shapes.Extra {
+    let out = shapes.Extra { name: name.clone(), at: [], face: [], uv: [], tint: [], tri: [], cut: true, rough: if h.stuff.len() > 0 { h.stuff[0].x } else { 0.7 }, made_of: made_of.clone() }
+    let lumps = h.lumps()
+    let layers = std.num.clamp(most / (lumps.len() * ROWS * 4), 1, 5)
+    let middles: Vec<math.Vec3> = []
+    for own in lumps {
+        let m = math.Vec3.ZERO
+        for i in own { m = m.add(h.at[i.to_u64()].scale(1.0 / own.len().to_f32())) }
+        middles.push(m)
+    }
+    for n in 0..lumps.len() {
+        let l = h.lock(lumps[n])
+        // outward is away from the middle of the hair near by, not of all of it: a mane runs down a whole back
+        let heart = math.Vec3.ZERO
+        let near: f32 = 0.0
+        for m in middles {
+            let w = std.f32.max(1.0 - m.distance(middles[n]) / 0.25, 0.0)
+            heart = heart.add(m.scale(w))
+            near += w
+        }
+        heart = heart.scale(1.0 / near)
+        let long = l.mid[0].distance(l.mid[ROWS])
+        for y in 0..layers {
+            // the first lies on the outside, the next inside, the third on edge, the others between them
+            let on_edge = y == 2
+            let turn = if on_edge { 1.45f32 } else { (dice(n, y) - 0.5) * 0.7 }
+            let lift = if y == 0 { 0.55f32 } else { if y == 1 { -0.45 } else { (dice(n, y + 20) - 0.5) * 0.6 } }
+            let tuft = ((dice(n, y + 40) * TUFTS.to_f32()).to_u64() % TUFTS).to_f32()
+            let mirrored = dice(n, y + 60) > 0.5
+            let from = out.at.len().to_u32()
+            let outside = math.Vec3.ZERO
+            for k in 0..ROWS + 1 {
+                let ahead = l.mid[std.num.min(k + 1, ROWS)].sub(l.mid[if k > 0 { k - 1 } else { 0 }]).normalize_or_zero()
+                let s0 = l.side.sub(ahead.scale(l.side.dot(ahead))).normalize_or_zero()
+                let o0 = ahead.cross(s0)
+                if o0.dot(l.mid[k].sub(heart)) < 0.0 { o0 = o0.neg() }
+                let s = s0.scale(std.f32.cos(turn)).add(o0.scale(std.f32.sin(turn)))
+                let o = o0.scale(std.f32.cos(turn)).sub(s0.scale(std.f32.sin(turn)))
+                // the painted tuft narrows by itself, so the ribbon keeps most of its width to the tip
+                let body = std.f32.max(l.wide[k], std.f32.max(l.wide[ROWS / 2], l.wide[1]) * 0.75)
+                let w = (if on_edge { std.f32.max(l.thick[k], body * 0.6) } else { std.f32.min(body, long * 0.15) }) * 1.2
+                outside = outside.add(o)
+                let m = l.mid[k].add(o.scale(l.thick[k] * lift))
+                if k == ROWS { m = m.add(ahead.scale(w * (dice(n, y + 80) - 0.2))) }
+                let open = room.sky(all, m, o, far, 24)
+                // hair is lit as one soft mass, not blade by blade
+                let away = l.mid[k].sub(heart).normalize_or_zero()
+                let c = l.colour[k].scale((0.62 + 0.38 * open) * (0.7 + 0.3 * k.to_f32() / ROWS.to_f32()) * (0.86 + 0.28 * dice(n, y + 7)) * 1.18)
+                for e in 0..3 {
+                    let x = e.to_f32() - 1.0
+                    out.at.push(m.add(s.scale(w * x)).add(o.scale(if e == 1 { l.thick[k] * 0.35 } else { 0.0 })))
+                    out.face.push(o.add(s.scale(x * 0.6)).scale(0.45).add(away.scale(0.55)).normalize_or_zero())
+                    let u = if mirrored { 1.0 - e.to_f32() * 0.5 } else { e.to_f32() * 0.5 }
+                    out.uv.push(math.Vec2.new((tuft + 0.02 + u * 0.96) / TUFTS.to_f32(), 0.004 + k.to_f32() / ROWS.to_f32() * 0.99))
+                    out.tint.push(shapes.v3(to_light(c.x), to_light(c.y), to_light(c.z)))
+                }
+                if k < ROWS {
+                    for e in 0u32..2 {
+                        let i = from + k.to_u32() * 3 + e
+                        for q in [i, i + 1, i + 3, i + 1, i + 4, i + 3] { out.tri.push(q) }
+                    }
+                }
+            }
+            // the painted side looks outward
+            let t = out.tri.len() - ROWS * 12
+            let a = out.at[out.tri[t].to_u64()]
+            let n0 = out.at[out.tri[t + 1].to_u64()].sub(a).cross(out.at[out.tri[t + 2].to_u64()].sub(a))
+            if n0.dot(outside) < 0.0 {
+                for j in 0..ROWS * 4 {
+                    let b = out.tri[t + j * 3 + 1]
+                    out.tri[t + j * 3 + 1] = out.tri[t + j * 3 + 2]
+                    out.tri[t + j * 3 + 2] = b
+                }
+            }
+        }
+    }
+    out.picture = .Some(tufts(side))
+    out
+}
+
+/// Four tufts beside each other, roots above, tips below. Hair by hair: each ends where it likes, in one of a few points.
+pub fn tufts(side: u64) -> shapes.Picture {
+    let dots: Vec<u8> = Vec.with_capacity(side * side * 4)
+    for _i in 0..side * side {
+        for b in [150u8, 150, 150, 0] { dots.push(b) }
+    }
+    let wide = (side / TUFTS).to_f32()
+    for q in 0..TUFTS {
+        for n in 0..150u64 {
+            let id = q * 1000 + n
+            // long ones first, short ones lie over them
+            let ends = 1.0 - 0.62 * std.f32.pow(n.to_f32() / 150.0, 1.3) * (0.6 + 0.4 * dice(id, 1))
+            let start = 0.10 + 0.80 * dice(id, 2)
+            let point = std.f32.floor(start * 4.0 + (dice(id, 3) - 0.5) * 0.8)
+            let to = 0.5 + ((point + 0.5) / 4.0 - 0.5) * 0.62 + (dice(id, 4) - 0.5) * 0.10
+            let bow = (dice(id, 5) - 0.5) * 0.12
+            let shade = 0.52 + 0.48 * dice(id, 6)
+            let fat = 0.016 + 0.014 * dice(id, 7)
+            let rows = (ends * side.to_f32()).to_u64()
+            for y in 0..rows {
+                let t = y.to_f32() / rows.to_f32()
+                let x = (start + (to - start) * std.f32.pow(t, 1.6) + bow * std.f32.sin(t * std.f32.PI)) * wide
+                let r = std.f32.max(fat * (1.0 - t * t * 0.85) * wide, 0.7)
+                let x0 = std.f32.max(x - r, 1.0).to_u64()
+                let x1 = std.f32.min(x + r, wide - 2.0).to_u64()
+                for i in x0..x1 + 1 {
+                    let off = (i.to_f32() + 0.5 - x) / r
+                    let light = shade * (1.0 - 0.45 * off * off) * (0.8 + 0.2 * t)
+                    let at = (y * side + q * (side / TUFTS) + i) * 4
+                    let v = shapes.byte(light)
+                    dots[at] = v
+                    dots[at + 1] = v
+                    dots[at + 2] = v
+                    dots[at + 3] = 255
+                }
+            }
+        }
+    }
+    shapes.Picture { side: side, dots: move dots }
+}

@@ -1,0 +1,196 @@
+/// A body's surface as one net: how far it is along the skin, and the rings a level cuts out of it. That is enough to find limbs in any pose.
+namespace weight
+
+pub struct Skin {
+    pub at: Vec<sinew.V>
+    pub tri: Vec<u32>
+    /// for every point of the model, in the order of its parts: which point of the net it is
+    pub of: Vec<u32>
+    /// belongs to the largest piece; eyes, horns and buttons that float free don't
+    pub main: Vec<bool>
+    first: Vec<u64>
+    next: Vec<u32>
+}
+
+/// under: how many of the first parts are the bare body beneath the clothes. Then that body is the largest piece, and no clothing grows on to it.
+pub fn skin(m: model.Model, under: u64) -> Skin {
+    let at: Vec<sinew.V> = []
+    let tri: Vec<u32> = []
+    let of: Vec<u32> = []
+    // points the painting doubled lie in the same place: they are one
+    let seen: Map<u64, u32> = Map.new()
+    let bare = 0u64
+    for n in 0..m.parts.len() {
+        let p = m.parts[n].clone()
+        if under > 0 && n == under { seen = Map.new(); bare = at.len() }
+        let base = of.len()
+        for i in 0..p.points.len() / model.POINT {
+            let q = p.lies.transform_point3(math.Vec3.new(number(p.points, i * model.POINT), number(p.points, i * model.POINT + 4), number(p.points, i * model.POINT + 8)))
+            let v = wide(q)
+            let key = cell(v.x) * 4398046511104 + cell(v.y) * 2097152 + cell(v.z)
+            if seen.lookup(key) is .Some(k) { of.push(k); continue }
+            seen.insert(key, at.len().to_u32())
+            of.push(at.len().to_u32())
+            at.push(v)
+        }
+        for t in 0..p.count / 3 {
+            let a = of[base + std.bytes.load_u32_le(p.order, t * 12).to_u64()]
+            let b = of[base + std.bytes.load_u32_le(p.order, t * 12 + 4).to_u64()]
+            let c = of[base + std.bytes.load_u32_le(p.order, t * 12 + 8).to_u64()]
+            if a != b && b != c && c != a { for k in [a, b, c] { tri.push(k) } }
+        }
+    }
+    Skin.new(move at, move tri, move of, bare)
+}
+priv fn number(b: [u8], at: u64) -> f32 { std.f32.from_bits(std.bytes.load_u32_le(b, at)) }
+// a fiftieth of a millimetre, within 20 m
+priv fn cell(x: f64) -> u64 { ((x + 20.0) * 50000.0).round().to_u64() }
+
+pub fn Skin.new(move at: Vec<sinew.V>, move tri: Vec<u32>, move of: Vec<u32>, bare: u64) -> Skin {
+    let n = at.len()
+    let first: Vec<u64> = Vec.filled(n + 1, 0)
+    for t in 0..tri.len() { first[tri[t].to_u64() + 1] += 2 }
+    for i in 0..n { first[i + 1] += first[i] }
+    let fill = first.clone()
+    let next: Vec<u32> = Vec.filled(tri.len() * 2, 0)
+    let root: Vec<u32> = [i.to_u32() for i in 0..n]
+    for t in 0..tri.len() / 3 {
+        for k in 0u64..3 {
+            let a = tri[t * 3 + k].to_u64()
+            let b = tri[t * 3 + (k + 1) % 3]
+            let c = tri[t * 3 + (k + 2) % 3]
+            next[fill[a]] = b
+            next[fill[a] + 1] = c
+            fill[a] += 2
+            join(mut root, a.to_u32(), b)
+        }
+    }
+    let area: Vec<f64> = Vec.filled(n, 0.0)
+    for t in 0..tri.len() / 3 {
+        let p = at[tri[t * 3].to_u64()]
+        area[top(mut root, tri[t * 3]).to_u64()] += at[tri[t * 3 + 1].to_u64()].sub(p).cross(at[tri[t * 3 + 2].to_u64()].sub(p)).long()
+    }
+    let most = 0u64
+    for i in 0..if bare > 0 { bare } else { n } { if area[i] > area[most] { most = i } }
+    let main: Vec<bool> = Vec.with_capacity(n)
+    for i in 0..n { main.push(top(mut root, i.to_u32()).to_u64() == most) }
+    Skin { at, tri, of, main, first, next }
+}
+priv fn top(mut root: Vec<u32>, i: u32) -> u32 {
+    let k = i
+    while root[k.to_u64()] != k {
+        root[k.to_u64()] = root[root[k.to_u64()].to_u64()]
+        k = root[k.to_u64()]
+    }
+    k
+}
+priv fn join(mut root: Vec<u32>, a: u32, b: u32) {
+    let (x, y) = (top(mut root, a), top(mut root, b))
+    if x != y { root[x.to_u64()] = y }
+}
+
+pub const FAR: f64 = 1000000.0
+/// How far every point is from the nearest of `from`, along the edges of the net. What hangs on nothing is FAR.
+pub fn Skin.walk(s: Skin, from: Vec<u32>) -> Vec<f64> {
+    let far: Vec<f64> = Vec.filled(s.at.len(), FAR)
+    let sum: f64 = 0.0
+    let count = 0u64
+    for i in 0..s.at.len() { if s.first[i + 1] > s.first[i] { sum += s.at[i].sub(s.at[s.next[s.first[i]].to_u64()]).long(); count += 1 } }
+    let wide = (sum / count.to_f64().max(1.0)).max(0.000001)
+    // shelves of points, each as deep as an edge is long: whoever is nearest goes first
+    let shelves: Vec<Vec<u32>> = [[]]
+    for i in from { far[i.to_u64()] = 0.0; shelves[0].push(i) }
+    let k = 0u64
+    while k < shelves.len() {
+        while shelves[k].len() > 0 {
+            let here = std.mem.take(mut shelves[k])
+            for p in here {
+                let i = p.to_u64()
+                if (far[i] / wide).to_u64() < k { continue }
+                for e in s.first[i]..s.first[i + 1] {
+                    let j = s.next[e].to_u64()
+                    let d = far[i] + s.at[i].sub(s.at[j]).long()
+                    if d + 0.0000000001 >= far[j] { continue }
+                    far[j] = d
+                    let to = (d / wide).to_u64()
+                    while shelves.len() <= to { shelves.push([]) }
+                    shelves[to].push(j.to_u32())
+                }
+            }
+        }
+        k += 1
+    }
+    far
+}
+
+/// One ring of skin at a level. long: once around.
+@derive(Copy)
+pub struct Ring { pub long: f64, pub mid: sinew.V }
+
+/// The rings in which `field` has the value `level`, on the largest piece, the longest first.
+pub fn Skin.rings(s: Skin, field: Vec<f64>, level: f64) -> Vec<Ring> {
+    let ids: Map<u64, u32> = Map.new()
+    let spots: Vec<sinew.V> = []
+    let root: Vec<u32> = []
+    let lines: Vec<(u32, u32)> = []
+    for t in 0..s.tri.len() / 3 {
+        let c = [s.tri[t * 3].to_u64(), s.tri[t * 3 + 1].to_u64(), s.tri[t * 3 + 2].to_u64()]
+        if !s.main[c[0]] { continue }
+        let over = [field[c[0]] > level, field[c[1]] > level, field[c[2]] > level]
+        if over[0] == over[1] && over[1] == over[2] { continue }
+        let ends = [0u32, 0u32]
+        let got = 0u64
+        for k in 0u64..3 {
+            let l = (k + 1) % 3
+            if over[k] == over[l] { continue }
+            let (a, b) = if c[k] < c[l] { (c[k], c[l]) } else { (c[l], c[k]) }
+            let key = a * 4294967296 + b
+            let id = match ids.lookup(key) {
+                .Some(x) => x,
+                .None => {
+                    let new = spots.len().to_u32()
+                    ids.insert(key, new)
+                    root.push(new)
+                    spots.push(mix(s.at[a], s.at[b], (level - field[a]) / (field[b] - field[a])))
+                    new
+                }
+            }
+            ends[got] = id
+            got += 1
+        }
+        lines.push((ends[0], ends[1]))
+        join(mut root, ends[0], ends[1])
+    }
+    let which: Vec<u64> = Vec.filled(root.len(), root.len())
+    let out: Vec<Ring> = []
+    for l in lines {
+        let r = top(mut root, l.0).to_u64()
+        if which[r] == root.len() { which[r] = out.len(); out.push(Ring { long: 0.0, mid: sinew.V {} }) }
+        let (p, q) = (spots[l.0.to_u64()], spots[l.1.to_u64()])
+        let d = p.sub(q).long()
+        out[which[r]].long += d
+        out[which[r]].mid = out[which[r]].mid.add(p.add(q).scale(d * 0.5))
+    }
+    out = [Ring { long: r.long, mid: r.mid.scale(1.0 / r.long) } for r in out if r.long > 0.000001]
+    // a handful at most; the library's fast sort doesn't link on this Mac
+    for i in 1..out.len() {
+        let k = i
+        while k > 0 && out[k].long > out[k - 1].long {
+            let r = out[k]
+            out[k] = out[k - 1]
+            out[k - 1] = r
+            k -= 1
+        }
+    }
+    out
+}
+/// The ring that carries on from `last`.
+pub fn onward(rings: Vec<Ring>, last: Ring) -> u64 {
+    let best = 0u64
+    let least = FAR
+    for i in 0..rings.len() {
+        let d = rings[i].mid.sub(last.mid).long() + 0.2 * (rings[i].long - last.long).abs()
+        if d < least { least = d; best = i }
+    }
+    best
+}

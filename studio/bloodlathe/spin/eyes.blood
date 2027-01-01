@@ -1,0 +1,660 @@
+/// Eyes are never painted on a skin. The sheets are drawn with empty sockets, filled with flat magenta. Here they are found,
+/// hollowed out of the skin, and each gets a ball of its own that can turn.
+namespace spin
+
+/// One opening. at: the middle of the ball, in dots of its sheet. ahead: the way it looks. size: the ball's radius. side: the drawing it belongs to. turn: how far the ball looks outwards of that side, in radians. wide and high: the opening. lift: how far the ball's middle lies above the opening's.
+@derive(Copy)
+pub struct Socket { pub at: math.Vec3, pub ahead: math.Vec3, pub size: f32, pub wide: f32, pub side: u64, pub turn: f32 = 0.0, pub high: f32 = 0.0, pub lift: f32 = 0.0 }
+
+/// Does the eye that side a shows so wide belong to side b, which shows it so wide? The front keeps it until a profile shows it much wider: a fish's eyes look halfway to the side, and one meets him from the front.
+priv fn wider(a: u64, wide: u64, b: u64, other: u64) -> bool { if a == 0 { other * 10 > wide * 17 } else if b == 0 { other * 17 > wide * 10 } else { other * 10 > wide * 11 } }
+
+/// How the ball looks: eyes.json beside the sheets. iris and pupil: angles from the middle in degrees. The ball here is larger than a real one, for it has to fill its opening:
+/// 23 gives a person's iris, a little under half as wide as the opening, so that both lids cover its edge. 30, right for a real ball, makes him stare. red: veins at the rim, 0 to 1. slit: a cat's pupil.
+/// wide and high: how large the opening may be at most, else it is as drawn. Whoever draws empty sockets wipes the lids away with the eyes and opens them a quarter too wide and half again too high.
+/// wide is a share of the distance between the pupils, high a share of the opening's own width. Measured on 380 people: 25.6 mm of 61.3 mm, and 8.7 mm high: 0.42 and 0.34.
+@derive(std.Json)
+pub struct Eye {
+    pub iris: Vec<f32> = [0.16, 0.08, 0.03]
+    pub white: Vec<f32> = [0.78, 0.75, 0.68]
+    pub iris_size: f32 = 22.0
+    pub pupil_size: f32 = 8.0
+    pub red: f32 = 0.25
+    pub slit: bool = false
+    pub wide: f32 = 0.0
+    pub high: f32 = 0.0
+}
+
+/// More of a dot is magenta than any skin, brain or tongue is.
+priv fn magenta(p: image.Image, i: u64, least: f32) -> bool {
+    let r = p.pixels[i * 4].to_f32() / 255.0
+    let g = p.pixels[i * 4 + 1].to_f32() / 255.0
+    let b = p.pixels[i * 4 + 2].to_f32() / 255.0
+    std.f32.min(r, b) - g > least && std.f32.abs(r - b) < 0.35
+}
+
+/// The magenta dots of a sheet, without the mixed ones at the lids.
+/// A patch only counts if some of it is as flat a magenta as was ordered: purple cloth has dots that lean that far, but none that go the whole way.
+pub fn marked(p: image.Image) -> Vec<bool> {
+    let (w, h) = (p.w.to_u64(), p.h.to_u64())
+    let on: Vec<bool> = Vec.filled(w * h, false)
+    let todo: Vec<u64> = []
+    for i in 0..w * h {
+        if magenta(p, i, 0.4) {
+            on[i] = true
+            todo.push(i)
+        }
+    }
+    let k: u64 = 0
+    while k < todo.len() {
+        let i = todo[k]
+        k += 1
+        for q in 0..9u64 {
+            let (x, y) = (i % w + q % 3, i / w + q / 3)
+            if x < 1 || y < 1 || x > w || y > h { continue }
+            let j = (y - 1) * w + x - 1
+            if on[j] || !magenta(p, j, 0.25) { continue }
+            on[j] = true
+            todo.push(j)
+        }
+    }
+    on
+}
+
+/// The sheet with its sockets grown over from the lids, so that no magenta reaches shape or paint.
+pub fn grown_over(p: image.Image) -> image.Image {
+    let w = p.w.to_u64()
+    let h = p.h.to_u64()
+    let core = marked(p)
+    let gone: Vec<bool> = Vec.filled(w * h, false)
+    let some = false
+    for i in 0..w * h {
+        if !core[i] { continue }
+        some = true
+        // the lids' own dots are mixed with it: they go too, where they lean to magenta at all
+        for q in 0..81u64 {
+            let x = i % w + q % 9
+            let y = i / w + q / 9
+            if x < 4 || y < 4 || x - 4 >= w || y - 4 >= h { continue }
+            let j = (y - 4) * w + x - 4
+            let near = q % 9 >= 2 && q % 9 <= 6 && q / 9 >= 2 && q / 9 <= 6
+            if near || magenta(p, j, 0.08) { gone[j] = true }
+        }
+    }
+    if !some { return p.clone() }
+    let out = healed(p, gone, Vec.filled(gone.len(), false))
+    // round the sockets the drawing itself is tinged with magenta: skin has less blue than green, a white brow as much
+    let far = std.num.max(w / 110, 4)
+    // how many dots each lies from a socket, to twice as far; beyond that 0
+    let off: Vec<u64> = [if on { 1 } else { 0 } for on in gone]
+    for n in 2u64..far * 2 + 2 {
+        for i in w + 1..w * (h - 1) - 1 { if off[i] == 0 && (off[i - 1] == n - 1 || off[i + 1] == n - 1 || off[i - w] == n - 1 || off[i + w] == n - 1) { off[i] = n } }
+    }
+    // the same skin a little further out says how red and how blue it is without the tinge. Only its lighter half: the rest is brow and shadow
+    let (all, many) = (0.0f32, 0.0f32)
+    for i in 0..w * h { if off[i] > far + 1 { all += out.pixels[i * 4 + 1].to_f32(); many += 1.0 } }
+    let usual = all / std.f32.max(many, 1.0)
+    let (sum, some_of) = (math.Vec3.ZERO, 0.0f32)
+    for i in 0..w * h { if off[i] > far + 1 && out.pixels[i * 4 + 1].to_f32() >= usual { some_of += 1.0; sum = sum.add(math.Vec3.new(out.pixels[i * 4].to_f32(), out.pixels[i * 4 + 1].to_f32(), out.pixels[i * 4 + 2].to_f32())) } }
+    let (red, blue) = (sum.x / sum.y.max(1.0), sum.z / sum.y.max(1.0))
+    let light = sum.y / std.f32.max(some_of, 1.0)
+    for i in 0..w * h {
+        if off[i] == 0 || off[i] > far + 1 { continue }
+        let (r, g, b) = (out.pixels[i * 4].to_f32(), out.pixels[i * 4 + 1].to_f32(), out.pixels[i * 4 + 2].to_f32())
+        // where the drawing had nothing, an eyelid may come to lie: skin like that round about, a little darker
+        if off[i] == 1 {
+            g = shapes.mix(g, light * 0.8, 0.2)
+            for (c, x) in [(0u64, g * red), (1, g), (2, g * blue)] { out.pixels[i * 4 + c] = std.f32.min(x, 255.0).to_u8() }
+            continue
+        }
+        // a violet skin leans that way by itself: only what goes beyond it is tinge, or a grey patch is left round the eye
+        let much = std.f32.max(r.min(b) - g * std.f32.max(red.min(blue), 1.0), 0.0)
+        // it was that much too red and too blue, and too little green
+        r -= much * 0.3
+        g += much * 0.35
+        b -= much * 0.65
+        // a pink rim round the eye looks sore: a lid may be a little redder than the cheek, not more
+        let part = 0.8 * shapes.ramp(1.0, 0.3, off[i].to_f32() / (far + 1).to_f32())
+        if r > g * red { r = shapes.mix(r, g * red, part) }
+        if b > g * blue { b = shapes.mix(b, g * blue, part) }
+        for (c, x) in [(0u64, r), (1, g), (2, b)] { out.pixels[i * 4 + c] = x.to_u8() }
+    }
+    out
+}
+
+/// The painted sheet for the skin: without magenta, and where a side is quiet, plain skin grown in from round about.
+pub fn eyes_healed(paint: image.Image, views: Vec<View>) -> image.Image {
+    let out = grown_over(paint)
+    let w = out.w.to_u64()
+    let h = out.h.to_u64()
+    let across = views.len() / 2
+    let gone: Vec<bool> = Vec.filled(w * h, false)
+    // an eye near the outline: what grows in comes from the figure, never from the backdrop beside it
+    let air: Vec<bool> = Vec.filled(w * h, false)
+    let some = false
+    for i in 0..w * h {
+        let x = i % w * across * views[0].w / w
+        let y = i / w * 2 * views[0].h / h
+        let v: view View = views[y / views[0].h * across + x / views[0].w]
+        if v.quiet.len() == 0 { continue }
+        air[i] = v.d[y % v.h * v.w + x % v.w] > -2.0
+        if v.quiet[y % v.h * v.w + x % v.w] {
+            gone[i] = true
+            some = true
+        }
+    }
+    if some { folded_in(healed(out, gone, air), gone, views) } else { out }
+}
+
+priv fn from_rim(i: u64, r: u32, w: u64) -> f32 { let x = (i % w).to_f32() - (r.to_u64() % w).to_f32(); let y = (i / w).to_f32() - (r.to_u64() / w).to_f32(); x * x + y * y }
+/// Plain healed skin between scales looks smeared. Where a side asks for it, each healed dot is what lies as far outside the rim as it lies inside.
+priv fn folded_in(p: image.Image, gone: Vec<bool>, views: Vec<View>) -> image.Image {
+    let (w, h, across) = (p.w.to_u64(), p.h.to_u64(), views.len() / 2)
+    let (cw, ch) = (w / across, h / 2)
+    let out = p.clone()
+    // the nearest dot of the rim for each, handed on from neighbour to neighbour
+    let rim: Vec<u32> = [if on { std.u32.MAX } else { 0 } for on in gone]
+    let now: Vec<u64> = []
+    for i in 0..w * h {
+        // a sheet of uneven size has a row or a column over, which belongs to nobody
+        if gone[i] || i / w >= ch * 2 || i % w >= cw * across || !views[i / w / ch * across + i % w / cw].folded { continue }
+        if (i % w > 0 && gone[i - 1]) || (i % w + 1 < w && gone[i + 1]) || (i >= w && gone[i - w]) || (i + w < w * h && gone[i + w]) { rim[i] = i.to_u32(); now.push(i) }
+    }
+    while now.len() > 0 {
+        let next: Vec<u64> = []
+        for i in now { for j in [i.saturating_sub(1), i + 1, i.saturating_sub(w), i + w] {
+            if j >= w * h || !gone[j] { continue }
+            if rim[j] == std.u32.MAX || from_rim(j, rim[i], w) + 0.01 < from_rim(j, rim[j], w) { rim[j] = rim[i]; next.push(j) }
+        } }
+        now = move next
+    }
+    for i in 0..w * h {
+        if !gone[i] || i / w >= ch * 2 || i % w >= cw * across || rim[i] == std.u32.MAX || rim[i] == 0 { continue }
+        let k = i / w / ch * across + i % w / cw
+        let v: view View = views[k]
+        let (rx, ry) = (rim[i].to_u64() % w, rim[i].to_u64() / w)
+        // the other side of the rim, on the same drawing and on the figure
+        let (x, y) = (rx * 2 - std.num.min(i % w, rx * 2), ry * 2 - std.num.min(i / w, ry * 2))
+        if x / cw != k % across || y / ch != k / across || y >= h || gone[y * w + x] { continue }
+        if v.d[(y % ch * v.h / ch) * v.w + x % cw * v.w / cw] > -4.0 { continue }
+        for c in 0..3u64 { out.pixels[i * 4 + c] = p.pixels[(y * w + x) * 4 + c] }
+    }
+    out
+}
+
+/// Each lost dot takes the colour of those beside it, from the rim inwards. never: dots nothing may be taken from, unless they were lost themselves and have grown in.
+priv fn healed(p: image.Image, lost: Vec<bool>, never: Vec<bool>) -> image.Image {
+    let w = p.w.to_u64()
+    let h = p.h.to_u64()
+    let gone = lost.clone()
+    let out = p.clone()
+    let left: Vec<u64> = []
+    for i in 0..w * h { if gone[i] { left.push(i) } }
+    while left.len() > 0 {
+        let rest: Vec<u64> = []
+        let new: Vec<(u64, [f32; 3])> = []
+        for i in left {
+            let sum: [f32; 3] = [0.0; 3]
+            let many: f32 = 0.0
+            for q in 0..9u64 {
+                let x = i % w + q % 3
+                let y = i / w + q / 3
+                if x < 1 || y < 1 || x > w || y > h { continue }
+                let j = (y - 1) * w + x - 1
+                if gone[j] || (never[j] && !lost[j]) { continue }
+                for c in 0..3u64 { sum[c] += out.pixels[j * 4 + c].to_f32() }
+                many += 1.0
+            }
+            if many > 0.0 { new.push((i, [sum[0] / many, sum[1] / many, sum[2] / many])) } else { rest.push(i) }
+        }
+        if new.len() == 0 { break }
+        for (i, c) in new {
+            for q in 0..3u64 { out.pixels[i * 4 + q] = shapes.byte(c[q] / 255.0) }
+            gone[i] = false
+        }
+        left = move rest
+    }
+    out
+}
+
+/// One magenta patch: its box in dots of the picture, and how many dots it has.
+@derive(Copy)
+struct Patch { x0: u64, y0: u64, x1: u64, y1: u64, many: u64 }
+
+fn patches(on: Vec<bool>, w: u64, x0: u64, y0: u64, x1: u64, y1: u64) -> Vec<Patch> {
+    let seen: Vec<bool> = Vec.filled(on.len(), false)
+    let out: Vec<Patch> = []
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if !on[y * w + x] || seen[y * w + x] { continue }
+            let p = Patch { x0: x, y0: y, x1: x, y1: y, many: 0 }
+            let todo: Vec<u64> = [y * w + x]
+            seen[y * w + x] = true
+            let next: u64 = 0
+            while next < todo.len() {
+                let i = todo[next]
+                next += 1
+                let a = i % w
+                let b = i / w
+                p.x0 = std.num.min(p.x0, a)
+                p.x1 = std.num.max(p.x1, a)
+                p.y0 = std.num.min(p.y0, b)
+                p.y1 = std.num.max(p.y1, b)
+                p.many += 1
+                for q in 0..4u64 {
+                    if (q == 0 && a == x0) || (q == 1 && a + 1 == x1) || (q == 2 && b == y0) || (q == 3 && b + 1 == y1) { continue }
+                    let j = if q == 0 { i - 1 } else if q == 1 { i + 1 } else if q == 2 { i - w } else { i + w }
+                    if on[j] && !seen[j] {
+                        seen[j] = true
+                        todo.push(j)
+                    }
+                }
+            }
+            if p.many >= 12 { out.push(p) }
+        }
+    }
+    out
+}
+
+/// One side owns each eye: the front, unless a profile shows it much wider. A man's face is flat there and his profile isn't, a horse is the other way round.
+/// Two drawn sockets never fall on the same spot, so in all the other sides the eye and the lids round it are made quiet. Or a second socket would be dug and painted beside the first.
+/// A body longer than it is wide is often drawn larger from the front than from the side, so heights and widths are also compared as shares of each outline.
+/// p: the sheet as drawn. long: such a body. There whoever shows the eye wider for its size owns it: the profile of a shark or a tyrannosaur, whose front hardly says how far back it sits, but the front of a wolf.
+pub fn eyes_owned(mut views: Vec<View>, p: image.Image, long: bool = false) {
+    let w = p.w.to_u64()
+    let on = marked(p)
+    let across = views.len() / 2
+    let cw = w / across
+    let ch = p.h.to_u64() / 2
+    let cams = ordered(views)
+    let all: Vec<Vec<Patch>> = [patches(on, w, k % across * cw, k / across * ch, (k % across + 1) * cw, (k / across + 1) * ch) for k in 0..views.len()]
+    let tall: Vec<f32> = [std.f32.max(cams[k].cy - views[k].top().to_f32(), 1.0) for k in 0..views.len()]
+    // the widest eye of the front and of the profiles, as shares of the height
+    let (ahead, aside) = (0.0f32, 0.0f32)
+    for k in 0..views.len() {
+        if views.len() > 4 && k % 2 == 1 { continue }
+        for q in all[k] {
+            let part = (q.x1 - q.x0 + 1).to_f32() / tall[k]
+            if k == 0 { ahead = std.f32.max(ahead, part) } else { aside = std.f32.max(aside, part) }
+        }
+    }
+    let profile = aside > 0.0 && aside >= ahead
+    for k in 0..views.len() {
+        let slanted = views.len() > 4 && k % 2 == 1
+        for q in all[k] {
+            let wide = q.x1 - q.x0 + 1
+            let high = q.y1 - q.y0 + 1
+            // above the soles
+            let up = cams[k].cy - ((q.y0 + q.y1) / 2 - k / across * ch).to_f32()
+            let owned = false
+            for j in 0..views.len() {
+                if j == k || (views.len() > 4 && j % 2 == 1) { continue }
+                for o in all[j] {
+                    let there = cams[j].cy - ((o.y0 + o.y1) / 2 - j / across * ch).to_f32()
+                    let same = if long { tall[k] / tall[j] } else { 1.0f32 }
+                    let theirs = ((o.x1 - o.x0 + 1).to_f32() * same + 0.5).to_u64()
+                    // one answer for both eyes, or one would come from the front and the other from its side
+                    let to = if long && k == 0 { profile } else if long && j == 0 { !profile } else { wider(k, wide, j, theirs) }
+                    if (std.f32.abs(there - up) < high.to_f32() || (long && std.f32.abs(there * same - up) < high.to_f32())) && (slanted || to) {
+                        owned = true
+                        // an eye on the slope between two sides: the healed skin of the one would smear over what the other drew
+                        if !slanted && wide * 2 > o.x1 - o.x0 + 1 { views[k].folded = true }
+                        // a goblin's or a fish's: there the front sees nearly all round it. A person's temple is the profile's, for the front shows hair and brow there
+                        if !slanted && wide * 10 > (o.x1 - o.x0 + 1) * 8 { views[k].last = true }
+                        // healed all across a slanted face, nose and brows are smears: they paint only what no other side sees, or one lies down the temple
+                        if slanted { views[k].last = true }
+                    }
+                }
+            }
+            if !owned { continue }
+            if views[k].quiet.len() == 0 { views[k].quiet = Vec.filled(views[k].d.len(), false) }
+            let mx = (q.x0 + q.x1).to_f32() * 0.5 - (k % across * cw).to_f32()
+            let my = (q.y0 + q.y1).to_f32() * 0.5 - (k / across * ch).to_f32()
+            // the lids and the hollow round them take almost as much again
+            let rx = wide.to_f32() * 0.5 + std.num.max(wide, high).to_f32() * 0.45
+            let ry = high.to_f32() * 0.5 + std.num.max(wide, high).to_f32() * 0.45
+            for i in 0..views[k].quiet.len() {
+                let x = ((i % views[k].w).to_f32() - mx) / rx
+                let y = ((i / views[k].w).to_f32() - my) / ry
+                if x * x + y * y < 1.0 { views[k].quiet[i] = true }
+            }
+        }
+    }
+}
+
+/// The front's openings that a profile owns are closed, so that neither a ball nor a hollow comes there. on: the openings. views: the sides, after `eyes_owned`.
+pub fn given_up(mut on: Vec<bool>, w: u64, views: Vec<View>) {
+    if views.len() == 0 || views[0].quiet.len() == 0 { return }
+    let (cw, ch) = (w / (views.len() / 2), on.len() / w / 2)
+    for q in patches(on, w, 0, 0, cw, ch) {
+        let v: view View = views[0]
+        let (x, y) = (std.num.min((q.x0 + q.x1) / 2, v.w - 1), std.num.min((q.y0 + q.y1) / 2, v.h - 1))
+        if !v.quiet[y * v.w + x] { continue }
+        for j in q.y0..=q.y1 { for i in q.x0..=q.x1 { on[j * w + i] = false } }
+    }
+}
+
+/// An animal has an eye on each cheek. Where the sheet leaves one profile without its socket, it gets the other's, mirrored: a head with one eye is never what was ordered.
+/// Unless the front shows a single one too: then that is how it looks. on: the openings. cams: in dots of a cell `wide` across and `tall` high. Gives whether one was added.
+pub fn paired_up(mut on: Vec<bool>, p: image.Image, cams: Vec<Cam>, wide: u64, tall: u64) -> bool {
+    let (w, across) = (p.w.to_u64(), cams.len() / 2)
+    let (cw, ch) = (w / across, p.h.to_u64() / 2)
+    if patches(marked(p), w, 0, 0, cw, ch).len() == 1 || patches(on, w, 0, 0, cw, ch).len() > 0 { return false }
+    let (fx, fy) = (cw.to_f32() / wide.to_f32(), ch.to_f32() / tall.to_f32())
+    let sides: [u64; 2] = [cams.len() / 4, cams.len() * 3 / 4]
+    let seen: Vec<Vec<Patch>> = [patches(on, w, k % across * cw, k / across * ch, (k % across + 1) * cw, (k / across + 1) * ch) for k in sides]
+    for n in 0u64..2 {
+        if seen[n].len() != 1 || seen[1 - n].len() > 0 { continue }
+        let (q, from, to) = (seen[n][0], sides[n], sides[1 - n])
+        let (x0, y0) = (from % across * cw, from / across * ch)
+        for y in q.y0..=q.y1 { for x in q.x0..=q.x1 {
+            if !on[y * w + x] { continue }
+            // the two look at each other: what lies to the left in one lies to the right in the other, and the soles are level
+            let u = (cams[from].cx + cams[to].cx) * fx - (x - x0).to_f32() - 1.0
+            let v = (y - y0).to_f32() + (cams[to].cy - cams[from].cy) * fy
+            if u < 0.0 || v < 0.0 || u.to_u64() >= cw || v.to_u64() >= ch { continue }
+            on[(to / across * ch + v.to_u64()) * w + to % across * cw + u.to_u64()] = true
+        } }
+        return true
+    }
+    false
+}
+
+priv fn mid_of(q: Patch) -> f32 { (q.x0 + q.x1 + 1).to_f32() * 0.5 }
+/// One opening made smaller, to these shares of its width and height.
+priv fn shrunk(mut on: Vec<bool>, was: Vec<bool>, w: u64, q: Patch, across: f32, up: f32) {
+    let high = (q.y1 + 1 - q.y0).to_f32()
+    // the spot that stays where it is
+    let (x, y) = (mid_of(q), q.y0.to_f32() + high * 0.75)
+    for j in q.y0..=q.y1 { for i in q.x0..=q.x1 { on[j * w + i] = false } }
+    for j in q.y0..=q.y1 { for i in q.x0..=q.x1 {
+        let (a, b) = (x + (i.to_f32() + 0.5 - x) / across, y + (j.to_f32() + 0.5 - y) / up)
+        if a < q.x0.to_f32() || b < q.y0.to_f32() || a >= (q.x1 + 1).to_f32() || b >= (q.y1 + 1).to_f32() { continue }
+        if was[b.to_u64() * w + a.to_u64()] { on[j * w + i] = true }
+    } }
+}
+/// Two eyes on opposite cheeks share the head between them: a ball that reaches past its middle would come out through the brow. Then the openings are made as much smaller as it takes. Gives the share, 1 if they fit.
+pub fn room_made(mut on: Vec<bool>, w: u64, cams: Vec<Cam>, eyes: Vec<Socket>) -> f32 {
+    let least = 1.0f32
+    for a in eyes { for b in eyes {
+        if a.ahead.dot(b.ahead) > -0.5 { continue }
+        // from skin to skin; each ball lies two thirds of its size deep
+        let deep = a.at.sub(b.at).dot(a.ahead) + (a.size + b.size) * 0.66
+        least = std.f32.min(least, deep / ((a.size + b.size) * 1.66))
+    } }
+    if least >= 1.0 || least <= 0.0 { return 1.0 }
+    let (across, was) = (cams.len() / 2, on.clone())
+    let (cw, ch) = (w / across, on.len() / w / 2)
+    for k in [cams.len() / 4, cams.len() * 3 / 4] {
+        for q in patches(was, w, k % across * cw, k / across * ch, (k % across + 1) * cw, (k / across + 1) * ch) { shrunk(mut on, was, w, q, least, least) }
+    }
+    least
+}
+
+/// The openings of the front, made no larger than `look` allows. What is taken away becomes lid, more of it above than below, as the upper lid is the one that hangs.
+pub fn lidded(p: image.Image, look: Eye) -> Vec<bool> {
+    let on = marked(p)
+    if look.wide <= 0.0 && look.high <= 0.0 { return on }
+    let w = p.w.to_u64()
+    let pair = patches(on, w, 0, 0, w / 4, p.h.to_u64() / 2)
+    if pair.len() < 2 { return on }
+    // the two largest first
+    for n in 0..2u64 { for k in n + 1..pair.len() { if pair[k].many > pair[n].many { let q = pair[n]; pair[n] = pair[k]; pair[k] = q } } }
+    let apart = std.f32.abs(mid_of(pair[0]) - mid_of(pair[1]))
+    let was = on.clone()
+    for n in 0..2u64 {
+        let q = pair[n]
+        let (wide, high) = ((q.x1 + 1 - q.x0).to_f32(), (q.y1 + 1 - q.y0).to_f32())
+        let across = if look.wide > 0.0 { std.f32.min(look.wide * apart / wide, 1.0) } else { 1.0 }
+        let up = if look.high > 0.0 { std.f32.min(look.high * wide * across / high, 1.0) } else { 1.0 }
+        shrunk(mut on, was, w, q, across, up)
+    }
+    on
+}
+
+/// Every eye once, from the straight side that shows it widest: a man's from the front, a horse's from its cheeks.
+/// open: the openings, if they aren't simply what is magenta.
+pub fn sockets_of(p: image.Image, cams: Vec<Cam>, faces: Vec<Shot>, open: Vec<bool> = []) -> Vec<Socket> {
+    let w = p.w.to_u64()
+    let on = if open.len() > 0 { open.clone() } else { marked(p) }
+    let across = cams.len() / 2
+    let cw = w / across
+    let ch = p.h.to_u64() / 2
+    let out: Vec<Socket> = []
+    let single = patches(marked(p), w, 0, 0, cw, ch).len() == 1
+    for k in 0..cams.len() {
+        if cams.len() > 4 && k % 2 == 1 { continue }
+        let s: view Shot = faces[k]
+        let fx = s.w.to_f32() / cw.to_f32()
+        let fy = s.h.to_f32() / ch.to_f32()
+        for q in patches(on, w, k % across * cw, k / across * ch, (k % across + 1) * cw, (k / across + 1) * ch) {
+            let l = (q.x0 - k % across * cw).to_f32() * fx
+            let r = (q.x1 + 1 - k % across * cw).to_f32() * fx
+            let t = (q.y0 - k / across * ch).to_f32() * fy
+            let b = (q.y1 + 1 - k / across * ch).to_f32() * fy
+            let x = (l + r) * 0.5
+            let y = (t + b) * 0.5
+            // the skin round the opening carries the ball
+            let near: f32 = 0.0
+            let many: f32 = 0.0
+            for a in 0..24u64 {
+                let (sn, cs) = std.f32.sin_cos(a.to_f32() * std.f32.PI / 12.0)
+                let u = x + cs * ((r - l) * 0.5 + 2.0)
+                let v = y + sn * ((b - t) * 0.5 + 2.0)
+                if u < 0.0 || v < 0.0 || u >= s.w.to_f32() || v >= s.h.to_f32() { continue }
+                let z = s.near[v.to_u64() * s.w + u.to_u64()]
+                if z <= EMPTY { continue }
+                near += z
+                many += 1.0
+            }
+            if many < 12.0 { continue }
+            let c = cams[k]
+            let wide = std.f32.max(r - l, b - t) / c.s
+            // a ball a fifth wider than its opening, sunk so that its rim lies under the lids
+            let size = wide * 0.58
+            let (sn, cs) = std.f32.sin_cos(c.yaw)
+            let one = Socket { at: c.back(x, y, near / many - size * 0.66), ahead: math.Vec3.new(sn, 0.0, cs), size: size, wide: wide, side: k, high: (b - t) / c.s }
+            // the nearest of those found already, if it is the same eye seen from another side. Large sockets on a slim head lie as near to each other as that,
+            // but what both cheeks show is two eyes, unless the front shows a single one
+            let (same, off) = (out.len(), std.f32.MAX)
+            for i in 0..out.len() {
+                let d = out[i].at.distance(one.at)
+                if d >= std.f32.max(out[i].wide, wide) * 1.3 || d >= off { continue }
+                if !single && out[i].ahead.dot(one.ahead) < -0.5 { continue }
+                same = i
+                off = d
+            }
+            if same < out.len() {
+                let i = same
+                if wide > out[i].wide * (if out[i].side == 0 { 1.7 } else { 1.1 }) { out[i] = one } else if out[i].side == 0 && k != 0 {
+                    // Both see it. Whoever's eye is as wide from the front looks straight ahead, like people and goblins: a few degrees outwards already make him wall-eyed.
+                    // A fish's or a hydra's is much wider from the side: it looks between the two, though never as far out as a flat opening would.
+                    if wide < out[i].wide * 1.25 { continue }
+                    let out_by = std.f32.max(std.f32.atan2(wide, out[i].wide) / DEGREE - 25.0, 0.0) * 0.8 * DEGREE
+                    out[i].turn = if out[i].at.x > 0.0 { out_by } else { -out_by }
+                }
+                continue
+            }
+            out.push(one)
+        }
+    }
+    // a pair is a pair: the drawings make one a little larger than the other
+    for i in 1..out.len() {
+        let (a, b) = (out[0], out[i])
+        if a.side != b.side || std.f32.abs(a.size - b.size) > a.size * 0.25 { continue }
+        for k in [0u64, i] {
+            let size = (a.size + b.size) * 0.5
+            out[k].at = out[k].at.add(out[k].ahead.scale((out[k].size - size) * 0.66))
+            out[k].size = size
+            out[k].wide = (a.wide + b.wide) * 0.5
+            out[k].high = (a.high + b.high) * 0.5
+        }
+        break
+    }
+    out
+}
+
+/// Sinks the skin behind each ball and lays the lids round it: whatever skin the ball would swallow is pushed out over it. hollow: true for a point under the ball. p is the sheet as drawn.
+/// The skin goes over the edge of the opening in a slope, not a step: where it meets the ball is then a smooth line, however its points happen to lie.
+pub fn hollowed(mut skin: Vec<math.Vec3>, p: image.Image, cams: Vec<Cam>, w: u64, h: u64, eyes: Vec<Socket>, open: Vec<bool> = []) -> Vec<bool> {
+    let across = cams.len() / 2
+    let (pw, ph) = (p.w.to_u64(), p.h.to_u64())
+    let fx = pw.to_f32() / (w * across).to_f32()
+    let fy = ph.to_f32() / (h * 2).to_f32()
+    // how far each dot lies from the edge of an opening, minus inside; the magenta's own ragged rim is smoothed away
+    let edge = distances([if on { 1.0 } else { 0.0 } for on in if open.len() > 0 { open.clone() } else { marked(p) }], pw, ph)
+    let bell: Vec<f32> = [std.f32.exp(-0.5 * (t.to_f32() / 2.0) * (t.to_f32() / 2.0)) for t in 0..6u64]
+    let all = bell[0]
+    for t in 1..bell.len() { all += 2.0 * bell[t] }
+    for k in 0..bell.len() { bell[k] /= all }
+    edge = along(along(edge, pw, ph, bell), ph, pw, bell)
+    let hollow: Vec<bool> = Vec.filled(skin.len(), false)
+    for e in eyes {
+        let right = math.Vec3.new(e.ahead.z, 0.0, -e.ahead.x)
+        let c = cams[e.side]
+        for i in 0..skin.len() {
+            let q = skin[i].sub(e.at)
+            let x = q.dot(right)
+            let y = q.y
+            let z = q.dot(e.ahead)
+            let off = x * x + y * y
+            if z < e.size * -1.6 || z > e.size * 3.0 || off > e.size * e.size * 1.25 { continue }
+            let s = c.see(skin[i])
+            if s.x < 0.0 || s.y < 0.0 || s.x >= w.to_f32() || s.y >= h.to_f32() { continue }
+            let u = ((e.side % across * w).to_f32() + s.x) * fx
+            let v = ((e.side / across * h).to_f32() + s.y) * fy
+            // in sizes of the ball
+            let out = at(edge, pw, ph, u - 0.5, v - 0.5) / (c.s * e.size * fx)
+            let lid = shapes.ramp(-0.10, 0.02, out)
+            let deep = std.f32.sqrt(std.f32.max(e.size * e.size - off, 0.0)) - e.size * 0.35
+            // from the front no ball shows outside its opening, however deep the skin was drawn there
+            let over = std.f32.max(z, std.f32.sqrt(std.f32.max(e.size * e.size * 1.25 - off, 0.0)))
+            let to = shapes.mix(std.f32.min(z, deep), over, lid)
+            hollow[i] = lid < 0.5 && off < e.size * e.size && to < std.f32.sqrt(e.size * e.size - off)
+            skin[i] = skin[i].add(e.ahead.scale(to - z))
+        }
+    }
+    hollow
+}
+
+/// How much light the lids leave at this spot of a ball of size 1, behind an opening so wide and high: the upper lid and its lashes throw a shadow, and the corners lie deep.
+/// Without it the white is as bright at the lid as in the middle, and the eye looks stuck on. lift: the ball's middle above the opening's.
+priv fn shaded(q: math.Vec3, wide: f32, high: f32, lift: f32) -> f32 {
+    if wide <= 0.0 || high <= 0.0 { return 1.0 }
+    let x = std.f32.min(std.f32.abs(q.x) * 2.0 / wide, 1.0)
+    let lid = std.f32.sqrt(1.0 - x * x)
+    let y = (q.y + lift) * 2.0 / high
+    // lashes, a dark line; then the shadow under the lid; then the corners and the lower lid
+    shapes.mix(0.06, 1.0, shapes.ramp(0.0, 0.32, lid - y)) * shapes.mix(0.42, 1.0, shapes.ramp(0.15, 1.15, lid - y)) * shapes.mix(0.5, 1.0, shapes.ramp(0.0, 0.35, 1.0 - x)) * shapes.mix(0.7, 1.0, shapes.ramp(0.0, 0.25, lid + y))
+}
+
+/// Even noise from 0 to 1 round a circle, `many` bumps to the round.
+priv fn round_noise(turn: f32, many: f32, seed: f32) -> f32 {
+    let at = (turn / (2.0 * std.f32.PI) + 0.5) * many
+    let i = std.f32.floor(at)
+    let f = at - i
+    shapes.mix(bump(i, many, seed), bump(i + 1.0, many, seed), f * f * (3.0 - 2.0 * f))
+}
+priv fn bump(k: f32, many: f32, seed: f32) -> f32 { let v = std.f32.sin((k - std.f32.floor(k / many) * many) * 127.1 + seed * 311.7) * 4375.85; v - std.f32.floor(v) }
+
+/// The iris at this angle from the middle: fine threads that run outwards, a paler frill round the pupil, a dark ring at the edge.
+/// It lies in a bowl behind the cornea, which throws the light from above onto its lower half: that glow is what makes an eye look deep.
+priv fn iris_at(look: Eye, off: f32, turn: f32) -> math.Vec3 {
+    let out = std.f32.clamp((off - look.pupil_size) / std.f32.max(look.iris_size - look.pupil_size, 1.0), 0.0, 1.0)
+    let swing = turn + 0.05 * std.f32.sin(turn * 9.0 + out * 4.0)
+    let threads = 0.45 * round_noise(swing, 90.0, 1.0) + 0.35 * round_noise(swing, 41.0, 2.0) + 0.2 * round_noise(swing, 17.0, 3.0)
+    let frill = shapes.ramp(0.42 + 0.1 * round_noise(turn, 23.0, 4.0), 0.22, out)
+    let glow = shapes.mix(0.5, 1.4, shapes.ramp(-0.5, 0.9, -std.f32.sin(turn) * (0.35 + 0.65 * out)))
+    let edge = 1.0 - 0.85 * shapes.ramp(0.72, 1.0, out)
+    let c = math.Vec3.new(look.iris[0], look.iris[1], look.iris[2]).scale((0.45 + 1.1 * threads) * glow * edge)
+    c.lerp(math.Vec3.new(c.x * 1.5, c.y * 1.25, c.z * 0.95), frill * 0.7)
+}
+
+/// A ball of size 1 round the origin that looks along z, with the cornea a little raised. wide and high: its opening, in sizes of the ball, for the shadow of the lids.
+pub fn eyeball(look: Eye, wide: f32 = 0.0, high: f32 = 0.0, lift: f32 = 0.0) -> (shapes.Mesh, Vec<math.Vec3>) {
+    let rows: u64 = 96
+    let round: u64 = 180
+    let bulge = 0.07
+    let at: Vec<math.Vec3> = [math.Vec3.new(0.0, 0.0, 1.0 + bulge)]
+    let tri: Vec<u32> = []
+    // where the cornea ends, a little outside the iris
+    let foot = std.f32.cos((look.iris_size + 3.0) * DEGREE)
+    for j in 1..rows {
+        // closer rings in front, where iris and pupil are
+        let t = j.to_f32() / rows.to_f32()
+        let (sn, cs) = std.f32.sin_cos(std.f32.PI * t * (0.45 + 0.55 * t))
+        let up = 1.0 + bulge * shapes.ramp(foot, 1.0, cs)
+        for i in 0..round {
+            let (a, b) = std.f32.sin_cos(i.to_f32() / round.to_f32() * 2.0 * std.f32.PI)
+            at.push(math.Vec3.new(b * sn, a * sn, cs).scale(up))
+        }
+    }
+    at.push(math.Vec3.new(0.0, 0.0, -1.0))
+    let last = (at.len() - 1).to_u32()
+    for i in 0..round {
+        let n = (i + 1) % round
+        for q in [0u64, 1 + i, 1 + n] { tri.push(q.to_u32()) }
+        for j in 0..rows - 2 {
+            let a = 1 + j * round
+            let b = a + round
+            for q in [a + i, b + i, b + n, a + i, b + n, a + n] { tri.push(q.to_u32()) }
+        }
+        let a = 1 + (rows - 2) * round
+        tri.push((a + i).to_u32())
+        tri.push(last)
+        tri.push((a + n).to_u32())
+    }
+    let hue: Vec<math.Vec3> = Vec.with_capacity(at.len())
+    let white = math.Vec3.new(look.white[0], look.white[1], look.white[2])
+    for q in at {
+        let n = q.normalize_or_zero()
+        let off = std.f32.acos(std.f32.clamp(n.z, -1.0, 1.0)) / DEGREE
+        let turn = std.f32.atan2(n.y, n.x)
+        // a slit is as high as the iris and a third as wide as a round pupil
+        let hole = if look.slit { std.f32.hypot(n.x * 3.0, n.y * look.pupil_size / std.f32.max(look.iris_size, 1.0)) / DEGREE } else { off }
+        // the white is no paper: pink towards the corners, where the flesh begins, and veined
+        let corner = if wide > 0.0 { shapes.ramp(0.62, 1.0, std.f32.abs(n.x) * 2.0 / wide) } else { 0.0 }
+        let vein = std.f32.max(std.f32.sin(turn * 13.0 + 3.0 * std.f32.sin(off * 0.11 + turn * 5.0)), 0.0)
+        let sore = std.f32.min(look.red * shapes.ramp(look.iris_size, 50.0, off) * (0.45 + 0.55 * vein * vein * vein * vein) + 0.45 * corner, 1.0)
+        let outer = math.Vec3.new(white.x * (1.0 - 0.1 * sore), white.y * (1.0 - 0.7 * sore), white.z * (1.0 - 0.7 * sore))
+        // the dark ring melts into the white, it has no edge
+        let c = iris_at(look, off, turn).lerp(outer, shapes.ramp(look.iris_size - 2.0, look.iris_size + 2.5, off))
+        hue.push(c.scale(shapes.mix(0.01, 1.0, shapes.ramp(look.pupil_size - 1.0, look.pupil_size + 1.0, hole)) * shaded(n, wide, high, lift)))
+    }
+    (shapes.Mesh { at: move at, tri: move tri }, move hue)
+}
+
+/// Splits the edges between marked points in half, so that the skin there holds paint twice as fine. The skin stays closed.
+pub fn finer(m: shapes.Mesh, mark: Vec<bool>) -> shapes.Mesh {
+    let at = m.at.clone()
+    let tri: Vec<u32> = Vec.with_capacity(m.tri.len())
+    let mid: Map<u64, u32> = Map.new()
+    for t in 0..m.tri.len() / 3 {
+        let c: [u32; 3] = [m.tri[t * 3], m.tri[t * 3 + 1], m.tri[t * 3 + 2]]
+        let half: [u32; 3] = [std.u32.MAX; 3]
+        let many: u64 = 0
+        for e in 0..3u64 {
+            let a = c[e].to_u64()
+            let b = c[(e + 1) % 3].to_u64()
+            if !mark[a] || !mark[b] { continue }
+            many += 1
+            let key = std.num.min(a, b) * 4294967296 + std.num.max(a, b)
+            if mid.lookup(key) is .Some(old) { half[e] = old } else {
+                half[e] = at.len().to_u32()
+                at.push(m.at[a].add(m.at[b]).scale(0.5))
+                mid.insert(key, half[e])
+            }
+        }
+        if many == 0 { for q in c { tri.push(q) } } else if many == 3 {
+            for q in [c[0], half[0], half[2], half[0], c[1], half[1], half[2], half[1], c[2], half[0], half[1], half[2]] { tri.push(q) }
+        } else {
+            // two marked corners make one marked edge: three marked ones would have made three
+            for e in 0..3u64 {
+                if half[e] == std.u32.MAX { continue }
+                let far = c[(e + 2) % 3]
+                for q in [c[e], half[e], far, half[e], c[(e + 1) % 3], far] { tri.push(q) }
+            }
+        }
+    }
+    shapes.Mesh { at: move at, tri: move tri }
+}

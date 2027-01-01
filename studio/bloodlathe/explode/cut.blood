@@ -1,0 +1,169 @@
+/// The knife. Skin is parted where one piece pulls harder than the other, so an edge that two triangles share is cut at the same spot in both.
+namespace explode
+
+/// Between 0 and 1, the same for the same spot, and never the same for two: torn, not sawn.
+fn ragged(p: math.Vec3) -> f32 {
+    let k = std.f32.sin((p.x * 1271.1 + p.y * 3117.7 + p.z * 2089.3)) * 43758.547
+    k - k.floor()
+}
+@derive(Copy)
+struct Choice { best: u64, much: f32 }
+
+/// Parts every triangle that `takes` between `many` pieces, by how hard each pulls at a dot: `pulls`. `settled`: this triangle goes to that piece in one.
+fn Soup.part(mut s: Soup, many: u64, takes: (Tri) -> bool, settled: (Tri) -> Option<u64>, pulls: (u64, u64) -> f32, named: (u64) -> u32) {
+    let old = std.mem.take(mut s.tris)
+    let n = s.dots.len()
+    let who: Vec<u32> = Vec.filled<u32>(n, 999999)
+    let made: Map<(u32, u32), u32> = Map.new()
+    for t in old {
+        if !takes(t) { s.tris.push(t); continue }
+        if settled(t) is .Some(g) { s.tris.push(Tri { piece: named(g), ..t }); continue }
+        let c = [t.a, t.b, t.c]
+        let l: [u64; 3] = [0; 3]
+        for k in 0u64..3 {
+            // asked of the spot, not of the dot: both sides of a seam have to answer alike
+            let d = s.spots[c[k].to_u64()].to_u64()
+            if who[d] == 999999 {
+                let (best, much) = (0u64, -1.0e30f32)
+                for g in 0..many { let p = pulls(d, g); if p > much { much = p; best = g } }
+                who[d] = best.to_u32()
+            }
+            l[k] = who[d].to_u64()
+        }
+        if l[0] == l[1] && l[1] == l[2] { s.tris.push(Tri { piece: named(l[0]), ..t }); continue }
+        // the spots on its edges where the two pull alike
+        let e: [u32; 3] = [0; 3]
+        for k in 0u64..3 {
+            let (i, j) = (k, (k + 1) % 3)
+            if l[i] == l[j] { continue }
+            let (x, y) = if s.spots[c[i].to_u64()] < s.spots[c[j].to_u64()] { (i, j) } else { (j, i) }
+            if made.lookup((c[x], c[y])) is .Some(d) { e[k] = d; continue }
+            let (sx, sy) = (s.spots[c[x].to_u64()].to_u64(), s.spots[c[y].to_u64()].to_u64())
+            let here = (pulls(sx, l[x]) - pulls(sx, l[y])).max(0.0)
+            let there = (pulls(sy, l[y]) - pulls(sy, l[x])).max(0.0)
+            let f = if here + there > 1.0e-12 { here / (here + there) } else { 0.5 }
+            let d = between(s.dots[c[x].to_u64()], s.dots[c[y].to_u64()], f.max(0.04).min(0.96))
+            e[k] = s.dots.len().to_u32()
+            made.insert((c[x], c[y]), e[k])
+            s.dots.push(d)
+        }
+        if l[0] != l[1] && l[1] != l[2] && l[0] != l[2] {
+            // three pieces meet in it
+            let m = between(s.dots[e[0].to_u64()], s.dots[e[1].to_u64()], 0.5)
+            m = between(m, s.dots[e[2].to_u64()], 0.3333)
+            let mid = s.dots.len().to_u32()
+            s.dots.push(m)
+            for k in 0u64..3 {
+                let back = e[(k + 2) % 3]
+                s.tris.push(Tri { a: c[k], b: e[k], c: mid, piece: named(l[k]), ..t })
+                s.tris.push(Tri { a: c[k], b: mid, c: back, piece: named(l[k]), ..t })
+            }
+            continue
+        }
+        // one corner is alone
+        let k = if l[1] == l[2] { 0u64 } else if l[0] == l[2] { 1 } else { 2 }
+        let (p, q, r) = (k, (k + 1) % 3, (k + 2) % 3)
+        s.tris.push(Tri { a: c[p], b: e[p], c: e[r], piece: named(l[p]), ..t })
+        s.tris.push(Tri { a: e[p], b: c[q], c: c[r], piece: named(l[q]), ..t })
+        s.tris.push(Tri { a: e[p], b: c[r], c: e[r], piece: named(l[q]), ..t })
+    }
+    s.weld()
+}
+
+/// How much of the sky round p a triangle fills: added up over a closed skin it is 1 inside and 0 outside, and it still says so if the skin has a hole.
+priv fn fills(p: math.Vec3, a0: math.Vec3, b0: math.Vec3, c0: math.Vec3) -> f32 {
+    let (a, b, c) = (a0.sub(p), b0.sub(p), c0.sub(p))
+    let (x, y, z) = (a.length(), b.length(), c.length())
+    2.0 * std.f32.atan2(a.dot(b.cross(c)), x * y * z + a.dot(b) * z + b.dot(c) * x + c.dot(a) * y)
+}
+/// How far from a triangle.
+fn off(p: math.Vec3, a: math.Vec3, b: math.Vec3, c: math.Vec3) -> f32 {
+    let (ab, ac, ap) = (b.sub(a), c.sub(a), p.sub(a))
+    let n = ab.cross(ac)
+    let nn = n.length_sq()
+    if nn > 1.0e-18 {
+        let w = ab.cross(ap).dot(n) / nn
+        let u = ap.cross(ac).dot(n) / nn
+        if w >= 0.0 && u >= 0.0 && u + w <= 1.0 { return ap.dot(n).abs() / nn.sqrt() }
+    }
+    let best = 1.0e9f32
+    for (x, y) in [(a, b), (b, c), (c, a)] {
+        let d = y.sub(x)
+        let f = (p.sub(x).dot(d) / d.length_sq().max(1.0e-18)).max(0.0).min(1.0)
+        best = best.min(p.distance(x.add(d.scale(f))))
+    }
+    best
+}
+
+/// Necks, legs and heads are often shapes of their own, stuck into the body like corks. Pulled out, they would show a root nobody should see and leave whole skin behind. So whatever is
+/// inside another piece's shape is cut away here, on both, and both get a wound where they met. home: the piece each shell mostly belongs to.
+fn Soup.uncork(mut s: Soup, of: (u64) -> u64, home: Vec<u64>, big: Vec<bool>) {
+    let shells = s.shells.len()
+    let each: Vec<Vec<u32>> = [[] for _ in 0..shells]
+    for i in 0..s.tris.len() { each[s.tris[i].shell.to_u64()].push(i.to_u32()) }
+    let shell_of: Vec<u32> = Vec.filled<u32>(s.dots.len(), 999999)
+    for t in s.tris { for d in [t.a, t.b, t.c] { shell_of[s.spots[d.to_u64()].to_u64()] = t.shell } }
+    // how deep each spot is in somebody else, below 0 outside
+    let deep: Vec<f32> = Vec.filled<f32>(s.dots.len(), -1.0)
+    let whose: Vec<u32> = Vec.filled<u32>(s.dots.len(), 999999)
+    for k in 0..shells {
+        if !big[k] { continue }
+        let (low, high) = (s.shells[k].low, s.shells[k].high)
+        for d in 0..s.dots.len() {
+            if s.spots[d].to_u64() != d || shell_of[d] == k.to_u32() || shell_of[d] == 999999 || !big[shell_of[d].to_u64()] || deep[d] > 0.0 { continue }
+            let p = s.dots[d].at
+            if p.x < low.x || p.y < low.y || p.z < low.z || p.x > high.x || p.y > high.y || p.z > high.z || of(d) == home[k] { continue }
+            let sum = 0.0f32
+            for i in each[k] { let t = s.tris[i.to_u64()]; sum += fills(p, s.dots[t.a.to_u64()].at, s.dots[t.b.to_u64()].at, s.dots[t.c.to_u64()].at) }
+            if sum / (4.0 * std.f32.PI) > 0.5 { deep[d] = 1.0; whose[d] = k.to_u32() }
+        }
+    }
+    // where a triangle is half in, how far each corner is from the skin says where to cut
+    let exact: Vec<bool> = Vec.filled<bool>(s.dots.len(), false)
+    for t in s.tris {
+        let c = [s.spots[t.a.to_u64()].to_u64(), s.spots[t.b.to_u64()].to_u64(), s.spots[t.c.to_u64()].to_u64()]
+        let into: Option<u32> = .None
+        let out = false
+        for d in c { if deep[d] > 0.0 { into = .Some(whose[d]) } else { out = true } }
+        let .Some(k) = into else { continue }
+        if !out { continue }
+        for d in c { if !exact[d] { exact[d] = true; deep[d] = s.off(d, each, if deep[d] > 0.0 { whose[d] } else { k }) * (if deep[d] > 0.0 { 1.0 } else { -1.0 }) } }
+    }
+    s.part(2, { _ => true }, { _ => .None }, { d, g => if g == 1 { deep[d] } else { 0.0 } }, { g => g.to_u32() })
+    let left: Vec<Tri> = []
+    for t in s.tris { if t.piece == 0 { left.push(t) } }
+    s.tris = move left
+}
+
+/// How far a dot is from a shell's skin. each: the triangles of every shell.
+priv fn Soup.off(s: Soup, d: u64, each: Vec<Vec<u32>>, k: u32) -> f32 {
+    let best = 1.0e9f32
+    for i in each[k.to_u64()] { let t = s.tris[i.to_u64()]; best = best.min(off(s.dots[d].at, s.dots[t.a.to_u64()].at, s.dots[t.b.to_u64()].at, s.dots[t.c.to_u64()].at)) }
+    best
+}
+
+/// Breaks one piece into `many` lumps of about the same size.
+fn Soup.breaks(mut s: Soup, piece: u32, many: u64, first: u32, rough: f32) {
+    let spots: Vec<(math.Vec3, f32)> = []
+    for t in s.tris { if t.piece == piece { spots.push((s.mid(t), s.area(t))) } }
+    let l = lump(spots)
+    // seeds far from each other, then each moves to the middle of what is nearest to it
+    let seeds: Vec<math.Vec3> = [l.mid.add(l.axes[0].scale(l.half[0]))]
+    while seeds.len() < many {
+        let (best, far) = (l.mid, -1.0f32)
+        for (p, _) in spots { let d = 1.0e9f32; for q in seeds { d = d.min(p.distance_sq(q)) }; if d > far { far = d; best = p } }
+        seeds.push(best)
+    }
+    for _ in 0u64..12 {
+        let sums: Vec<(math.Vec3, f32)> = [(math.Vec3.ZERO, 0.0f32) for _ in 0..many]
+        for (p, w) in spots {
+            let near = 0u64
+            for k in 1..many { if p.distance_sq(seeds[k]) < p.distance_sq(seeds[near]) { near = k } }
+            sums[near] = (sums[near].0.add(p.scale(w)), sums[near].1 + w)
+        }
+        for k in 0..many { if sums[k].1 > 0.0 { seeds[k] = sums[k].0.scale(1.0 / sums[k].1) } }
+    }
+    let size = l.half[0] * l.half[0] * rough
+    let places: Vec<math.Vec3> = [d.at for d in s.dots]
+    s.part(many, { t => t.piece == piece }, { _ => .None }, { d, g => size * ragged(places[d].add(math.Vec3.splat(g.to_f32()))) - places[d].distance_sq(seeds[g]) }, { g => if g == 0 { piece } else { first + g.to_u32() - 1 } })
+}

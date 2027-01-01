@@ -1,0 +1,12 @@
+namespace kit
+
+test "the brief has the last word on what a beast strikes with" {
+    let a = model.Attack { kilos: 2000.0, parts: [ model.Strike { from: "Neck${k}_0", to: "Head$k", jaw: "Jaw$k", gape: 0.8, kilos: 80.0, does: ["bite"] } for k in 1u64..=3 ] }
+    told_by(mut a, std.json.decode<std.json.Value>("{\"attack\":{\"kilos\":3000,\"parts\":[{\"does\":[\"bite\",\"spit\"]},{\"from\":\"Neck2_0\",\"kilos\":90,\"does\":[\"grab\"]},{\"from\":\"Tail0\",\"to\":\"Tail9\",\"kilos\":150,\"does\":[\"whip\"]}]}}")?)
+    assert(a.kilos == 3000.0 && a.parts.len() == 4)
+    assert(a.parts[0].does.len() == 2 && a.parts[0].kilos == 80.0 && a.parts[1].kilos == 90.0 && a.parts[1].does[0] == "grab")
+    assert(a.parts[3].to == "Tail9" && a.parts[3].does[0] == "whip" && a.parts[3].jaw.is_empty())
+    // a brief that says nothing changes nothing
+    told_by(mut a, std.json.decode<std.json.Value>("{\"tall\":2}")?)
+    assert(a.parts.len() == 4 && a.kilos == 3000.0)
+}

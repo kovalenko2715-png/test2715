@@ -1,0 +1,183 @@
+/// Makes any crawler or chain of studio/bloodlathe/pieces.sh walk by itself: a spider, a crab, a walking machine, a centipede. It measures the body from its own file, gives it to the walker of testing/limbs, and says how every bone stands. It draws nothing.
+///
+///     let w = walker.body(m)?
+///     let b = w.beast().born(at, face, ground)
+///     b.wish = limbs.Wish { go, face }; b.step(dt, ground)
+///     let how = w.stands(m, b, seconds, strike)      // the bones for the picture; the file's own middle lies at the world's
+/// The bones are those of studio/bloodlathe/kit/chain.blood: Segment0 onwards, Leg0L and Leg0R onwards, each with Shin and Blade, and Skull, ClawL, ClawR and Tail where it has them.
+namespace walker
+
+fn v(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+/// A body that can't be walked, and why.
+pub struct Bad { pub why: str }
+
+/// One leg: its first bone, the segment it grows from, how long its three parts are, how far it folds at both joints and where its point stands, all as the file has it at rest.
+pub struct Limb { pub first: u64, pub on: u64, pub bones: Vec<f32>, pub folds: Vec<f32>, pub tip: math.Vec3, pub thick: f32 }
+/// round: all legs grow from one body, as a spider's do. leg: the longest. spot, turn: where every bone lies and how it is turned, from the file's own root.
+pub struct Body { pub legs: Vec<Limb>, pub segments: u64, pub round: bool, pub leg: f32, pub kilos: f32, pub half: Vec<math.Vec3>, pub spot: Vec<math.Vec3>, pub turn: Vec<math.Quat>, skull: Option<u64>, claws: Vec<(u64, f32)>, tail: Option<u64> }
+
+pub fn body(m: model.Model) -> Body fails { Bad } {
+    let (turn, spot): (Vec<math.Quat>, Vec<math.Vec3>) = ([], [])
+    for b in m.bones {
+        if b.up is .Some(u) { spot.push(spot[u].add(turn[u].mul_vec3(b.rest.at))); turn.push(turn[u].mul(b.rest.turn).normalize_or_identity()) } else { spot.push(b.rest.at); turn.push(b.rest.turn) }
+    }
+    let segments = 0u64
+    while m.bone("Segment$segments") == .Some(segments) { segments += 1 }
+    if segments == 0 { fail Bad { why: "it has no segments: the first bone isn't Segment0" } }
+    let (low, high) = around(m)
+    let legs: Vec<Limb> = []
+    let leg = 0.0f32
+    loop {
+        let k = legs.len() / 2
+        if m.bone("Leg${k}L") is .None { break }
+        for side in ["L", "R"] {
+            let first = m.bone("Leg$k$side") ?? fail Bad { why: "there is no bone Leg$k$side" }
+            if m.bone("Leg$k${side}Shin") != .Some(first + 1) || m.bone("Leg$k${side}Blade") != .Some(first + 2) { fail Bad { why: "Leg$k$side: shin and blade have to follow it" } }
+            let on = m.bones[first].up ?? segments
+            if on >= segments { fail Bad { why: "Leg$k$side doesn't grow from a segment" } }
+            // a blade ends where its skin does
+            let long = -low[first + 2].y
+            let at = [spot[first], spot[first + 1], spot[first + 2], spot[first + 2].add(turn[first + 2].mul_vec3(v(0.0, -long, 0.0)))]
+            let ways = [at[i + 1].sub(at[i]) for i in 0u64..3]
+            let bones = [w.length() for w in ways]
+            for b in bones { if !(b > 0.001) { fail Bad { why: "a part of Leg$k$side has no length" } } }
+            let folds = [std.f32.atan2(ways[i].cross(ways[i + 1]).length(), ways[i].dot(ways[i + 1])).max(0.05) for i in 0u64..2]
+            leg = leg.max(bones[0] + bones[1] + bones[2])
+            legs.push(Limb { first, on, bones: move bones, folds: move folds, tip: at[3], thick: (high[first].x - low[first].x).max(0.0) * 0.5 })
+        }
+    }
+    if legs.len() < 4 { fail Bad { why: "it has fewer than four legs" } }
+    let half = [high[k].sub(low[k]).scale(0.5) for k in 0..segments]
+    for h in half { if !(h.x > 0.0) || !(h.y > 0.0) || !(h.z > 0.0) { fail Bad { why: "a segment has no skin" } } }
+    // flesh, shell and steel together, a little heavier than water
+    let own = 0.0f32
+    for h in half { own += 1300.0 * 4.19 * h.x * h.y * h.z }
+    let claws: Vec<(u64, f32)> = []
+    for (name, side) in [("ClawL", 1.0f32), ("ClawR", -1.0)] { if m.bone(name) is .Some(i) { claws.push((i, side)) } }
+    let round = legs[legs.len() - 1].on == legs[0].on
+    Body { round, segments, leg, kilos: if m.attack is .Some(a) { a.kilos } else { own }, half: move half, legs: move legs, skull: m.bone("Skull"), claws: move claws, tail: m.bone("Tail"), spot: move spot, turn: move turn }
+}
+/// The block round the skin that hangs mostly on each bone, seen from that bone.
+fn around(m: model.Model) -> (Vec<math.Vec3>, Vec<math.Vec3>) {
+    let low = [math.Vec3.splat(1.0e9) for _b in m.bones]
+    let high = [math.Vec3.splat(-1.0e9) for _b in m.bones]
+    for p in m.parts { if p.bends { for i in 0..p.points.len() / model.POINT {
+        let o = i * model.POINT
+        let best = 0u64
+        for k in 1u64..4 { if p.points[o + 36 + k] > p.points[o + 36 + best] { best = k } }
+        let b = p.points[o + 32 + best].to_u64()
+        let q = m.bones[b].undo.transform_point3(v(at(p, o), at(p, o + 4), at(p, o + 8)))
+        low[b] = low[b].min(q)
+        high[b] = high[b].max(q)
+    } } }
+    (move low, move high)
+}
+fn at(p: model.Part, o: u64) -> f32 { f32.from_bits(p.points[o].to_u32() | (p.points[o + 1].to_u32() << 8) | (p.points[o + 2].to_u32() << 16) | (p.points[o + 3].to_u32() << 24)) }
+
+/// The same body for the walker, not yet stood anywhere: `born` does that. What is as long as a leg moves as slowly as one that long.
+pub fn Body.beast(w: Body) -> limbs.Beast {
+    let segments: Vec<limbs.Segment> = []
+    let all = 0.0f32
+    for h in w.half { all += h.x * h.y * h.z }
+    for k in 0..w.segments {
+        let h = w.half[k]
+        let between = if k > 0 { w.spot[k - 1].sub(w.spot[k]).scale(0.5) } else { math.Vec3.ZERO }
+        segments.push(limbs.Segment { kilos: w.kilos * h.x * h.y * h.z / all, half: h.scale(0.92), pin: v(0.0, 0.0, between.z), pin_before: v(0.0, 0.0, -between.z) })
+    }
+    let (legs, stand): (Vec<limbs.Leg>, f32) = ([], 0.0)
+    for l in w.legs {
+        let hip = w.spot[l.first].sub(w.spot[l.on])
+        let foot = l.tip.sub(w.spot[l.on])
+        stand = stand.max(-foot.y)
+        legs.push(limbs.Leg { on: l.on, hip, rest: v(foot.x, 0.0, foot.z), bones: l.bones.clone(), folds: [f * 1.4 for f in l.folds], thick: [l.thick, l.thick * 0.8, l.thick * 0.6, l.thick * 0.15], knee: math.Vec3.Y })
+    }
+    let slow = (w.leg / 2.4).sqrt()
+    let few = ((legs.len().to_f32() + 1.5) / 9.0).min(1.0)
+    if w.round { limbs.Beast { segments: move segments, legs: move legs, stand, reach: w.leg * 0.16, lift: w.leg * 0.12, swing: 0.25 * slow, strong: 0.9, fastest: 4.2 * slow * few } } else { limbs.Beast { segments: move segments, legs: move legs, stand, reach: w.leg * 0.22, lift: w.leg * 0.16, swing: 0.24 * slow, strong: 0.35, fastest: 4.4 * slow } }
+}
+
+/// How every bone stands, each from the one it hangs on, and which are gone: (bone, onto) draws the skin of the first together at the joint of the second. The same words as testing/limbs/heads.
+pub struct Shown { pub now: Vec<model.Stand>, pub folded: Vec<(u64, u64)> }
+/// strike: 0 the claws hang ready, up to 0.5 they open, at 1 they are shut.
+pub fn Body.stands(w: Body, m: model.Model, b: limbs.Beast, seconds: f32, strike: f32) -> Shown { w.shown(m, b, 0, [k for k in 0..w.legs.len()], seconds, strike) }
+/// The same for a part of it. first: which segment of the whole its first one is; legs: which leg of the whole each of its own is. All the rest is folded away.
+fn Body.shown(w: Body, m: model.Model, b: limbs.Beast, first: u64, legs: [u64], seconds: f32, strike: f32) -> Shown {
+    let (place, face) = (w.spot.clone(), w.turn.clone())
+    let folded: Vec<(u64, u64)> = []
+    let many = b.segments.len()
+    // the nearest of its own segments, for each bone that hangs on none of them
+    let gone: Vec<Option<u64>> = []
+    for i in 0..m.bones.len() {
+        if i < w.segments {
+            let k = std.num.min(std.num.max(i, first), first + many - 1)
+            gone.push(if k == i { .None } else { .Some(k) })
+            place[i] = b.segments[k - first].at
+            face[i] = b.segments[k - first].turn.mul(w.turn[i]).normalize_or_identity()
+            if k != i { folded.push((i, k)) }
+            continue
+        }
+        let u = m.bones[i].up ?? 0
+        gone.push(gone[u])
+        if gone[u] is .Some(k) { folded.push((i, k)) }
+        place[i] = place[u].add(face[u].mul_vec3(m.bones[i].rest.at))
+        face[i] = face[u].mul(m.bones[i].rest.turn).normalize_or_identity()
+        // it looks where it wants to go
+        if w.skull == .Some(i) {
+            let off = b.wish.face - b.segments[0].face()
+            let turn = std.f32.atan2(std.f32.sin(off), std.f32.cos(off)).max(-0.5).min(0.5) + 0.07 * std.f32.sin(seconds * 1.1)
+            face[i] = face[i].mul(math.Quat.from_rotation_y(turn)).mul(math.Quat.from_rotation_x(0.04 * std.f32.sin(seconds * 1.9))).normalize_or_identity()
+        }
+        if w.tail == .Some(i) { face[i] = face[i].mul(math.Quat.from_rotation_y(0.12 * std.f32.sin(seconds * 1.6))).normalize_or_identity() }
+        for (c, side) in w.claws { if c == i {
+            let opens = 0.06 * std.f32.sin(seconds * 2.3) + (if strike < 0.5 { 1.1 * strike } else { 0.55 - 1.7 * (strike - 0.5) })
+            face[i] = face[u].mul(math.Quat.from_rotation_y(side * opens)).mul(m.bones[i].rest.turn).normalize_or_identity()
+        } }
+    }
+    for n in 0..legs.len() {
+        let l: view Limb = w.legs[legs[n]]
+        if b.legs[n].cut { for i in 0u64..3 { folded.push((l.first + i, l.first)) }; continue }
+        w.poses(legs[n], b.shape(n), b.segments[l.on - first].turn, mut place, mut face)
+    }
+    Shown { now: hung(m, place, face), folded: move folded }
+}
+/// A leg that came off, as it flies: all bones, of which only its own three count.
+pub fn Body.lost(w: Body, m: model.Model, d: limbs.Shed) -> Vec<model.Stand> {
+    let (place, face) = (w.spot.clone(), w.turn.clone())
+    w.poses(d.leg, d.at, math.Quat.IDENTITY, mut place, mut face)
+    // whatever is folded away lies at its hip
+    hung(m, place, face)
+}
+/// Leg k through these four joints. body: how the segment it belongs to is turned; that only settles which side of the leg looks out.
+fn Body.poses(w: Body, k: u64, joints: Vec<math.Vec3>, body: math.Quat, mut place: Vec<math.Vec3>, mut face: Vec<math.Quat>) {
+    let l: view Limb = w.legs[k]
+    let out0 = l.tip.sub(w.spot[l.first])
+    let was = plane(out0, math.Vec3.Y, out0)
+    let now = plane(joints[3].sub(joints[0]), body.mul_vec3(math.Vec3.Y), body.mul_vec3(out0))
+    for i in 0u64..3 {
+        let b = l.first + i
+        let from = if i < 2 { w.spot[b + 1].sub(w.spot[b]) } else { l.tip.sub(w.spot[b]) }
+        place[b] = joints[i]
+        face[b] = turned(from, was, joints[i + 1].sub(joints[i]), now).mul(w.turn[b]).normalize_or_identity()
+    }
+}
+/// The way across the plane a leg bends in: `way` from hip to foot, up, and where it points when the foot stands right under the hip.
+fn plane(way: math.Vec3, up: math.Vec3, otherwise: math.Vec3) -> math.Vec3 {
+    let a = way.cross(up)
+    if a.length() > 0.05 * way.length() { a.normalize_or_zero() } else { otherwise.cross(up).normalize_or_zero() }
+}
+/// The turn that brings one direction and the one across it onto two others.
+fn turned(a: math.Vec3, across_a: math.Vec3, b: math.Vec3, across_b: math.Vec3) -> math.Quat {
+    let to = math.Quat.from_rotation_arc(a.normalize_or_zero(), b.normalize_or_zero())
+    let way = b.normalize_or_zero()
+    let want = across_b.sub(way.scale(across_b.dot(way))).normalize_or_zero()
+    let has = to.mul_vec3(across_a)
+    let twist = std.f32.atan2(has.cross(want).dot(way), has.dot(want))
+    math.Quat.from_axis_angle(way, twist).mul(to).normalize_or_identity()
+}
+fn hung(m: model.Model, place: Vec<math.Vec3>, face: Vec<math.Quat>) -> Vec<model.Stand> {
+    let out: Vec<model.Stand> = []
+    for i in 0..place.len() {
+        out.push(if m.bones[i].up is .Some(u) { model.Stand { at: face[u].conjugate().mul_vec3(place[i].sub(place[u])), turn: face[u].conjugate().mul(face[i]).normalize_or_identity() } } else { model.Stand { at: place[i], turn: face[i] } })
+    }
+    out
+}

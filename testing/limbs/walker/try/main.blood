@@ -1,0 +1,24 @@
+/// walk BODY.glb [FILM.glb]     half a minute over rubble, two legs taken off on the way. Ends with 2 if it can't walk by itself.
+/// FILM.glb: the same body with eight seconds of it as the move Live, to look at.
+namespace walktry
+
+pub fn main() -> u8 {
+    // whatever goes wrong is said in words: uncaught, only the name of the failure is printed
+    provide { std.sys.Host } {
+        try { command()? } catch {
+            model.Bad { why } => { std.sys.Stdio.eprintln("walk: $why"); 1u8 },
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("walk: can't read or write $path"); 1u8 },
+        }
+    }
+}
+priv fn command() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, model.Bad } {
+    let a = std.os.args()
+    if a.is_empty() || a.len() > 2 { std.sys.Stdio.eprintln("walk BODY.glb [FILM.glb]"); return 1 }
+    let m = model.read(std.sys.Fs.read(a[0])?)?
+    let w = walker.body(m) catch { e => { std.sys.Stdio.write_out("walk: ${e.why}   NOT GOOD\n")?; return 2 } }
+    let t = walker.tried(w, m)
+    let fault = t.fault(w)
+    std.sys.Stdio.write_out("walk: ${t.legs} legs, ${t.far.round()} of ${t.asked.round()} m over rubble, ${t.limped.round()} of ${t.limp_asked.round()} m with two legs gone, body at ${(t.low * 100.0).round()} to ${(t.high * 100.0).round()} % of its height${if fault.is_empty() { "" } else { ": $fault   NOT GOOD" }}\n")?
+    if a.len() == 2 { m.moves.push(walker.filmed(w, m, 8.0, 5.0)); std.sys.Fs.write(a[1], m.write()?)? }
+    if fault.is_empty() { 0 } else { 2 }
+}

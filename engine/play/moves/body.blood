@@ -1,0 +1,437 @@
+/// One body with real joints. Every link has the mass, the middle and the inertia of its own flesh; muscles of limited quickness pull it
+/// towards the pose somebody wants; joints stop where they end; and whatever one part does, the next one feels, down to the hips.
+///
+/// Solved with Featherstone's articulated bodies, in time that grows with the number of links, and with the muscles taken at the END of the
+/// step (Yin and Yin 2020, "Linear Time Stable PD Controllers"), so a stiff muscle can't blow up. Joints can't come apart: only their angles
+/// are kept. All of it in world axes, each link seen from its own joint:
+///     torque = J turn + H push + bias,  force = H' turn + M push + bias
+namespace moves
+
+/// The most links a body may have.
+pub const LIMBS: u64 = 64
+
+/// How a joint is held.
+@derive(Copy)
+pub struct Muscle {
+    /// how eagerly it pulls to the wanted pose, in radians a second. 6 lolls, 12 is an easy arm, 25 is a grip.
+    pub quick: f32 = 10.0
+    /// 1 comes to rest without swinging past, 0.3 swings
+    pub damp: f32 = 0.7
+    /// how much of the weight hanging from it is carried without being asked: at 0 it sags until the muscle notices
+    pub holds: f32 = 0.8
+}
+
+@derive(Copy)
+pub struct Limb {
+    pub bone: u64
+    /// the link it hangs from; its own number for the hips
+    pub up: u64
+    /// from the joint above to this one, at rest
+    pub off: math.Vec3
+    pub kg: f32
+    /// the middle of its weight from its own joint, and its inertia about that middle, at rest
+    pub mid: math.Vec3
+    heavy: math.Mat3
+    /// everything that hangs from this joint, stretched out: what a muscle here has to turn, in kg m^2
+    pub heft: f32 = 0.0
+    pub muscle: Muscle = Muscle {}
+    /// a hinge: free about this way of the link above, held hard across it. None: free every way.
+    pub hinge: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// its own long way at rest, the middle of where that may point seen from the link above, and how far from there, in radians
+    pub long: math.Vec3
+    pub about: math.Vec3
+    pub most: f32 = 3.2
+    /// how hard that end is, in radians a second. A wrist that hits something needs 300 or more to stay in line with the forearm.
+    pub ends: f32 = 30.0
+    /// how eagerly it is held from wringing about its own long way, in radians a second. 0: only as much as the muscle does. 15 is a sausage.
+    pub wrings: f32 = 0.0
+    /// the pose somebody wants: its turn from rest, seen from the link above
+    pub want: math.Quat = math.Quat.IDENTITY
+    /// where it is: its joint, its turn from rest, and how fast it turns, in the world
+    pub at: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub turn: math.Quat = math.Quat.IDENTITY
+    pub spin: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub speed: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// pushed from outside in this tick: a force through its joint and a torque about it
+    force: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    torque: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// kilos hanging from the joint, itself too, and their moment about it
+    below: f32 = 0.0
+    lever: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    // the sums of one tick
+    c: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    j: math.Mat3 = math.Mat3.ZERO
+    h: math.Mat3 = math.Mat3.ZERO
+    m: math.Mat3 = math.Mat3.ZERO
+    bt: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    bf: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    give: math.Mat3 = math.Mat3.ZERO
+    pull: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    ang: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    acc: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+}
+
+pub struct Body {
+    pub limbs: Vec<Limb>
+    /// which link moves each bone of the model; bones above the hips have none and stay
+    pub owner: [u64; 96]
+    /// kilos of all that is simulated
+    pub kg: f32
+    /// the middle of the weight and how fast it goes
+    pub centre: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub speed: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// what the legs last turned the hips with, in N m
+    pub tips: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// what keeps it out of itself, see `solid`
+    shells: Vec<Shell> = []
+    skins: Vec<f32> = []
+    beads: Vec<Bead> = []
+    ties: Vec<Tie> = []
+    /// which of them are in an arm
+    arms: Vec<u64> = []
+    /// the step until which each bead can't reach each shell, and which step it is
+    naps: Vec<u64> = []
+    clock: u64 = 0
+    touches: Vec<Touch> = []
+}
+
+// 3 by 3 sums that the library doesn't have
+priv fn skew(v: math.Vec3) -> math.Mat3 { math.Mat3.from_cols(math.Vec3.new(0.0, v.z, -v.y), math.Vec3.new(-v.z, 0.0, v.x), math.Vec3.new(v.y, -v.x, 0.0)) }
+priv fn plus(a: math.Mat3, b: math.Mat3) -> math.Mat3 { math.Mat3.from_cols(a.x_axis.add(b.x_axis), a.y_axis.add(b.y_axis), a.z_axis.add(b.z_axis)) }
+priv fn less(a: math.Mat3, b: math.Mat3) -> math.Mat3 { math.Mat3.from_cols(a.x_axis.sub(b.x_axis), a.y_axis.sub(b.y_axis), a.z_axis.sub(b.z_axis)) }
+priv fn times_(a: math.Mat3, k: f32) -> math.Mat3 { math.Mat3.from_cols(a.x_axis.scale(k), a.y_axis.scale(k), a.z_axis.scale(k)) }
+/// k along `n`, and nothing across it
+priv fn along(n: math.Vec3, k: f32) -> math.Mat3 { math.Mat3.from_cols(n.scale(n.x * k), n.scale(n.y * k), n.scale(n.z * k)) }
+priv fn even(k: f32) -> math.Mat3 { math.Mat3.from_diagonal(math.Vec3.splat(k)) }
+/// The inverse of a matrix that is the same both ways and pushes back every way.
+priv fn undo(a: math.Mat3) -> math.Mat3 {
+    let x = a.y_axis.cross(a.z_axis)
+    let y = a.z_axis.cross(a.x_axis)
+    let z = a.x_axis.cross(a.y_axis)
+    let k = 1.0 / a.x_axis.dot(x)
+    math.Mat3.from_cols(x.scale(k), y.scale(k), z.scale(k))
+}
+/// The turn as an axis times its angle, the short way round.
+pub fn spun(q: math.Quat) -> math.Vec3 {
+    let p = if q.w < 0.0 { q.neg() } else { q }
+    let v = math.Vec3.new(p.x, p.y, p.z)
+    let s = v.length()
+    // nearly always small, and then no arc is needed: right to a hundred thousandth
+    if p.w > 0.0 && s < 0.25 { v.scale(2.0 + s * s * (0.33333 + 0.15 * s * s)) } else { v.scale(2.0 * std.f32.atan2(s, p.w) / s) }
+}
+
+/// What a body is made of. `joints`: the bones that bend, the hips first and every one after the one it hangs from; whatever isn't named goes
+/// along with what it hangs from. `leave`: bones that are moved by somebody else, with all that hangs from them. They weigh nothing here.
+pub fn Body.of(f: Frame, w: Weight, joints: [u64], leave: [u64]) -> Body fails { Bad } {
+    if joints.len() > LIMBS { fail Bad { why: "it has ${joints.len()} joints, and $LIMBS is the most" } }
+    let owner = [LIMBS; 96]
+    let limbs: Vec<Limb> = []
+    for n in 0..joints.len() {
+        let b = joints[n]
+        let up = if n == 0 { 0u64 } else { owner[f.up[b]] }
+        if up == LIMBS { fail Bad { why: "joint $n hangs from nothing" } }
+        // until the next joint is named, everything below goes with this one
+        for i in b..f.bones { if f.within(i, b) { owner[i] = n } }
+        limbs.push(Limb { bone: b, up, off: if n == 0 { math.Vec3.ZERO } else { f.at[b].sub(f.at[limbs[up].bone]) }, kg: 0.0, mid: math.Vec3.ZERO, heavy: math.Mat3.ZERO, long: math.Vec3.Y, about: math.Vec3.Y })
+    }
+    for i in 0..f.bones { for b in leave { if f.within(i, b) && b != limbs[0].bone { owner[i] = LIMBS } } }
+    for i in 0..f.bones {
+        if owner[i] == LIMBS { continue }
+        let kg = w.mass[i].to_f32()
+        limbs[owner[i]].kg += kg
+        limbs[owner[i]].mid = limbs[owner[i]].mid.add(f.at[i].add(w.centre[i]).scale(kg))
+    }
+    for l in mut limbs { l.mid = if l.kg > 0.0 { l.mid.scale(1.0 / l.kg).sub(f.at[l.bone]) } else { math.Vec3.ZERO } }
+    for i in 0..f.bones {
+        if owner[i] == LIMBS { continue }
+        let l = limbs[owner[i]]
+        let d = f.at[i].add(w.centre[i]).sub(f.at[l.bone]).sub(l.mid)
+        let e = w.inertia[i]
+        let own = math.Mat3.from_cols(math.Vec3.new(e[0].to_f32(), e[3].to_f32(), e[4].to_f32()), math.Vec3.new(e[3].to_f32(), e[1].to_f32(), e[5].to_f32()), math.Vec3.new(e[4].to_f32(), e[5].to_f32(), e[2].to_f32()))
+        limbs[owner[i]].heavy = plus(plus(l.heavy, own), round_(d, w.mass[i].to_f32()))
+    }
+    let b = Body { limbs: move limbs, owner, kg: 0.0 }
+    b.measure()
+    b
+}
+/// The inertia of a point of that weight at `d`.
+priv fn round_(d: math.Vec3, kg: f32) -> math.Mat3 { less(even(kg * d.dot(d)), along(d, kg)) }
+
+/// Straps something on: a pack, a stone, an axe. `at` from the joint of that link, at rest.
+pub fn Body.load(mut b: Body, link: u64, kg: f32, at: math.Vec3) {
+    let l = b.limbs[link]
+    let all = l.kg + kg
+    let mid = l.mid.scale(l.kg / all).add(at.scale(kg / all))
+    let heavy = plus(plus(l.heavy, round_(l.mid.sub(mid), l.kg)), round_(at.sub(mid), kg))
+    b.limbs[link].kg = all
+    b.limbs[link].mid = mid
+    b.limbs[link].heavy = heavy
+    b.measure()
+}
+
+priv fn Body.measure(mut b: Body) {
+    b.kg = 0.0
+    let least = 0.0f32
+    for l in b.limbs { b.kg += l.kg }
+    for n in 0..b.limbs.len() {
+        // light things are given a little weight, or nothing could hold them
+        least = b.kg * 1.0e-4
+        if b.limbs[n].kg < least { b.limbs[n].kg = least }
+        b.limbs[n].heavy = plus(b.limbs[n].heavy, even(least * 1.0e-3))
+    }
+    for n in 0..b.limbs.len() {
+        let heft = 0.0f32
+        for k in n..b.limbs.len() {
+            let from = b.limbs[k].mid
+            let i = k
+            while i > n {
+                from = from.add(b.limbs[i].off)
+                i = b.limbs[i].up
+            }
+            if i != n { continue }
+            let j: view math.Mat3 = b.limbs[k].heavy
+            heft += b.limbs[k].kg * from.dot(from) + (j.x_axis.x + j.y_axis.y + j.z_axis.z) * 0.4
+        }
+        b.limbs[n].heft = heft
+    }
+}
+
+pub fn Body.link(b: Body, bone: u64) -> u64 { b.owner[bone] }
+
+/// How far the part may swing: `about` is the middle of where it may point, seen from the link above in the pose of rest.
+pub fn Body.range(mut b: Body, link: u64, about: math.Vec3, most: f32) {
+    b.limbs[link].about = about.normalize_or_zero()
+    b.limbs[link].most = most
+}
+
+/// Puts it into the wanted pose at once, standing still, hips there and turned so.
+pub fn Body.put(mut b: Body, hips: math.Vec3, turn: math.Quat) {
+    b.limbs[0].at = hips
+    b.limbs[0].turn = turn
+    for n in 0..b.limbs.len() {
+        if n > 0 { b.limbs[n].turn = b.limbs[b.limbs[n].up].turn.mul(b.limbs[n].want) }
+        b.limbs[n].spin = math.Vec3.ZERO
+        b.limbs[n].speed = math.Vec3.ZERO
+    }
+    b.settle()
+}
+
+/// Joints, speeds and the middle of the weight, out of the angles.
+pub fn Body.settle(mut b: Body) {
+    let sum = math.Vec3.ZERO
+    let goes = math.Vec3.ZERO
+    for n in 0..b.limbs.len() {
+        let u = b.limbs[n].up
+        if n > 0 {
+            let r = b.limbs[u].turn.mul_vec3(b.limbs[n].off)
+            b.limbs[n].at = b.limbs[u].at.add(r)
+            b.limbs[n].speed = b.limbs[u].speed.add(b.limbs[u].spin.cross(r))
+        }
+        let c = b.limbs[n].turn.mul_vec3(b.limbs[n].mid)
+        b.limbs[n].c = c
+        b.limbs[n].below = b.limbs[n].kg
+        b.limbs[n].lever = c.scale(b.limbs[n].kg)
+        sum = sum.add(b.limbs[n].at.add(c).scale(b.limbs[n].kg))
+        goes = goes.add(b.limbs[n].speed.add(b.limbs[n].spin.cross(c)).scale(b.limbs[n].kg))
+    }
+    for i in 1..b.limbs.len() {
+        let n = b.limbs.len() - i
+        let u = b.limbs[n].up
+        b.limbs[u].below += b.limbs[n].below
+        b.limbs[u].lever = b.limbs[u].lever.add(b.limbs[n].lever).add(b.limbs[n].at.sub(b.limbs[u].at).scale(b.limbs[n].below))
+    }
+    b.centre = sum.scale(1.0 / b.kg)
+    b.speed = goes.scale(1.0 / b.kg)
+}
+
+/// Pushes a link with a force at a spot in the world, during the next tick.
+pub fn Body.push(mut b: Body, link: u64, force: math.Vec3, at: math.Vec3) {
+    b.limbs[link].force = b.limbs[link].force.add(force)
+    b.limbs[link].torque = b.limbs[link].torque.add(at.sub(b.limbs[link].at).cross(force))
+}
+/// Turns a link, during the next tick.
+pub fn Body.twist(mut b: Body, link: u64, torque: math.Vec3) { b.limbs[link].torque = b.limbs[link].torque.add(torque) }
+
+/// Where a spot of a link is, given from its joint at rest, and how fast it goes.
+pub fn Body.spot(b: Body, link: u64, p: math.Vec3) -> (math.Vec3, math.Vec3) {
+    let l = b.limbs[link]
+    let r = l.turn.mul_vec3(p)
+    (l.at.add(r), l.speed.add(l.spin.cross(r)))
+}
+
+/// One step. The hips are free: what `push` and `twist` don't hold up, falls. Their own muscle is the legs: it turns them to their `want`, which
+/// is their turn in the world, with `most` N m at the most to tip them, because a foot can only press so hard on its edge. 0 lets them go.
+pub fn Body.tick(mut b: Body, dt: f32, most: f32) {
+    let count = b.limbs.len()
+    for n in 0..count {
+        let l: view Limb = b.limbs[n]
+        // its own inertia, turned as it is turned
+        let q = l.turn.to_mat3()
+        let own = q.mul(l.heavy).mul(q.transpose())
+        let c = skew(l.c)
+        let bf = l.spin.cross(l.spin.cross(l.c)).scale(l.kg)
+        let bt = l.spin.cross(own.mul_vec3(l.spin)).add(l.c.cross(bf))
+        let j = plus(own, round_(l.c, l.kg))
+        let (give, pull) = if n == 0 { b.stand(dt, most) } else { b.hold(n, dt) }
+        if n == 0 {
+            j = plus(j, give)
+            bt = bt.sub(pull)
+            b.tips = pull
+        }
+        b.limbs[n].j = j
+        b.limbs[n].h = times_(c, b.limbs[n].kg)
+        b.limbs[n].m = even(b.limbs[n].kg)
+        b.limbs[n].bt = bt.sub(b.limbs[n].torque)
+        b.limbs[n].bf = bf.sub(b.limbs[n].force)
+        b.limbs[n].give = give
+        b.limbs[n].pull = pull
+    }
+    b.meet(dt)
+    // from the fingertips in: what each joint feels like from above
+    for i in 1..count {
+        let n = count - i
+        let l = b.limbs[n]
+        let u = l.up
+        let d = undo(plus(l.j, l.give))
+        let left = l.pull.sub(l.bt)
+        let dj = d.mul(l.j)
+        let dh = d.mul(l.h)
+        let ht = l.h.transpose()
+        let ja = less(l.j, l.j.mul(dj))
+        let ha = less(l.h, l.j.mul(dh))
+        let ma = less(l.m, ht.mul(dh))
+        let x = d.mul_vec3(left)
+        let r = l.at.sub(b.limbs[u].at)
+        let turns = b.limbs[u].spin
+        let carry = turns.cross(turns.cross(r))
+        let bf = l.bf.add(ht.mul_vec3(x)).add(ma.mul_vec3(carry))
+        let bt = l.bt.add(l.j.mul_vec3(x)).add(ha.mul_vec3(carry)).add(r.cross(bf))
+        let rr = skew(r)
+        let rm = rr.mul(ma)
+        b.limbs[n].give = d
+        b.limbs[n].pull = left
+        b.limbs[u].m = plus(b.limbs[u].m, ma)
+        b.limbs[u].h = plus(b.limbs[u].h, plus(ha, rm))
+        b.limbs[u].j = plus(b.limbs[u].j, less(plus(less(ja, ha.mul(rr)), rr.mul(ha.transpose())), rm.mul(rr)))
+        b.limbs[u].bt = b.limbs[u].bt.add(bt)
+        b.limbs[u].bf = b.limbs[u].bf.add(bf)
+    }
+    // the hips are free: only what pushes them moves them
+    let l = b.limbs[0]
+    let mi = undo(l.m)
+    let hm = l.h.mul(mi)
+    let ang = undo(less(l.j, hm.mul(l.h.transpose()))).mul_vec3(hm.mul_vec3(l.bf).sub(l.bt))
+    let acc = mi.mul_vec3(l.bf.neg().sub(l.h.transpose().mul_vec3(ang)))
+    b.limbs[0].ang = ang
+    b.limbs[0].acc = acc
+    for n in 1..count {
+        let l: view Limb = b.limbs[n]
+        let u: view Limb = b.limbs[l.up]
+        let r = l.at.sub(u.at)
+        let acc = u.acc.add(u.ang.cross(r)).add(u.spin.cross(u.spin.cross(r)))
+        let ang = u.ang.add(l.give.mul_vec3(l.pull.sub(l.j.mul_vec3(u.ang)).sub(l.h.mul_vec3(acc))))
+        b.limbs[n].acc = acc
+        b.limbs[n].ang = ang
+    }
+    // everything fell with the ground until here
+    b.limbs[0].speed = b.limbs[0].speed.add(b.limbs[0].acc.sub(math.Vec3.Y.scale(PULL)).scale(dt))
+    b.limbs[0].at = b.limbs[0].at.add(b.limbs[0].speed.scale(dt))
+    for l in mut b.limbs {
+        l.spin = l.spin.add(l.ang.scale(dt))
+        l.turn = l.turn.integrate(l.spin, dt).normalize_or_identity()
+        l.force = math.Vec3.ZERO
+        l.torque = math.Vec3.ZERO
+    }
+    b.answer()
+    b.settle()
+}
+
+/// The same for the hips, against the ground.
+priv fn Body.stand(b: Body, dt: f32, most: f32) -> (math.Mat3, math.Vec3) {
+    if most <= 0.0 { return (math.Mat3.ZERO, math.Vec3.ZERO) }
+    let l: view Limb = b.limbs[0]
+    let k = l.heft * l.muscle.quick * l.muscle.quick
+    let d = 2.0 * l.muscle.damp * l.muscle.quick * l.heft
+    let pull = spun(l.want.mul(l.turn.conjugate())).scale(k).sub(l.spin.scale(d + dt * k))
+    let tip = level(pull).length()
+    let share = if tip > most { most / tip } else { 1.0f32 }
+    let give = dt * d + dt * dt * k
+    // what is held at full strength has to give at full strength, or it shakes itself apart
+    (math.Mat3.from_diagonal(math.Vec3.new(share * give, give, share * give)), math.Vec3.new(pull.x * share, pull.y, pull.z * share))
+}
+
+/// What the muscle, the hinge and the end of the joint do, as they will be at the end of the step: a torque, and how much it gives way.
+priv fn Body.hold(b: Body, n: u64, dt: f32) -> (math.Mat3, math.Vec3) {
+    let l: view Limb = b.limbs[n]
+    let u: view Limb = b.limbs[l.up]
+    let fast = l.spin.sub(u.spin)
+    let off = spun(u.turn.mul(l.want).mul(l.turn.conjugate()))
+    let k = l.heft * l.muscle.quick * l.muscle.quick
+    let d = 2.0 * l.muscle.damp * l.muscle.quick * l.heft
+    let give = even(dt * d + dt * dt * k)
+    let pull = off.scale(k).sub(fast.scale(d + dt * k)).add(l.lever.cross(math.Vec3.Y.scale(PULL * l.muscle.holds)))
+    if l.hinge.dot(l.hinge) > 0.5 {
+        // only what isn't about the hinge
+        let way = u.turn.mul_vec3(l.hinge)
+        let (kk, dd) = (l.heft * 1600.0, l.heft * 80.0)
+        let wrong = off.sub(way.scale(off.dot(way)))
+        let slips = fast.sub(way.scale(fast.dot(way)))
+        let g = dt * dd + dt * dt * kk
+        give = plus(give, less(even(g), along(way, g)))
+        pull = pull.add(wrong.scale(kk)).sub(slips.scale(dd + dt * kk))
+    }
+    if l.wrings > 0.0 {
+        let q = u.turn.mul(l.want).conjugate().mul(l.turn)
+        let round_it = q.x * l.long.x + q.y * l.long.y + q.z * l.long.z
+        let wrung = 2.0 * (if q.w < 0.0 { std.f32.atan2(-round_it, -q.w) } else { std.f32.atan2(round_it, q.w) })
+        let way = l.turn.mul_vec3(l.long)
+        let (kk, dd) = (l.heft * l.wrings * l.wrings, 2.0 * l.heft * l.wrings)
+        give = plus(give, along(way, dt * dd + dt * dt * kk))
+        pull = pull.sub(way.scale(wrung * kk + fast.dot(way) * (dd + dt * kk)))
+    }
+    if l.most < 3.0 {
+        let points = l.turn.mul_vec3(l.long)
+        let middle = u.turn.mul_vec3(l.about)
+        let axis = points.cross(middle)
+        let s = axis.length()
+        let (near, m) = (points.dot(middle), l.most * l.most)
+        // well inside: no arc needed
+        let over = if near > 1.0 - m * (0.5 - m / 24.0) { -1.0 } else { std.f32.atan2(s, near) - l.most }
+        if over > 0.0 && s > 1.0e-4 {
+            let way = axis.scale(1.0 / s)
+            let (kk, dd) = (l.heft * l.ends * l.ends, l.heft * 1.5 * l.ends)
+            let v = fast.dot(way)
+            // the end of a joint pushes back and never pulls
+            let back = kk * (over - dt * v) - dd * v
+            if back > 0.0 {
+                give = plus(give, along(way, dt * dd + dt * dt * kk))
+                pull = pull.add(way.scale(back))
+            }
+        }
+    }
+    (give, pull)
+}
+
+/// Energy of everything that moves and everything that is high, in joules.
+pub fn Body.energy(b: Body) -> f32 {
+    let sum = 0.0f32
+    for l in b.limbs {
+        let v = l.speed.add(l.spin.cross(l.c))
+        let w = l.turn.conjugate().mul_vec3(l.spin)
+        sum += 0.5 * l.kg * v.dot(v) + 0.5 * w.dot(l.heavy.mul_vec3(w)) + l.kg * PULL * (l.at.y + l.c.y)
+    }
+    sum
+}
+
+/// What all of it carries and how it spins about the world's middle, in kg m/s and kg m^2/s.
+pub fn Body.carries(b: Body) -> (math.Vec3, math.Vec3) {
+    let p = math.Vec3.ZERO
+    let s = math.Vec3.ZERO
+    for l in b.limbs {
+        let v = l.speed.add(l.spin.cross(l.c)).scale(l.kg)
+        let q = l.turn
+        p = p.add(v)
+        s = s.add(l.at.add(l.c).cross(v)).add(q.mul_vec3(l.heavy.mul_vec3(q.conjugate().mul_vec3(l.spin))))
+    }
+    (p, s)
+}

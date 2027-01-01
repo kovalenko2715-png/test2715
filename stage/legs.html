@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>On its own legs</title>
+<style>
+html,body{margin:0;height:100%;background:#1b1612;color:#f3e9da;font:15px/1.4 "Avenir Next",Avenir,"Segoe UI",system-ui,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}canvas.leg{cursor:crosshair}canvas.body{cursor:pointer}#panel,[hidden]{display:none!important}
+#bar{position:fixed;left:max(14px,env(safe-area-inset-left));right:max(14px,env(safe-area-inset-right));bottom:max(14px,env(safe-area-inset-bottom));display:flex;flex-wrap:wrap;gap:8px;align-items:center;pointer-events:none}
+#bar>*{pointer-events:auto;background:#1b1612d9;border-radius:8px}
+.set{display:flex;gap:2px;padding:3px}button{font:inherit;color:inherit;background:none;border:0;border-radius:6px;min-height:40px;padding:0 13px;cursor:pointer;white-space:nowrap}
+button:hover{background:#ffffff14}button[aria-pressed=true]{background:#e0a458;color:#1b1612}label{display:flex;gap:10px;align-items:center;padding:0 13px;min-height:46px}input{width:120px;accent-color:#e0a458}
+:focus-visible{outline:3px solid #ffe2b4;outline-offset:2px}
+#told{position:fixed;left:max(18px,env(safe-area-inset-left));top:14px;text-shadow:0 1px 4px #000a;pointer-events:none}#told b{display:block;font-size:28px;line-height:1.1;text-transform:capitalize}#told a{color:inherit;pointer-events:auto}
+#help{position:fixed;right:max(18px,env(safe-area-inset-right));top:14px;text-align:right;text-shadow:0 1px 4px #000a;pointer-events:none}
+#wait{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:16px;background:#1b1612;text-align:center}#wait h1{font-size:clamp(34px,6vw,64px);line-height:1;margin:0;text-transform:capitalize}#wait p{margin:0}
+#note{position:fixed;left:24px;right:24px;bottom:90px;max-width:60ch;margin:0;padding:14px 16px;background:#5a1f12;border-radius:6px;white-space:pre-wrap;z-index:5}#note:empty{display:none}
+#stick{position:fixed;left:22px;bottom:130px;width:112px;height:112px;border-radius:50%;background:#0004;border:2px solid #f3e9da55;touch-action:none}#stick i{position:absolute;left:33px;top:33px;width:46px;height:46px;border-radius:50%;background:#f3e9daa0}
+@media(max-width:700px){#help{display:none}.set{overflow-x:auto}button{padding:0 10px}}
+</style>
+<canvas aria-label="A creature walking over stones"></canvas><aside id="panel" hidden></aside>
+<div id="told" hidden><b></b><span></span></div>
+<div id="help" hidden><span id="off">Click a leg<span id="necks" hidden> or a head</span> to take it off, the body</span><span id="shove" hidden>Click its body</span> to shove it, the ground to send it there<br>Drag to look round, wheel to come nearer, W A S D to steer</div>
+<div id="stick" hidden><i></i></div>
+<div id="bar" hidden>
+<div class="set"><button data-p="Do/Wander">Wander</button><button data-p="Do/Strike" id="strike">Strike</button><button data-p="Do/Throw a rock">Throw a rock</button><button data-p="Do/Cut a leg" id="cut">Cut a leg</button><button data-p="Do/Cut a head" id="head" hidden>Cut a head</button><button data-p="Do/Tear in two" id="tear" hidden>Tear in two</button><button data-p="Do/Fly" id="fly" hidden>Fly</button><button data-p="Do/Heal" id="heal">Heal</button><button id="slow" aria-pressed="false">Slow</button></div>
+<label>Speed<input id="fast" type="range" min="0.05" max="1" step="0.01" value="0.55"></label>
+</div>
+<div id="wait"><h1></h1><progress></progress><p data-say>Loading</p></div>
+<script type="module">
+// Shows one finished creature. In this repository: #file=library/creatures/hive-queen/hive-queen.glb. In a stage of its own: #NAME, one of those in models.json beside it, or else the newest that can.
+const $ = s => document.querySelector(s), local = location.pathname.includes('/testing/'), root = local ? '../../../' : './', q = new URLSearchParams(location.hash.slice(1)), canvas = $('canvas'), coarse = matchMedia('(pointer: coarse)').matches;
+canvas.dataset.samples = 1; const sharp = () => { canvas.dataset.lines = q.get('lines') ?? Math.min(1080, Math.round(innerHeight * Math.sqrt((coarse ? 4e5 : 9e5) / (innerWidth * innerHeight)))) }; sharp(); addEventListener('resize', sharp, true); addEventListener('hashchange', () => location.reload());
+let file = q.get('file'), name = file?.split('/').pop().replace(/\.glb$/, '');
+if (!file && !local) { const all = await (await fetch('models.json')).json(), want = decodeURIComponent(location.hash.slice(1)), one = all.find(m => m.name == want) ?? all.find(m => m.file.startsWith('out/beast/')) ?? all[0]; file = one?.file; name = one?.name }
+file ??= 'library/creatures/hive-queen/hive-queen.glb'; name = (name ?? 'hive-queen').replaceAll('-', ' '); $('#wait h1').textContent = $('#told b').textContent = name; document.title = name[0].toUpperCase() + name.slice(1) + ' on its own legs';
+// in a stage of its own the shaders lie together in one file
+if (!local) await (await import(root + 'engine/web/whole.mjs')).few();
+const { start, gate } = await import(root + 'engine/web/page.mjs'), real = window.fetch.bind(window), ASKED = root + 'live/creature.glb'; window.fetch = (at, o) => real(at == ASKED ? root + file : at, o);
+const set = o => engine.set(o), get = k => globalThis.engine?.controls.get(k)?.value ?? 0;
+for (const b of document.querySelectorAll('[data-p]')) b.onclick = () => set({ [b.dataset.p]: 1 }); $('#fast').oninput = e => set({ 'Walk/Speed': +e.target.value });
+$('#slow').onclick = e => { const on = e.target.getAttribute('aria-pressed') != 'true'; e.target.setAttribute('aria-pressed', on); set({ 'Time/Speed': on ? .2 : 1 }) };
+addEventListener('contextmenu', e => e.preventDefault()); for (const e of document.querySelectorAll('button,input')) e.addEventListener(e.tagName == 'INPUT' ? 'change' : 'click', () => e.blur());
+// two fingers come nearer
+const fingers = new Map(); let gap = 0; canvas.addEventListener('pointerdown', e => fingers.set(e.pointerId, [e.clientX, e.clientY]), true); for (const w of ['pointerup', 'pointercancel']) addEventListener(w, e => { fingers.delete(e.pointerId); gap = 0 }, true);
+canvas.addEventListener('pointermove', e => { if (!fingers.has(e.pointerId)) return; fingers.set(e.pointerId, [e.clientX, e.clientY]); if (fingers.size == 2) { const [a, b] = [...fingers.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (gap) set({ 'Hand/Nearer': (d - gap) / 40 }); gap = d } }, true);
+const stick = $('#stick'), knob = $('#stick i'); let on = null; const pull = e => { const r = stick.getBoundingClientRect(), x = (e.clientX - r.left) / 56 - 1, y = (e.clientY - r.top) / 56 - 1, l = Math.max(1, Math.hypot(x, y)); knob.style.transform = `translate(${x / l * 33}px,${y / l * 33}px)`; set({ 'Hand/Side': x / l, 'Hand/Ahead': -y / l }) };
+stick.addEventListener('pointerdown', e => { on = e.pointerId; stick.setPointerCapture(on); pull(e) }); stick.addEventListener('pointermove', e => { if (e.pointerId === on) pull(e) }); for (const w of ['pointerup', 'pointercancel']) stick.addEventListener(w, () => { on = null; knob.style.transform = ''; set({ 'Hand/Side': 0, 'Hand/Ahead': 0 }) });
+setInterval(() => { if (!globalThis.engine?.controls) return; const n = Math.round(get('Told/Legs')), over = Math.round(get('Told/Over')); const animal = get('Told/Animal') > 0 || get('Told/Snake') > 0; $('#told span').textContent = animal ? '' : `${n} ${n == 1 ? 'leg' : 'legs'}`; for (const x of ['#off', '#cut', '#heal']) $(x).hidden = animal; $('#shove').hidden = !animal; canvas.className = ['', 'leg', 'body'][over]; $('#strike').hidden = get('Told/Necks') > 0; $('#head').hidden = !(get('Told/Necks') > 0); $('#tear').hidden = !(get('Told/Chain') > 0); $('#fly').hidden = !(get('Told/Wings') > 0); $('#fly').textContent = get('Told/Aloft') > 0 ? 'Land' : 'Fly'; $('#necks').hidden = !(get('Told/Necks') > 0); if (coarse) set({ 'Hand/Finger': .03 }) }, 150);
+gate({ files: [ASKED], opens: () => { for (const x of ['#told', '#help', '#bar']) $(x).hidden = q.has('quiet'); stick.hidden = !coarse } });
+start('limbslive', root);
+</script>
+</html>

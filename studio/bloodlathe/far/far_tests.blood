@@ -1,0 +1,46 @@
+namespace far
+
+/// How many dots of a frame show something, and the middle of them, across and down.
+priv fn shown(s: Sheet, w: u64, h: u64, side: u64, shot: u64) -> (u64, f32, u64, u64) {
+    let (n, sum, left, right) = (0u64, 0u64, w, 0u64)
+    for y in 0..h { for x in 0..w {
+        if s.colours[((side * h + y) * s.wide + shot * w + x) * 4 + 3] < 128 { continue }
+        n += 1
+        sum += y
+        left = std.num.min(left, x)
+        right = std.num.max(right, x)
+    } }
+    (n, sum.to_f32() / std.num.max(n, 1).to_f32(), left, right)
+}
+test "a wolf is seen from all sides at all moments of its walk, whole and on its feet" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let m = model.read(std.sys.Fs.read("library/parts/animals/wolf/wolf.glb")?)?
+        let walk = m.move_named("Walk")
+        let s = sitter(move m)?
+        let how = Shots { sides: 4, shots: 3, dots: 48, tilts: [0.0] }
+        let (f, all) = s.taken(walk, how)
+        let (w, h) = f.dots(48)
+        assert all.len() == 1 && all[0].wide == w * 3 && all[0].high == h * 4
+        for side in 0u64..4 { for shot in 0u64..3 {
+            let (n, _down, left, right) = shown(all[0], w, h, side, shot)
+            assert n > 60
+            // nothing is cut off
+            assert left > 0 && right < w - 1
+        } }
+        // from the front it is slim, from its side long
+        let (front, side) = (shown(all[0], w, h, 0, 0), shown(all[0], w, h, 1, 0))
+        assert (front.3 - front.2) * 2 < side.3 - side.2
+        // its feet stand where `low` says the ground is
+        let ground = ((1.0 + f.low / f.high) * h.to_f32()).to_u64()
+        let lowest = 0u64
+        for y in 0..h { for x in 0..w { if all[0].colours[((h + y) * all[0].wide + x) * 4 + 3] > 128 { lowest = y } } }
+        assert std.num.max(lowest, ground) - std.num.min(lowest, ground) <= 2
+    }
+}
+test "one without moves gets one picture from each side" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let s = sitter(model.read(std.sys.Fs.read("library/parts/animals/wolf/wolf.glb")?)?)?
+        let (_f, all) = s.taken(.None, Shots { sides: 2, dots: 32, tilts: [0.45, 0.87] })
+        assert all.len() == 2 && all[0].high > 32 && all[0].wide < 40
+    }
+}

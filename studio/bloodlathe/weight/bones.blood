@@ -1,0 +1,318 @@
+/// Finds the joints of a body on two legs from its shape alone: where the legs part, where an arm grows out of the chest, where wrist and neck are narrow.
+/// It stands on y = 0, looks along +z, its left is +x. Arms and legs must be clear of the body; how far they are spread doesn't matter.
+/// The few shares in here are those of the human rig, measured on bodies people had rigged by hand.
+namespace weight
+
+pub const FINGERS: [str; 5] = ["thumb", "index", "middle", "ring", "pinky"]
+
+/// notes: what couldn't be made out and was guessed.
+pub struct Found { pub joints: Vec<(str, sinew.V)>, pub tall: f64, pub notes: Vec<str> }
+
+pub fn Found.place(f: Found, name: str) -> sinew.V fails { Unknown } {
+    for j in f.joints { if j.0 == name { return j.1 } }
+    fail Unknown { name: name.clone() }
+}
+/// Says where a joint is, over what was found: a mark set by eye on the drawings wins.
+pub fn Found.put(mut f: Found, name: str, at: sinew.V) {
+    for j in mut f.joints { if j.0 == name { j.1 = at; return } }
+    f.joints.push((name.clone(), at))
+}
+
+/// A limb from its tip inwards: a ring at every step.
+priv struct Line { step: f64, rings: Vec<Ring> }
+priv fn Line.at(l: Line, k: f64) -> sinew.V {
+    let i = k.max(0.0).min((l.rings.len() - 1).to_f64())
+    let a = i.min((l.rings.len() - 2).to_f64()).to_u64()
+    mix(l.rings[a].mid, l.rings[a + 1].mid, i - a.to_f64())
+}
+/// Between two places on the limb: the middle joint, by its share of the way, or where the limb is bent if it plainly is.
+priv fn Line.middle(l: Line, from: f64, to: f64, share: f64) -> f64 {
+    let a = l.at(from)
+    let way = l.at(to).sub(a)
+    let most: f64 = 0.0
+    let best = from + (to - from) * share
+    for i in (from + (to - from) * 0.3).to_u64()..(from + (to - from) * 0.7).to_u64() {
+        let d = l.rings[i].mid.sub(a)
+        let off = d.sub(way.scale(d.dot(way) / way.dot(way))).long()
+        if off > most { most = off; if off > 0.12 * way.long() { best = i.to_f64() } }
+    }
+    best
+}
+
+/// An arm: the point it begins at, its rings, which of them is at the armpit, and from which one on to look for the widest of the hand.
+priv struct Reach { tip: u64, line: Line, pit: u64, hand: u64 }
+
+/// The arm of a person that ends at this tip.
+priv fn Skin.arm(s: Skin, tip: u64, step: f64, tall: f64) -> Reach fails { Unknown } {
+    let line = s.line(tip, step, 0.75 * tall)
+    let r: view Vec<Ring> = line.rings
+    // the arm ends where its girth begins to grow by a hundredth of the height at every step, and goes on growing: no forearm, however strong, does that, and the cuff of a wide sleeve is one step
+    let pit = 0u64
+    if r.len() < 60 { fail Unknown { name: "a whole arm" } }
+    for k in 45..r.len() - 8 {
+        if r[k + 8].long - r[k].long > 0.08 * tall && r[std.num.min(k + 16, r.len() - 1)].long - r[k].long > 0.14 * tall {
+            // a puffed sleeve that is gathered at the wrist grows as fast. Nobody's arm is that short, so the search goes on, unless nothing else comes
+            if pit == 0 || k.to_f64() * step > 0.31 * tall { pit = k + 2 }
+            if k.to_f64() * step > 0.31 * tall { break }
+        }
+    }
+    if pit == 0 { fail Unknown { name: "the place where an arm meets the chest" } }
+    Reach { tip, line: move line, pit, hand: 11 }
+}
+
+/// The arm of a small body with a large head: hardly longer than its ears, and it ends in a belly as thick as it is high. Whatever stands out on this side is tried,
+/// and the one that grows out lowest is the arm: ears and horns sit above it. If they are all there is, no arm was found. far: how far each point lies from the crotch over the skin.
+priv fn Skin.short_arm(s: Skin, far: Vec<f64>, leg: Vec<bool>, middle: f64, side: f64, step: f64, tall: f64) -> Option<Reach> {
+    let all: Vec<Reach> = []
+    for t in 0..s.at.len() {
+        if !s.main[t] || leg[t] || side * (s.at[t].x - middle) < 10.0 * step || far[t] >= FAR { continue }
+        // a tip lies further out than everything round it
+        let out = true
+        for e in s.first[t]..s.first[t + 1] { if far[s.next[e].to_u64()] > far[t] { out = false; break } }
+        if !out { continue }
+        let off = s.walk([t.to_u32()])
+        for i in 0..far.len() { if off[i] < 16.0 * step && far[i] > far[t] { out = false; break } }
+        if !out { continue }
+        let line = s.line(t, step, 1.6 * tall)
+        let r: view Vec<Ring> = line.rings
+        let last = r.len().saturating_sub(1)
+        // where it runs out into the body its girth grows faster than anywhere else
+        let most: f64 = 0.0
+        for k in 16..last { most = most.max(r[std.num.min(k + 8, last)].long - r[k].long) }
+        let pit = 0u64
+        for k in 16..last { if most > 0.2 * tall && r[std.num.min(k + 8, last)].long - r[k].long > 0.4 * most { pit = k + 2; break } }
+        // what grows as soon as it is looked at is a cheek, a brow or the stub of a horn
+        if pit > 20 { all.push(Reach { tip: t, line: move line, pit: std.num.min(pit, last), hand: std.num.max(pit * 11 / 80, 3) }) }
+    }
+    let longest = all.fold(0u64) { m, a => std.num.max(m, a.pit) }
+    let best: Option<u64> = .None
+    let low = s.at.fold(FAR) { m, p => m.min(p.y) }
+    for i in 0..all.len() {
+        // a pouch or a spike is no arm, nor is an ear
+        if all[i].pit * 2 < longest || all[i].line.at(all[i].pit.to_f64()).y > low + 0.75 * tall { continue }
+        if best is .Some(b) && all[b].line.at(all[b].pit.to_f64()).y <= all[i].line.at(all[i].pit.to_f64()).y { continue }
+        best = .Some(i)
+    }
+    if best is .Some(b) { .Some(all[b].clone()) } else { .None }
+}
+
+pub fn Skin.stands(s: Skin) -> Found fails { Unknown } {
+    let n = s.at.len()
+    let f = Found { joints: [], tall: 0.0, notes: [] }
+    let high: Vec<f64> = [p.y for p in s.at]
+    let crown = 0u64
+    let low = FAR
+    for i in 0..n { if s.main[i] { low = low.min(high[i]); if !s.main[crown] || high[i] > high[crown] { crown = i } } }
+    let tall = high[crown] - low
+    f.tall = tall
+    let step = tall / 200.0
+
+    // the legs: two rings above the ankles, followed up until they are one
+    let start = s.rings(high, low + 20.0 * step)
+    if start.len() < 2 { fail Unknown { name: "a pair of legs" } }
+    let left = if start[0].mid.x > start[1].mid.x { 0u64 } else { 1u64 }
+    let middle = (start[0].mid.x + start[1].mid.x) * 0.5
+    let legs = [Line { step, rings: [start[left]] }, Line { step, rings: [start[1 - left]] }]
+    let crotch: f64 = 0.0
+    for k in 21u64..160 {
+        let rings = s.rings(high, low + k.to_f64() * step)
+        if rings.is_empty() { break }
+        let a = onward(rings, legs[0].rings[legs[0].rings.len() - 1])
+        let b = onward(rings, legs[1].rings[legs[1].rings.len() - 1])
+        let last = legs[0].rings[legs[0].rings.len() - 1].long.max(legs[1].rings[legs[1].rings.len() - 1].long)
+        // half as thick all at once: that is the tip of a rag that hangs between the legs, no longer the leg
+        let less = (rings[a].long / legs[0].rings[legs[0].rings.len() - 1].long).min(rings[b].long / legs[1].rings[legs[1].rings.len() - 1].long)
+        if a == b || less < 0.55 || rings[a].long.min(rings[b].long) > 1.5 * last { crotch = k.to_f64() - 0.5; break }
+        legs[0].rings.push(rings[a])
+        legs[1].rings.push(rings[b])
+    }
+    if crotch < 30.0 { fail Unknown { name: "a place where the legs part" } }
+    let hip = crotch + 7.2
+    let sides = ["_l", "_r"]
+    for i in 0u64..2 {
+        // where the leg is narrowest above the foot, the ankle joint lies a little lower
+        let thin = 8.0
+        let least = FAR
+        let last = legs[i].rings[0]
+        let foot: Vec<Ring> = []
+        for k in 0u64..17 {
+            let rings = s.rings(high, low + (20 - k).to_f64() * step)
+            if rings.is_empty() { break }
+            last = rings[onward(rings, last)]
+            foot.push(last)
+            if last.long < least { least = last.long; thin = (20 - k).to_f64() }
+        }
+        let ankle = thin * 0.62
+        let inside = foot[(20.0 - thin * 0.8).min((foot.len() - 1).to_f64()).to_u64()].mid
+        let hip_at = legs[i].rings[legs[i].rings.len() - 3].mid
+        f.put("thigh${sides[i]}", sinew.v(hip_at.x, low + hip * step, hip_at.z))
+        let knee = legs[i].middle(0.0, legs[i].rings.len().to_f64() - 1.0, (0.52 * (hip - ankle) + ankle - 20.0) / (crotch - 20.0))
+        f.put("calf${sides[i]}", legs[i].at(knee))
+        let at = sinew.v(inside.x, low + ankle * step, inside.z)
+        f.put("foot${sides[i]}", at)
+        // the sole, forward to the toes
+        let toe = at
+        for k in 0..n { if s.main[k] && high[k] < low + thin * step && (s.at[k].x - middle) * (at.x - middle) > 0.0 && s.at[k].z > toe.z { toe = s.at[k] } }
+        f.put("ball${sides[i]}", sinew.v(mix(at, toe, 0.58).x, low + 1.6 * step, mix(at, toe, 0.58).z))
+        f.put("ball_leaf${sides[i]}", sinew.v(toe.x, low + 1.6 * step, toe.z))
+    }
+
+    // the arms: over the skin from the crotch, the furthest point on each side that isn't leg
+    let from: Vec<u32> = []
+    for i in 0..n { if s.main[i] && (high[i] - low - (crotch + 2.0) * step).abs() < 4.0 * step && (s.at[i].x - middle).abs() < 6.0 * step { from.push(i.to_u32()) } }
+    if from.is_empty() { fail Unknown { name: "skin at the crotch" } }
+    let far = s.walk(from)
+    let leg = s.below(high, low, low + crotch * step)
+    let hands: Vec<Vec<Vec<sinew.V>>> = []
+    for e in 0u64..2 {
+        let side = if e == 0 { 1.0 } else { -1.0 }
+        let tip: Option<u64> = .None
+        for i in 0..n {
+            if !s.main[i] || leg[i] || side * (s.at[i].x - middle) < 10.0 * step || far[i] >= FAR { continue }
+            if tip is .Some(t) && far[t] >= far[i] { continue }
+            tip = .Some(i)
+        }
+        let .Some(first) = tip else { fail Unknown { name: "an arm" } }
+        let t = first
+        // a small body with a large head has arms too short for the measures of a person, or ears that reach further than they do
+        let limb = s.arm(t, step, tall) catch { Unknown { name } => s.short_arm(far, leg, middle, side, step, tall) ?? fail Unknown { name } }
+        // a long ear passes for an arm as well. The arm is then what stands out to the side well below it; what hangs down there is a sheath or a rag
+        if s.short_arm(far, leg, middle, side, step, tall) is .Some(other) {
+            let root = other.line.at(other.pit.to_f64())
+            let way = s.at[other.tip].sub(root)
+            if root.y < limb.line.at(limb.pit.to_f64()).y - 0.1 * tall && way.x.abs() > way.y.abs() { limb = other }
+        }
+        let (line, pit) = (limb.line, limb.pit)
+        t = limb.tip
+        let r: view Vec<Ring> = line.rings
+        // the wrist: where the arm has become narrow again behind the widest place of the hand
+        let wrist = limb.hand
+        for k in limb.hand..(pit.to_f64() * 0.42).to_u64() { if r[k].long > r[wrist].long { wrist = k } }
+        let least = FAR
+        for k in wrist..(pit.to_f64() * 0.62).to_u64() { least = least.min(r[k].long) }
+        while r[wrist].long > 1.12 * least { wrist += 1 }
+        // a lowered arm leaves the chest below its joint
+        let along = unit(line.at(pit.to_f64()).sub(line.at(pit.to_f64() - 12.0)))
+        let shoulder = line.at(pit.to_f64()).add(along.scale(2.1 * r[pit].long / std.f64.TAU * along.y.max(0.0)))
+        f.put("upperarm${sides[e]}", shoulder)
+        f.put("lowerarm${sides[e]}", line.at(line.middle(wrist.to_f64(), pit.to_f64(), 0.485)))
+        f.put("hand${sides[e]}", line.at(wrist.to_f64()))
+        f.put("fingers${sides[e]}", s.at[t])
+        hands.push(s.fingers(t, (wrist + 1).to_f64() * step, r[wrist]))
+    }
+    // no body is that lopsided: then a sleeve or a strap was taken for the chest
+    let long: Vec<f64> = [f.place("upperarm$side")?.sub(f.place("hand$side")?).long() for side in sides]
+    if long[0].min(long[1]) < 0.75 * long[0].max(long[1]) { f.notes.push("one arm came out much shorter than the other: look at its shoulder") }
+    // a hand with fewer fingers told apart than the other takes the other's, mirrored
+    if hands[0].len() != hands[1].len() {
+        let (poor, rich) = if hands[0].len() < hands[1].len() { (0u64, 1u64) } else { (1u64, 0u64) }
+        let (to, from) = (f.place("hand${sides[poor]}")?, f.place("hand${sides[rich]}")?)
+        hands[poor] = [[sinew.v(to.x + from.x - p.x, to.y + p.y - from.y, to.z + p.z - from.z) for p in line] for line in hands[rich]]
+        f.notes.push("the fingers of hand${sides[poor]} are the other hand's, mirrored")
+    }
+    if hands[0].is_empty() { f.notes.push("no fingers to be told apart: the hands stay stiff") }
+    for e in 0u64..2 {
+        for k in 0..hands[e].len() {
+            for j in 0u64..4 { f.put("${FINGERS[k]}_0${j + 1}${if j == 3 { "_leaf" } else { "" }}${sides[e]}", hands[e][k][j]) }
+        }
+    }
+
+    // the head: from the furthest point on the middle line, the crown of a human or the nose of a beast, towards the body. The neck is narrow behind something wide
+    let peak: Option<u64> = .None
+    for i in 0..n {
+        if !s.main[i] || (s.at[i].x - middle).abs() > 3.0 * step || high[i] < low + (crotch + 20.0) * step || far[i] >= FAR { continue }
+        if peak is .Some(p) && far[p] >= far[i] { continue }
+        peak = .Some(i)
+    }
+    let .Some(top_at) = peak else { fail Unknown { name: "a head" } }
+    let line = s.line(top_at, step, 1.1 * tall)
+    let r: view Vec<Ring> = line.rings
+    let neck = 0u64
+    let best: f64 = 1.15
+    let widest: f64 = 0.0
+    for k in 11..r.len() {
+        if k > 61 { break }
+        widest = widest.max(r[k].long)
+        if widest / r[k].long > best { best = widest / r[k].long; neck = k }
+    }
+    let shoulders = neck
+    if neck == 0 {
+        neck = 24
+        shoulders = 32
+        f.notes.push("no neck to be seen: head and neck are guessed")
+    } else {
+        while shoulders + 1 < r.len() && r[shoulders].long < 1.2 * r[neck].long { shoulders += 1 }
+    }
+    f.put("neck_01", on_middle(line.at(shoulders.to_f64()), middle))
+    f.put("Head", on_middle(line.at(neck.to_f64() - 2.0), middle))
+    if best <= 1.15 {
+        // a head as wide as its neck, or a comb on top of it: the arms stand straight out, so they tell where the neck is, as far above them as in anybody
+        let level = (f.place("upperarm_l")?.y + f.place("upperarm_r")?.y) * 0.5
+        let heights: [(str, f64); 2] = [("neck_01", 0.022), ("Head", 0.06)]
+        for (name, up) in heights {
+            let y = level + up * tall
+            let at = f.place(name)?
+            let rings = s.rings(high, y)
+            if !rings.is_empty() { at.z = rings[onward(rings, Ring { mid: at, long: 0.0 })].mid.z }
+            f.put(name, sinew.v(middle, y, at.z))
+        }
+    }
+    f.put("crown", s.at[top_at])
+
+    // the spine, on the middle of the trunk
+    let neck_at = f.place("neck_01")?
+    let trunk = Line { step, rings: [] }
+    let last = legs[0].rings[legs[0].rings.len() - 1]
+    last.mid = sinew.v(middle, low + crotch * step, last.mid.z)
+    last.long *= 1.8
+    let k = crotch + 1.5
+    while low + k * step < neck_at.y {
+        let rings = s.rings(high, low + k * step)
+        if rings.is_empty() { break }
+        last = rings[onward(rings, last)]
+        trunk.rings.push(last)
+        k += 1.0
+    }
+    let up: [(str, f64); 4] = [("pelvis", 0.0), ("spine_01", 0.235), ("spine_02", 0.45), ("spine_03", 0.68)]
+    let base = low + (hip - 2.4) * step
+    for (name, share) in up {
+        let y = base + (neck_at.y - base) * share
+        let ring = trunk.at((y - low) / step - crotch - 1.5)
+        f.put(name, sinew.v(mix(sinew.v(middle, 0.0, 0.0), neck_at, share).x, y, ring.z))
+    }
+    for side in sides {
+        let sh = f.place("upperarm$side")?
+        let sp = f.place("spine_03")?
+        f.put("clavicle$side", sinew.v(sp.x + (sh.x - sp.x) * 0.13, sh.y + 1.5 * step, sp.z + 3.0 * step))
+    }
+    f
+}
+
+priv fn on_middle(p: sinew.V, x: f64) -> sinew.V { sinew.v(x, p.y, p.z) }
+
+priv fn Skin.line(s: Skin, tip: u64, step: f64, widest: f64) -> Line {
+    let field = s.walk([tip.to_u32()])
+    let out: Vec<Ring> = []
+    for k in 1u64..200 {
+        let rings = s.rings(field, k.to_f64() * step)
+        if rings.is_empty() { break }
+        // fingers and curls make many rings; from the palm on the limb is one
+        let which = if k < 14 { 0u64 } else { onward(rings, out[out.len() - 1]) }
+        out.push(rings[which])
+        if k > 40 && rings[which].long > widest { break }
+    }
+    Line { step, rings: out }
+}
+/// What hangs together with the ground without going above `top`.
+priv fn Skin.below(s: Skin, high: Vec<f64>, ground: f64, top: f64) -> Vec<bool> {
+    let low: Vec<bool> = [s.main[i] && high[i] < ground + (top - ground) * 0.06 for i in 0..s.at.len()]
+    let edge: Vec<u64> = [i for i in 0..s.at.len() if low[i]]
+    while edge.len() > 0 {
+        let i = edge.pop() ?? 0
+        for e in s.first[i]..s.first[i + 1] {
+            let j = s.next[e].to_u64()
+            if !low[j] && high[j] < top { low[j] = true; edge.push(j) }
+        }
+    }
+    low
+}

@@ -1,0 +1,35 @@
+/// A walk or a run that was recorded on the spot: how fast he would go, told by his feet.
+namespace cloth
+
+/// Whichever foot is on the ground stands still on it, so as fast as it slides back under him, so fast he goes. Nothing for a move that travels by itself or doesn't step.
+/// For `Worn.step`'s `runs`, where the body stays in its place.
+pub fn pace(m: model.Model, which: u64) -> math.Vec3 {
+    let v: view model.Move = m.moves[which]
+    if !v.loops || v.seconds < 0.1 { return math.Vec3.ZERO }
+    let feet: Vec<u64> = [b for b in 0..m.bones.len() if m.bones[b].name.starts_with("ball_") || m.bones[b].name.starts_with("foot_")]
+    if feet.is_empty() { return math.Vec3.ZERO }
+    let (now, at, skin): (Vec<model.Stand>, Vec<math.Mat4>, Vec<math.Mat4>) = ([], [], [])
+    let n = 60u64
+    let ways: Vec<Vec<math.Vec3>> = [[] for _ in feet]
+    for i in 0..n {
+        m.pose(which, v.seconds * i.to_f32() / n.to_f32(), mut now)
+        m.stand(now, mut at, mut skin)
+        for f in 0..feet.len() { let a = at[feet[f]].w_axis; ways[f].push(math.Vec3.new(a.x, a.y, a.z)) }
+    }
+    let slides: Vec<math.Vec3> = []
+    for w in ways {
+        let low = 1.0e9f32
+        for p in w { low = low.min(p.y) }
+        // the seam of the loop is left out: a move that travels jumps back there
+        for i in 0..n - 1 {
+            if w[i].y > low + 0.03 || w[i + 1].y > low + 0.03 { continue }
+            let d = w[i].sub(w[i + 1]).scale(n.to_f32() / v.seconds)
+            slides.push(math.Vec3.new(d.x, 0.0, d.z))
+        }
+    }
+    if slides.is_empty() { return math.Vec3.ZERO }
+    // the middle one: as a foot lands and as it leaves it goes its own way
+    slides.sort_by({ a, b => if a.length_sq() < b.length_sq() { .Less } else if a.length_sq() > b.length_sq() { .Greater } else { .Equal } })
+    let goes = slides[slides.len() / 2]
+    if goes.length() < 0.2 { math.Vec3.ZERO } else { goes }
+}

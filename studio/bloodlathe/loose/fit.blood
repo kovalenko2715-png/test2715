@@ -1,0 +1,445 @@
+/// What goes on last, on a finished figure: a glass globe round its head, and things drawn by themselves, on its back or in its hand. fit.json tells of them:
+///   {"globe": [{"water": [0.03, 0.42, 0.40], "full": 0.93}], "hoses": 2,
+///    "things": [{"name": "pack", "tall": 0.5, "on": "back"}, {"name": "wrench", "tall": 1.3, "on": "hand", "grip": 0.5}]}
+/// A thing NAME is drawn on source/NAME.png, shaped by `spin` and thinned by `light` like a body, standing upright and facing the way he does. Where it goes is measured from him.
+/// All of it is hard and rides on one bone, so no step before this one has to know of it.
+namespace loose
+
+/// A ball of glass on the shoulders. water: its colour, as light. full: how full, 0 is only air. clear: 0 to 1. brass: the collar's colour. room: metres between the head and the glass.
+@derive(std.Json)
+pub struct Globe { pub water: Vec<f32> = [0.03, 0.4, 0.38], pub full: f32 = 0.93, pub clear: f32 = 0.85, pub brass: Vec<f32> = [0.62, 0.38, 0.12], pub room: f32 = 0.025 }
+/// on: "back", or "hand", the right one. tall: metres, as it stands on its drawing. grip: how far up it is held, 0 to 1. up: metres higher or lower on the back. turn: degrees round its upright axis. aims: a gun, drawn with its muzzle up. It is held by the grip that sticks out below, and its barrel points where the fist points. shown: two angles in degrees, for a lute, a sign or a shield: it stands upright with its front to whoever looks at the one who holds it, leaned to a side by the first and forwards by the second.
+@derive(std.Json)
+pub struct Thing { pub name: str, pub tall: f32, pub on: str = "back", pub made_of: str = "metal", pub grip: f32 = 0.5, pub up: f32 = 0.0, pub turn: f32 = 0.0, pub aims: bool = false, pub shown: Vec<f32> = [], pub triangles: u64 = 3000, pub dots: u64 = 1024 }
+/// hoses: so many ribbed copper hoses run from what is on the back to the globe's collar.
+@derive(std.Json)
+pub struct Fit { pub globe: Vec<Globe> = [], pub things: Vec<Thing> = [], pub hoses: u64 = 0 }
+
+/// A gun drawn upright, muzzle up, laid into the fist: its grip at 0, its barrel along x, which is where the knuckles point, and its underside down the handle.
+/// Its grip is what sticks out farthest from the barrel in the lower half, on the drawing's left or right.
+pub fn aimed(all: [math.Vec3], low: math.Vec3, high: math.Vec3) -> math.Mat4 {
+    let tall = high.y - low.y
+    let (a, b) = (1.0e9f32, -1.0e9f32)
+    for q in all { if q.y > high.y - tall * 0.1 { a = a.min(q.x); b = b.max(q.x) } }
+    let barrel = (a + b) * 0.5
+    let (left, right) = (0.0f32, 0.0f32)
+    for q in all { if q.y < low.y + tall * 0.4 { left = left.max(barrel - q.x); right = right.max(q.x - barrel) } }
+    let side: f32 = if left > right { -1.0 } else { 1.0 }
+    let far = left.max(right)
+    // the middle of its outer half
+    let (l, h) = (math.Vec3.splat(1.0e9), math.Vec3.splat(-1.0e9))
+    for q in all { if q.y < low.y + tall * 0.4 && (q.x - barrel) * side > far * 0.5 { l = l.min(q); h = h.max(q) } }
+    let grip = l.lerp(h, 0.5)
+    // a pistol's grip leans back, so in a level fist its barrel looks up by so much; the moves are made for that
+    math.Mat4.from_quat(math.Quat.from_axis_angle(math.Vec3.Z, 0.3)).mul(math.Mat4.from_cols(math.Vec4.new(0.0, -side, 0.0, 0.0), math.Vec4.new(1.0, 0.0, 0.0, 0.0), math.Vec4.new(0.0, 0.0, side, 0.0), math.Vec4.new(0.0, 0.0, 0.0, 1.0))).mul(math.Mat4.from_translation(grip.scale(-1.0)))
+}
+
+pub fn Fit.checked(f: Fit) fails { Wrong } {
+    if f.globe.len() > 1 { fail Wrong { why: "one globe is enough" } }
+    for g in f.globe { if g.water.len() != 3 || g.brass.len() != 3 || g.full < 0.0 || g.full > 1.0 { fail Wrong { why: "a globe wants three numbers as water and as brass, and full from 0 to 1" } } }
+    for t in f.things { if t.on != "back" && t.on != "hand" || t.tall <= 0.0 { fail Wrong { why: "${t.name}: on is back or hand, and tall is in metres" } } }
+    for t in f.things { if !t.shown.is_empty() && (t.shown.len() != 2 || t.on != "hand" || t.aims) { fail Wrong { why: "${t.name}: shown wants two angles, and a thing in the hand that isn't a gun" } } }
+}
+/// A line for each thing, for figure.sh: its name, how tall, what of, triangles and dots.
+pub fn Fit.lines(f: Fit) -> str {
+    let out = ""
+    for t in f.things { out.push("${t.name} ${t.tall} ${t.made_of} ${t.triangles} ${t.dots}\n") }
+    out
+}
+
+/// Points and triangles by hand, each with a colour of its own.
+priv struct Hard { points: Vec<u8> = [], order: Vec<u8> = [], many: u32 = 0 }
+priv fn Hard.point(mut h: Hard, at: math.Vec3, n: math.Vec3, c: math.Vec3) -> u32 {
+    let from = h.points.len()
+    for x in [at.x, at.y, at.z, n.x, n.y, n.z, 0.0, 0.0] { h.points.push_u32_le(x.to_bits()) }
+    for x in [0u8, 0, 0, 0, 255, 0, 0, 0] { h.points.push(x) }
+    for x in [c.x, c.y, c.z] { h.points.push_u32_le(x.to_bits()) }
+    for x in [0u8, 0, 0, 1] { h.points.push(x) }
+    h.many += 1
+    ((h.points.len() / model.POINT) - 1).to_u32() + (from * 0).to_u32()
+}
+priv fn Hard.tri(mut h: Hard, a: u32, b: u32, c: u32) { for k in [a, b, c] { h.order.push_u32_le(k) } }
+/// Turns an outline of (out, up) round the upright axis. It runs so that what lies to its left, seen from its beginning, is outside.
+priv fn Hard.turned(mut h: Hard, form: [(f32, f32)], round: u64, c: math.Vec3) {
+    for k in 0..form.len() - 1 {
+        let ((r0, y0), (r1, y1)) = (form[k], form[k + 1])
+        let long = std.f32.hypot(r1 - r0, y1 - y0).max(1.0e-6)
+        let (no, nu) = ((y0 - y1) / long, (r1 - r0) / long)
+        // narrow and inward runs gather dirt
+        let shade = if long < 0.03 { 0.7f32 } else { 1.0 }
+        let first = h.many
+        for i in 0..round + 1 {
+            let (sn, cs) = std.f32.sin_cos(i.to_f32() / round.to_f32() * std.f32.TAU)
+            let n = v3(sn * no, nu, cs * no)
+            let spotty = shade * (0.9 + 0.1 * std.f32.sin(i.to_f32() * 2.4 + k.to_f32()))
+            let _ = h.point(v3(sn * r0, y0, cs * r0), n, c.scale(spotty * 0.92))
+            let _ = h.point(v3(sn * r1, y1, cs * r1), n, c.scale(spotty))
+        }
+        for i in 0..round.to_u32() {
+            let a = first + i * 2
+            h.tri(a, a + 2, a + 1)
+            h.tri(a + 1, a + 2, a + 3)
+        }
+    }
+}
+/// A round head of a rivet that sits at `at` and looks along `out`.
+priv fn Hard.stud(mut h: Hard, at: math.Vec3, out: math.Vec3, size: f32, c: math.Vec3) {
+    let side = v3(out.z, 0.0, -out.x).normalize_or_zero()
+    let up = out.cross(side)
+    let top = h.point(at.add(out.scale(size * 0.7)), out, c.scale(1.1))
+    let first = h.many
+    for i in 0u64..8 {
+        let (sn, cs) = std.f32.sin_cos(i.to_f32() / 8.0 * std.f32.TAU)
+        let way = side.scale(cs).add(up.scale(sn))
+        let _ = h.point(at.add(way.scale(size)), way.scale(0.8).add(out.scale(0.6)), c.scale(0.8))
+    }
+    for i in 0u32..8 { h.tri(top, first + i, first + (i + 1) % 8) }
+}
+priv fn bent(a: math.Vec3, b: math.Vec3, c: math.Vec3, d: math.Vec3, t: f32) -> math.Vec3 { let s = 1.0 - t; a.scale(s * s * s).add(b.scale(3.0 * s * s * t)).add(c.scale(3.0 * s * t * t)).add(d.scale(t * t * t)) }
+/// A ribbed hose along a bent path.
+priv fn Hard.hose(mut h: Hard, a: math.Vec3, b: math.Vec3, c: math.Vec3, d: math.Vec3, thick: f32, colour: math.Vec3) {
+    let (rows, round) = (72u64, 9u64)
+    let first = h.many
+    for i in 0..rows + 1 {
+        let t = i.to_f32() / rows.to_f32()
+        let way = bent(a, b, c, d, (t + 0.01).min(1.0)).sub(bent(a, b, c, d, (t - 0.01).max(0.0))).normalize_or_zero()
+        let side = way.cross(if way.y.abs() < 0.9 { math.Vec3.Y } else { math.Vec3.X }).normalize_or_zero()
+        let up = side.cross(way)
+        let rib = if i % 2 == 0 { 1.0f32 } else { 0.8 }
+        for k in 0..round {
+            let (sn, cs) = std.f32.sin_cos(k.to_f32() / round.to_f32() * std.f32.TAU)
+            let n = side.scale(cs).add(up.scale(sn))
+            let _ = h.point(bent(a, b, c, d, t).add(n.scale(thick * rib)), n, colour.scale(if i % 2 == 0 { 1.0 } else { 0.45 }))
+        }
+    }
+    for i in 0..rows.to_u32() { for k in 0..round.to_u32() {
+        let (p, q) = (first + i * 9 + k, first + i * 9 + (k + 1) % 9)
+        h.tri(p, q, p + 9)
+        h.tri(q, q + 9, p + 9)
+    } }
+}
+priv fn Hard.part(move h: Hard, name: str, material: u64, on: u64, lies: math.Mat4, reach: f32) -> model.Part {
+    let count = h.order.len() / 4
+    model.Part { name: name.clone(), points: move h.points, order: move h.order, count, material, bends: false, on: .Some(on), lies, low: math.Vec3.splat(-reach), high: math.Vec3.splat(reach) }
+}
+priv fn plain_stuff(name: str, colour: Vec<f32>, rough: f32, metal: f32) -> model.Material {
+    model.Material { name: name.clone(), colour: [colour[0], colour[1], colour[2], 1.0], rough, metal, picture: .None, painted: [], normal: .None, bumps: 1.0, surface: .None, shuts: false, glow: [0.0, 0.0, 0.0], glow_picture: .None, skin: 0.0, thin: 0.0, thin_colour: [1.0, 1.0, 1.0], cut: 0.0 }
+}
+
+/// The bone that has the most of this point.
+priv fn holder(p: model.Part, i: u64) -> u64 {
+    let k = i * model.POINT
+    let best = 0u64
+    for h in 1u64..4 { if p.points[k + 36 + h] > p.points[k + 36 + best] { best = h } }
+    p.points[k + 32 + best].to_u64()
+}
+/// Does this bone hang from that one, or is it that one?
+priv fn under(m: model.Model, bone: u64, top: u64) -> bool {
+    let i = bone
+    loop { if i == top { return true }; let .Some(u) = m.bones[i].up else { return false }; i = u }
+}
+
+/// The smallest ball round these spots, near enough.
+fn ball(of: [math.Vec3]) -> (math.Vec3, f32) {
+    let (low, high) = (math.Vec3.splat(1.0e9), math.Vec3.splat(-1.0e9))
+    for q in of { low = low.min(q); high = high.max(q) }
+    let mid = low.lerp(high, 0.5)
+    for k in 0u64..300 {
+        let (far, who) = (-1.0f32, mid)
+        for q in of { let d = q.distance_sq(mid); if d > far { far = d; who = q } }
+        mid = mid.add(who.sub(mid).scale(1.0 / (k.to_f32() + 2.0)))
+    }
+    let r = 0.0f32
+    for q in of { r = r.max(q.distance(mid)) }
+    (mid, r)
+}
+
+/// How far the head comes out of its ball at worst in a move, metres; below 0 it stays inside.
+priv fn out_of(m: model.Model, move_: u64, head: [(math.Vec3, u64)], chest: u64, mid: math.Vec3, r: f32) -> f32 {
+    let (now, at, skin): (Vec<model.Stand>, Vec<math.Mat4>, Vec<math.Mat4>) = ([], [], [])
+    let worst = -1.0e9f32
+    for k in 0u64..24 {
+        m.pose(move_, m.moves[move_].seconds * k.to_f32() / 24.0, mut now)
+        m.stand(now, mut at, mut skin)
+        let c = skin[chest].transform_point3(mid)
+        for (q, b) in head { worst = worst.max(skin[b].transform_point3(q).distance(c) - r) }
+    }
+    worst
+}
+
+/// How often this ray goes through these triangles within `far`, and how far the first time.
+priv fn crossed(tri: [math.Vec3], from: math.Vec3, way: math.Vec3, far: f32) -> (u64, f32) {
+    let (many, first) = (0u64, far)
+    for t in 0..tri.len() / 3 {
+        let (a, b, c) = (tri[t * 3], tri[t * 3 + 1], tri[t * 3 + 2])
+        let (u, v) = (b.sub(a), c.sub(a))
+        let p = way.cross(v)
+        let d = u.dot(p)
+        if d.abs() < 1.0e-9 { continue }
+        let s = from.sub(a)
+        let x = s.dot(p) / d
+        if x < 0.0 || x > 1.0 { continue }
+        let q = s.cross(u)
+        let y = way.dot(q) / d
+        if y < 0.0 || x + y > 1.0 { continue }
+        let z = v.dot(q) / d
+        if z <= 0.0 || z >= far { continue }
+        many += 1
+        first = first.min(z)
+    }
+    (many, first)
+}
+/// The cloth under a pack or a collar is pressed on: it goes with that thing's bone from now on, and what stuck in the thing lies on his skin under it.
+/// Otherwise a coat hangs through whatever sits on it.
+fn pressed(mut m: model.Model) -> u64 {
+    if m.worn.is_empty() { return 0 }
+    let hard: Vec<(u64, Vec<math.Vec3>)> = []
+    let skin: Vec<(math.Vec3, math.Vec3)> = []
+    for p in m.parts {
+        let n = p.points.len() / model.POINT
+        if p.bends { for i in 0..n { let o = i * model.POINT; skin.push((spot(p, i), v3(std.f32.from_bits(std.bytes.load_u32_le(p.points, o + 12)), std.f32.from_bits(std.bytes.load_u32_le(p.points, o + 16)), std.f32.from_bits(std.bytes.load_u32_le(p.points, o + 20))))) }; continue }
+        let .Some(on) = p.on else { continue }
+        let name: view str = m.bones[on].name
+        if p.name.contains("glass") || name.starts_with("hand") || name.starts_with("lowerarm") || name == "Head" { continue }
+        let lies = (m.bones[on].undo.try_inverse() ?? math.Mat4.IDENTITY).mul(p.lies)
+        let at: Vec<math.Vec3> = [lies.transform_point3(spot(p, i)) for i in 0..n]
+        hard.push((on, [at[std.bytes.load_u32_le(p.order, i * 4).to_u64()] for i in 0..p.count]))
+    }
+    let many = 0u64
+    for w in mut m.worn {
+        if w.name.starts_with("hair-") { continue }
+        for i in 0..w.points.len() / model.POINT {
+            let q = spot(w, i)
+            let (best, least) = (0u64, 1.0e9f32)
+            for k in 0..skin.len() { let d = skin[k].0.distance_sq(q); if d < least { least = d; best = k } }
+            let (b, up) = skin[best]
+            if least > 0.0225 { continue }
+            for (on, tri) in hard {
+                let (_, over) = crossed(tri, q, up, 0.10)
+                let votes = 0u64
+                for way in [v3(0.0021, 0.0013, 1.0), v3(1.0, 0.0017, 0.0023), v3(0.0019, 1.0, 0.0011)] { if crossed(tri, q, way, 9.0).0 % 2 == 1 { votes += 1 } }
+                let stuck = votes >= 2
+                if !stuck && over >= 0.10 { continue }
+                many += 1
+                if stuck || over < 0.01 {
+                    let at = b.add(up.scale(q.sub(b).dot(up).max(0.004).min(0.008)))
+                    for (k, v) in [(0u64, at.x), (4, at.y), (8, at.z)] { w.points.put_u32_le(i * model.POINT + k, v.to_bits()) }
+                }
+                for h in 0u64..4 { w.points[i * model.POINT + 32 + h] = if h == 0 { on.to_u8() } else { 0 }; w.points[i * model.POINT + 36 + h] = if h == 0 { 255 } else { 0 } }
+                if w.hold.len() > i { w.hold[i] = 1.0 }
+                break
+            }
+        }
+    }
+    many
+}
+
+/// Nobody sees a shirt inside a sleeve, unless it pokes out of it: so there it isn't drawn. Left out are the triangles of arms and shoulders that lie under cloth, except a
+/// hand's breadth in from every edge, where one can look in. Their points stay: cloth and blows measure his body by them.
+fn tucked(mut m: model.Model) -> u64 {
+    let cloth: Vec<math.Vec3> = []
+    for w in m.worn { if w.name.starts_with("cloth-") { for i in 0..w.count { cloth.push(spot(w, std.bytes.load_u32_le(w.order, i * 4).to_u64())) } } }
+    if cloth.is_empty() { return 0 }
+    let many = 0u64
+    let names: Vec<str> = [b.name.clone() for b in m.bones]
+    for p in mut m.parts {
+        if !p.bends || p.name.starts_with("eye") { continue }
+        // of each point of an arm: does cloth lie over it
+        let (arm, under): (Vec<(u64, math.Vec3)>, Vec<bool>) = ([], [])
+        for i in 0..p.points.len() / model.POINT {
+            let o = i * model.POINT
+            let e = 0u64
+            for h in 1u64..4 { if p.points[o + 36 + h] > p.points[o + 36 + e] { e = h } }
+            let name: view str = names[p.points[o + 32 + e].to_u64()]
+            if !name.starts_with("upperarm") && !name.starts_with("lowerarm") && !name.starts_with("clavicle") { continue }
+            let up = v3(std.f32.from_bits(std.bytes.load_u32_le(p.points, o + 12)), std.f32.from_bits(std.bytes.load_u32_le(p.points, o + 16)), std.f32.from_bits(std.bytes.load_u32_le(p.points, o + 20)))
+            let at = spot(p, i)
+            arm.push((i, at))
+            under.push(crossed(cloth, at.sub(up.scale(0.01)), up, 0.09).0 > 0)
+        }
+        let deep = Vec.filled(p.points.len() / model.POINT, false)
+        for a in 0..arm.len() {
+            if !under[a] { continue }
+            let all = true
+            for b in 0..arm.len() { if !under[b] && arm[a].1.distance_sq(arm[b].1) < 0.0036 { all = false; break } }
+            deep[arm[a].0] = all
+        }
+        let order: Vec<u8> = []
+        for t in 0..p.count / 3 {
+            let c: [u32; 3] = [std.bytes.load_u32_le(p.order, t * 12), std.bytes.load_u32_le(p.order, t * 12 + 4), std.bytes.load_u32_le(p.order, t * 12 + 8)]
+            if deep[c[0].to_u64()] && deep[c[1].to_u64()] && deep[c[2].to_u64()] { many += 1; continue }
+            for k in c { order.push_u32_le(k) }
+        }
+        p.count = order.len() / 4
+        p.order = order
+    }
+    many
+}
+
+/// How to turn a thing about its grip so that it stands upright with its front ahead, leaned so far, while its holder stands about.
+priv fn presented(m: model.Model, held: model.Model, side: f32, ahead: f32) -> math.Mat4 fails { Wrong, moves.Bad } {
+    let m = m.clone()
+    let first = m.parts.len()
+    given(mut m, held, "hand", [])?
+    if m.parts.len() <= first { fail Wrong { why: "nothing of it came into the hand" } }
+    let now = at_rest(m)
+    for name in ["Stand", "Idle_Loop"] { if m.move_named(name) is .Some(v) { m.pose(v, 0.4, mut now); break } }
+    let (at, skin): (Vec<math.Mat4>, Vec<math.Mat4>) = ([], [])
+    m.stand(now, mut at, mut skin)
+    let fist = at[there(m, "hand_r")?].mul(m.parts[first].lies).mul(held.parts[0].lies.try_inverse() ?? math.Mat4.IDENTITY)
+    let back = fist.try_inverse() ?? math.Mat4.IDENTITY
+    let lean = math.Quat.from_axis_angle(math.Vec3.Z, side).mul(math.Quat.from_axis_angle(math.Vec3.X, ahead))
+    let col = [back.transform_vector3(lean.mul_vec3(e)).normalize_or_zero() for e in [math.Vec3.X, math.Vec3.Y, math.Vec3.Z]]
+    math.Mat4.from_cols(math.Vec4.new(col[0].x, col[0].y, col[0].z, 0.0), math.Vec4.new(col[1].x, col[1].y, col[1].z, 0.0), math.Vec4.new(col[2].x, col[2].y, col[2].z, 0.0), math.Vec4.new(0.0, 0.0, 0.0, 1.0))
+}
+
+/// What `fitted` says about itself: lines to print, and whether all is well.
+pub fn fitted(mut m: model.Model, f: Fit, things: [model.Model]) -> (str, bool) fails { Wrong, moves.Bad } {
+    let (said, good) = ("", true)
+    let chest = there(m, "spine_03")?
+    let to_chest = m.bones[chest].undo
+    // all that can be touched at rest: skin and what is worn
+    let all: Vec<math.Vec3> = []
+    for p in m.parts { if p.bends { for i in 0..p.points.len() / model.POINT { all.push(spot(p, i)) } } }
+    for p in m.worn { if !p.name.starts_with("hair-") { for i in 0..p.points.len() / model.POINT { all.push(spot(p, i)) } } }
+    let collar = (math.Vec3.ZERO, 0.0f32)
+    if !f.globe.is_empty() {
+        let g: view Globe = f.globe[0]
+        let (neck, skull) = (there(m, "neck_01")?, there(m, "Head")?)
+        let (head, rest): (Vec<(math.Vec3, u64)>, Vec<math.Vec3>) = ([], [])
+        // what hangs on the skull but lies below its joint is throat: that goes through the collar
+        let chin = (m.bones[skull].undo.try_inverse() ?? math.Mat4.IDENTITY).transform_point3(math.Vec3.ZERO).y
+        for p in m.parts {
+            if !p.bends { continue }
+            for i in 0..p.points.len() / model.POINT { let b = holder(p, i); if under(m, b, skull) { if spot(p, i).y > chin { head.push((spot(p, i), b)) } } else if !under(m, b, neck) { rest.push(spot(p, i)) } }
+        }
+        if head.len() < 50 { fail Wrong { why: "no head to put a globe on" } }
+        let (mid, r) = ball([q for (q, _) in head])
+        r += g.room
+        // the collar rests on the shoulders: is it too low for that, the ball goes up a little and gets a little wider
+        for _ in 0u64..5 {
+            let high = -1.0e9f32
+            for q in rest { let d = std.f32.hypot(q.x - mid.x, q.z - mid.z); if (d - r * 0.66).abs() < 0.03 { high = high.max(q.y) } }
+            let lift = (high + r * 0.93 - mid.y).max(0.0).min(r * 0.04)
+            if lift < 0.002 { break }
+            mid.y += lift
+            r = g.room
+            for (q, _) in head { r = r.max(q.distance(mid) + g.room) }
+        }
+        collar = (mid, r)
+        // a head in a ball can't nod as far as others do: the neck turns as far as there is room
+        let few: Vec<(math.Vec3, u64)> = [head[i] for i in 0..head.len() if i % (head.len() / 400 + 1) == 0]
+        for v in 0..m.moves.len() {
+            let own: Vec<Vec<math.Quat>> = [t.turns.clone() for t in m.moves[v].tracks]
+            let first = out_of(m, v, few, chest, mid, r - 0.006)
+            let much = 1.0f32
+            let now = first
+            while now > 0.0 && much > 0.0 {
+                much = (much - 0.2).max(0.0)
+                for k in 0..own.len() {
+                    let b = m.moves[v].tracks[k].bone
+                    if b != neck && b != skull { continue }
+                    m.moves[v].tracks[k].turns = [m.bones[b].rest.turn.slerp(q, much) for q in own[k]]
+                }
+                now = out_of(m, v, few, chest, mid, r - 0.006)
+            }
+            if much < 1.0 { said.push("  ${m.moves[v].name}: the head would have been ${(first * 1000.0).round()} mm out of the glass, the neck now turns ${(much * 100.0).round()} % as far${if now > 0.0 { ", still ${(now * 1000.0).round()} mm out   NOT GOOD" } else { "" }}\n") }
+            if now > 0.0 { good = false }
+        }
+        let glass = plain_stuff("glass", [0.8, 0.95, 0.95], 0.03, 0.0)
+        glass.colour[3] = g.clear
+        glass.clear = g.clear.max(0.01)
+        glass.thin = g.full
+        glass.thin_colour = [g.water[0], g.water[1], g.water[2]]
+        m.materials.push(move glass)
+        m.materials.push(plain_stuff("brass", g.brass, 0.34, 1.0))
+        let (clear, brass) = (m.materials.len() - 2, m.materials.len() - 1)
+        let lies = to_chest.mul(math.Mat4.from_translation(mid)).mul(math.Mat4.from_scale(math.Vec3.splat(r)))
+        // the brass first: it is solid
+        let h = Hard {}
+        let white = math.Vec3.ONE
+        h.turned([(0.585, -0.99), (0.585, -0.775), (0.655, -0.765), (0.70, -0.785), (0.70, -0.835), (0.665, -0.85), (0.665, -0.915), (0.72, -0.93), (0.72, -0.99), (0.585, -0.99)], 32, white)
+        h.turned([(0.0, 1.13), (0.035, 1.13), (0.045, 1.085), (0.10, 1.08), (0.125, 1.06), (0.125, 1.015), (0.20, 1.0), (0.21, 0.96), (0.0, 0.96)], 14, white)
+        for i in 0u64..12 {
+            let (sn, cs) = std.f32.sin_cos((i.to_f32() + 0.5) / 12.0 * std.f32.TAU)
+            h.stud(v3(sn * 0.665, -0.883, cs * 0.665), v3(sn, 0.0, cs), 0.02, white)
+        }
+        // four clips that hold the ball down
+        for i in 0u64..4 {
+            let (sn, cs) = std.f32.sin_cos((i.to_f32() * 0.25 + 0.125) * std.f32.TAU)
+            for k in 0u64..3 { h.stud(v3(sn * 0.70, -0.80 - k.to_f32() * 0.05, cs * 0.70), v3(sn, 0.15, cs).normalize_or_zero(), 0.045, white.scale(0.85)) }
+        }
+        m.parts.push((move h).part("globe-brass", brass, chest, lies, 1.2))
+        let b = Hard {}
+        let (rows, round) = (16u64, 28u64)
+        for i in 0..rows + 1 {
+            // open at the bottom, where the collar is
+            let (sp, cp) = std.f32.sin_cos(i.to_f32() / rows.to_f32() * 2.5)
+            for k in 0..round { let (sn, cs) = std.f32.sin_cos(k.to_f32() / round.to_f32() * std.f32.TAU); let q = v3(sp * sn, cp, sp * cs); let _ = b.point(q, q, white) }
+        }
+        for i in 0..rows.to_u32() { for k in 0..round.to_u32() {
+            let (p, q) = (i * 28 + k, i * 28 + (k + 1) % 28)
+            b.tri(p, p + 28, q)
+            b.tri(q, p + 28, q + 28)
+        } }
+        m.parts.push((move b).part("globe-glass", clear, chest, lies, 1.0))
+        said.push("globe: ${(r * 200.0).round()} cm wide, its middle ${(mid.y * 100.0).round()} cm up\n")
+    }
+    for i in 0..f.things.len() {
+        let t: view Thing = f.things[i]
+        let thing: view model.Model = things[i]
+        let (low, high) = (math.Vec3.splat(1.0e9), math.Vec3.splat(-1.0e9))
+        for p in thing.parts { for k in 0..p.points.len() / model.POINT { let q = p.lies.transform_point3(spot(p, k)); low = low.min(q); high = high.max(q) } }
+        let mid = low.lerp(high, 0.5)
+        // what lies against the back is its lower part: hoses may reach forward over the shoulders
+        let front = -1.0e9f32
+        for p in thing.parts { for k in 0..p.points.len() / model.POINT { let q = p.lies.transform_point3(spot(p, k)); if q.y < low.y + (high.y - low.y) * 0.6 { front = front.max(q.z) } } }
+        let turn = math.Mat4.from_quat(math.Quat.from_axis_angle(math.Vec3.Y, t.turn * std.f32.PI / 180.0))
+        if t.on == "hand" {
+            let held: model.Model = things[i].clone()
+            let every: Vec<math.Vec3> = []
+            for p in thing.parts { for k in 0..p.points.len() / model.POINT { every.push(p.lies.transform_point3(spot(p, k))) } }
+            let way = if t.aims { aimed(every, low, high) } else { turn.mul(math.Mat4.from_translation(v3(-mid.x, -low.y - (high.y - low.y) * t.grip, -mid.z))) }
+            for p in mut held.parts { p.lies = way.mul(p.lies) }
+            // `given` makes a thing for a man of 1.83 m fit its holder, but this one was measured for him
+            let size = (m.bones[there(m, "Head")?].undo.try_inverse() ?? math.Mat4.IDENTITY).transform_point3(math.Vec3.ZERO).y / HEAD
+            for p in mut held.parts { p.lies = math.Mat4.from_scale(math.Vec3.splat(1.0 / size)).mul(p.lies) }
+            if !t.shown.is_empty() {
+                let by = presented(m, held, t.shown[0] * std.f32.PI / 180.0, t.shown[1] * std.f32.PI / 180.0)?
+                for p in mut held.parts { p.lies = by.mul(p.lies) }
+            }
+            for (name, deep, when) in given(mut m, held, "hand", [])? { if deep < -0.05 { good = false; said.push("  $name: the ${t.name} goes ${(deep * -100.0).round()} cm into the floor at ${(when * 10.0).round() / 10.0} s   NOT GOOD: hold it at another grip\n") } }
+            said.push("${t.name}: in the right hand\n")
+            continue
+        }
+        // its top a little over the shoulders, its face against whatever is there: skin or coat
+        let arm = (m.bones[there(m, "upperarm_l")?].undo.try_inverse() ?? math.Mat4.IDENTITY).transform_point3(math.Vec3.ZERO)
+        let to_y = arm.y + 0.08 * arm.y / 1.5 + t.up - (high.y - low.y)
+        let back = 1.0e9f32
+        let half = (high.x - low.x) * 0.35
+        for q in all { if q.x.abs() < half && q.y > to_y + 0.05 && q.y < to_y + (high.y - low.y) * 0.8 { back = back.min(q.z) } }
+        if back > 1.0e8 { fail Wrong { why: "${t.name}: no back to put it on" } }
+        let lies = to_chest.mul(math.Mat4.from_translation(v3(0.0, to_y, back + 0.015))).mul(turn).mul(math.Mat4.from_translation(v3(-mid.x, -low.y, -front)))
+        carried(mut m, thing, chest, lies)?
+        said.push("${t.name}: on the back, ${(to_y * 100.0).round()} to ${((to_y + high.y - low.y) * 100.0).round()} cm up\n")
+        let (c, r) = collar
+        if f.hoses > 0 && r > 0.0 {
+            m.materials.push(plain_stuff("copper", [0.55, 0.22, 0.10], 0.4, 1.0))
+            let h = Hard {}
+            for k in 0..std.num.min(f.hoses, 2) {
+                // the first over his right shoulder, as pictures mostly show it
+                let side = if k == 0 { -1.0f32 } else { 1.0 }
+                let from = v3(side * (high.x - low.x) * 0.22, to_y + (high.y - low.y) * 0.9, back - (high.z - low.z) * 0.5)
+                let (sn, cs) = std.f32.sin_cos(side * 2.2)
+                let to = v3(c.x + sn * r * 0.69, c.y - r * 0.88, c.z + cs * r * 0.69)
+                h.hose(from, from.add(v3(side * 0.05, r * 0.75, 0.0)), to.add(v3(sn * r * 0.75, r * 0.3, cs * r * 0.75)), to, 0.017 * arm.y / 1.5, math.Vec3.ONE)
+            }
+            m.parts.push((move h).part("hoses", m.materials.len() - 1, chest, to_chest, 2.5))
+        }
+    }
+    let under = pressed(mut m)
+    if under > 0 { said.push("$under points of cloth lie pressed under what he carries\n") }
+    let inside = tucked(mut m)
+    if inside > 0 { said.push("$inside triangles inside his sleeves aren't drawn\n") }
+    (move said, good)
+}

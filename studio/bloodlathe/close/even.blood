@@ -1,0 +1,125 @@
+/// A machine's sheet has no view from above, and in both profiles an arm points at the viewer. So nothing says how deep an arm is, nor which of the two legs a profile shows: arms come out flat,
+/// and one foot gets a spike for a toe, the other none. Here both arms become as deep as they are high, and both legs as deep as the profile says, height by height.
+/// All four straight outlines stay as they were, so the drawings still fit.
+namespace close
+
+/// Where to do it, in the body's own metres. `mid`: where its middle is across. `arms`: how far out there is nothing but arm. `legs`: below this height there are only legs. `feet`: below this, only feet.
+@derive(Copy)
+pub struct Even { pub mid: f32 = 0.0, pub arms: f32 = 0.0, pub legs: f32 = 0.0, pub feet: f32 = 0.0 }
+
+/// How thick a slice is.
+priv const SLICE: f32 = 0.02
+
+/// From where to where the points of a slice reach.
+@derive(Copy)
+struct Span { low: f32 = 1.0e9, high: f32 = -1.0e9 }
+fn Span.with(s: Span, x: f32) -> Span { Span { low: s.low.min(x), high: s.high.max(x) } }
+fn Span.and(s: Span, o: Span) -> Span { Span { low: s.low.min(o.low), high: s.high.max(o.high) } }
+fn Span.long(s: Span) -> f32 { (s.high - s.low).max(0.0) }
+fn Span.mid(s: Span) -> f32 { (s.low + s.high) * 0.5 }
+/// Between two slices; an empty one doesn't count.
+priv fn between(all: [Span], x: f32) -> Span {
+    let at = (x / SLICE - 0.5).max(0.0).min((all.len() - 1).to_f32())
+    let i = at.to_u64()
+    let (a, b) = (all[i], all[std.num.min(i + 1, all.len() - 1)])
+    if a.low > a.high { return b }
+    if b.low > b.high { return a }
+    let t = at - i.to_f32()
+    Span { low: a.low + (b.low - a.low) * t, high: a.high + (b.high - a.high) * t }
+}
+priv fn slice(x: f32, many: u64) -> u64 { std.num.min((x / SLICE).max(0.0).to_u64(), many - 1) }
+
+pub fn evened(at: Vec<math.Vec3>, e: Even) -> Vec<math.Vec3> {
+    let out = at.clone()
+    let wide = 0.0f32
+    for p in at { wide = wide.max((p.x - e.mid).abs()) }
+    for g in [1.0f32, -1.0] {
+        if e.arms > 0.0 { arm(at, mut out, e, g, (wide / SLICE).to_u64() + 1) }
+        if e.legs > 0.0 { leg(at, mut out, e, g) }
+    }
+    out
+}
+
+/// Slice by slice outwards: straightened to one depth, and as deep as it is high.
+priv fn arm(at: Vec<math.Vec3>, mut out: Vec<math.Vec3>, e: Even, g: f32, many: u64) {
+    let high: Vec<Span> = [Span {} for _ in 0..many]
+    let deep: Vec<Span> = [Span {} for _ in 0..many]
+    for p in at {
+        let x = (p.x - e.mid) * g
+        if x < e.arms { continue }
+        let k = slice(x, many)
+        high[k] = high[k].with(p.y)
+        deep[k] = deep[k].with(p.z)
+    }
+    // the line it is laid on: the middle of all its slices but the last, which may be bent
+    let (sum, n) = (0.0f32, 0.0f32)
+    for k in 0..many { if deep[k].long() > 0.0 && deep[k].long() > high[k].long() * 0.35 { sum += deep[k].mid(); n += 1.0 } }
+    let line = sum / n.max(1.0)
+    for i in 0..at.len() {
+        let p = at[i]
+        let x = (p.x - e.mid) * g
+        if x < e.arms { continue }
+        let (h, d) = (between(high, x), between(deep, x))
+        let more = (h.long() / d.long().max(0.01)).max(1.0).min(5.0)
+        let z = line + (p.z - d.mid()) * more
+        let much = ((x - e.arms) / 0.05).min(1.0)
+        out[i] = math.Vec3.new(p.x, p.y, p.z + (z - p.z) * much)
+    }
+}
+
+/// Slice by slice upwards: from back to front as far as the deeper leg reaches there, and in a foot every strip across, so that it is a foot as broad as it is.
+priv fn leg(at: Vec<math.Vec3>, mut out: Vec<math.Vec3>, e: Even, g: f32) {
+    let many = (e.legs / SLICE).to_u64() + 1
+    let own: Vec<Span> = [Span {} for _ in 0..many]
+    let both: Vec<Span> = [Span {} for _ in 0..many]
+    let wide = Span {}
+    for p in at {
+        if p.y >= e.legs { continue }
+        let k = slice(p.y, many)
+        both[k] = both[k].with(p.z)
+        let x = (p.x - e.mid) * g
+        if x <= 0.0 { continue }
+        own[k] = own[k].with(p.z)
+        if p.y < e.feet { wide = wide.with(x) }
+    }
+    let moved: Vec<u64> = []
+    for i in 0..at.len() {
+        let p = at[i]
+        if p.y >= e.legs || (p.x - e.mid) * g <= 0.0 { continue }
+        let (o, b) = (between(own, p.y), between(both, p.y))
+        let z = b.low + (p.z - o.low) / o.long().max(0.01) * b.long()
+        let much = ((e.legs - p.y) / 0.10).min(1.0)
+        out[i] = math.Vec3.new(p.x, p.y, p.z + (z - p.z) * much)
+        if p.y < e.feet { moved.push(i) }
+    }
+    if moved.is_empty() || wide.long() <= 0.0 { return }
+    // the foot turns about where the leg comes down
+    let heel = between(both, e.feet).mid()
+    let rows = (e.feet / SLICE).to_u64() + 1
+    let strips = (wide.long() / SLICE).to_u64() + 1
+    let reach: Vec<Span> = [Span { low: 0.0, high: 0.0 } for _ in 0..rows * strips]
+    for i in moved { let q = out[i]; let k = slice(q.y, rows) * strips + slice((q.x - e.mid) * g - wide.low, strips); reach[k] = reach[k].with(q.z - heel) }
+    for i in moved {
+        let q = out[i]
+        let x = (q.x - e.mid) * g - wide.low
+        // rounded off towards its sides
+        let u = (x / wide.long() * 2.0 - 1.0).abs()
+        let round = 1.0 - 0.35 * u * u * u * u * u * u
+        let b = between(both, q.y)
+        // between the strips and the rows beside it, else its toes come out in steps
+        let r = Span { low: 0.0, high: 0.0 }
+        let (fx, fy) = ((x / SLICE - 0.5).max(0.0), (q.y / SLICE - 0.5).max(0.0))
+        for (dy, wy) in [(0u64, 1.0 - fy.fract()), (1u64, fy.fract())] { for (dx, wx) in [(0u64, 1.0 - fx.fract()), (1u64, fx.fract())] {
+            let c = reach[std.num.min(fy.to_u64() + dy, rows - 1) * strips + std.num.min(fx.to_u64() + dx, strips - 1)]
+            r.low += c.low * wx * wy
+            r.high += c.high * wx * wy
+        } }
+        let z = q.z - heel
+        let (is, wants) = if z > 0.0 { (r.high, (b.high - heel) * round) } else { (-r.low, (heel - b.low) * round) }
+        let more = (wants / is.max(0.02)).max(1.0).min(8.0)
+        let much = ((e.feet - q.y) / 0.06).min(1.0)
+        // never past the outline
+        let far = (z.abs() * (1.0 + (more - 1.0) * much)).min(wants.max(z.abs()))
+        out[i] = math.Vec3.new(q.x, q.y, heel + far.copysign(z))
+    }
+}

@@ -1,0 +1,749 @@
+/// Clothes and long hair that hang from a moving body, for any model that has them (`model.Model.worn`). They fall by their weight, keep out of the skin,
+/// lie on the ground, blow in the wind and fly from a blast.
+///     let w = cloth.Worn.of(m)
+///     w.step(world, skin, a, runs, dt) { x, z => ground(x, z) }   skin: the bones as `model.stand` gives them; a: the page's one air.Air, wind and blasts
+///     w.points(k, origin, mut bytes)                             part k of m.worn, ready for the graphics chip
+/// Three kinds of parts, told by their names. cloth-NAME: a sheet; points at the same spot are sewn together. lining-NAME: the inside of a cloth, it goes along
+/// with the nearest spots of cloth. hair-NAME: ribbons, two points for each step from the root (v = 0) to the tip.
+/// Solved by moving spots until every thread has its length (position-based dynamics), 120 times a second.
+namespace cloth
+
+const PULL: f32 = 9.81
+/// How far hair stays off the skin, metres, and how far the spots of cloth do: a heel would look out between them if they lay closer.
+const OFF: f32 = 0.009
+const CLOTH_OFF: f32 = 0.028
+/// How far a sleeve stays off the body: between them hangs the coat.
+priv const SLEEVE: f32 = 0.06
+/// Sleeves narrower than this, from the middle of the arm, lie round it; wider ones hang down from it, whichever side is up.
+priv const NARROW: f32 = 0.12
+/// Two layers of cloth stay this far apart. The meshes are about four centimetres wide, so less would let one slip through the other.
+priv const LAYERS: f32 = 0.03
+priv const PASSES: u64 = 6
+/// If the body goes farther than this between two pictures, all in all, it didn't move but jumped. Sprinting it goes 0.05 on the spot.
+priv const JUMP: f32 = 0.12
+/// And this far it may go as a whole before what it wears is taken along: sprinting at 60 pictures a second.
+priv const RUNS: f32 = 0.1
+/// Hair needs fewer: a lock is one chain, and its tether does the rest.
+priv const HAIR_PASSES: u64 = 2
+
+@derive(Copy)
+struct Link { a: u32, b: u32, long: f32, firm: f32, go_a: f32, go_b: f32 }
+/// Where a drawn point is: on spot `spot`, moved by `out` along the cloth's normal or by `side` with the hair's root.
+@derive(Copy)
+priv struct Rides { spot: u32, out: f32, side: math.Vec3 }
+priv struct Piece { hair: bool, rides: Vec<Rides>, base: Vec<u8> }
+
+pub struct Worn {
+    pub at: Vec<math.Vec3>
+    pub speed: Vec<math.Vec3>
+    pub hold: Vec<f32>
+    /// where the body has each spot, now and a step ago
+    goal: Vec<math.Vec3>
+    begin: Vec<math.Vec3>
+    rest: Vec<math.Vec3>
+    bones: Vec<[u8; 4]>
+    shares: Vec<[f32; 4]>
+    hair: Vec<bool>
+    /// part of a sleeve
+    sleeve: Vec<bool>
+    /// the firm ones of cloth first, then its weak ones, then those of hair
+    links: Vec<Link>
+    firm_cloth: u64 = 0
+    of_cloth: u64 = 0
+    /// the spot it hangs from, and how much thread there is between
+    ties: Vec<(u32, f32)>
+    /// three spots for each triangle
+    pub corners: Vec<u32>
+    pub ups: Vec<math.Vec3>
+    forms: Vec<Form>
+    placed: Vec<Placed>
+    /// the bones each spot can touch: near[first[i]..first[i + 1]]
+    near: Vec<u8> = []
+    first: Vec<u32> = []
+    patches: Vec<Patch> = []
+    /// how far each spot of cloth keeps off his skin
+    offs: Vec<f32> = []
+    /// it can touch an arm
+    armed: Vec<bool> = []
+    /// for the spots of a sleeve: the middle of the arm they were sewn round
+    core: Vec<math.Vec3> = []
+    /// from there to the spot, as the arm has it now
+    side: Vec<math.Vec3> = []
+    spread: Vec<Spread> = []
+    /// where each patch is at the end of the step that is being worked out
+    here: Vec<Here> = []
+    /// the patches in clumps that lie together: clump k is patches[clumps[k]..clumps[k + 1]]
+    clumps: Vec<u32> = []
+    /// and the spots of cloth too, those that things can touch apart from the others
+    crowd: Vec<u32> = []
+    crowds: Vec<u32> = [0]
+    /// the patches of skin each spot of cloth can touch: felt[begins[i]..ends[i]]
+    felt: Vec<u32> = []
+    begins: Vec<u32> = []
+    ends: Vec<u32> = []
+    /// nothing of him is near this spot in this step
+    calm: Vec<bool> = []
+    /// which way the skin a spot lies on looks, and how fast that skin moves; nothing where it lies on none
+    lain: Vec<(math.Vec3, math.Vec3)> = []
+    /// spots of cloth that lie close to each other without being neighbours, and how close they may come
+    pairs: Vec<(u32, u32, f32)> = []
+    pieces: Vec<Piece>
+    begun: bool = false
+    /// kilos for a square metre of cloth: silk 0.05, linen 0.2, velvet 0.4
+    pub heavy: f32 = 0.35
+    /// how much hair weighs down: 1 as it is, 0 floats
+    pub hangs: f32 = 0.45
+    /// how soon it comes to rest by itself, a second
+    pub damp: f32 = 0.9
+    /// how much it sticks to skin, 0 to 1
+    pub sticks: f32 = 0.35
+    /// How far cloth may come from where the body alone would have it, for each metre of it between there and where it is sewn on. 0: as far as it goes, as in a storm or in the air. With 0.3 a long robe swings and trails, and still nobody walks or turns out of it.
+    pub leash: f32 = 0.0
+    /// At most so many steps are worked out for a picture. As many as it takes keep the cloth stiff and right; with fewer it gives a little more, and a slow picture can't make the next one slower still.
+    pub most: u64 = 6
+    /// how often the threads of cloth are pulled straight in each step
+    pub passes: u64 = PASSES
+    /// how often cloth is evened after it was dressed or jumped along
+    pub evens: u64 = 24
+    /// Every so manieth picture it looks anew which skin and which other cloth is near each spot.
+    pub looks: u64 = 1
+    turn: u64 = 0
+}
+
+priv fn key(p: math.Vec3) -> (i64, i64, i64) { ((p.x * 2000.0).round().to_i64(), (p.y * 2000.0).round().to_i64(), (p.z * 2000.0).round().to_i64()) }
+
+priv fn Worn.spot(mut w: Worn, p: model.Part, i: u64, at: math.Vec3, hair: bool) -> u32 {
+    let k = i * model.POINT
+    let all = 0.0f32
+    for h in 0u64..4 { all += p.points[k + 36 + h].to_f32() }
+    w.at.push(at)
+    w.rest.push(at)
+    w.goal.push(at)
+    w.begin.push(at)
+    w.speed.push(math.Vec3.ZERO)
+    w.ups.push(math.Vec3.Y)
+    w.hair.push(hair)
+    w.hold.push(if p.hold.len() > i { p.hold[i] } else { 0.0 })
+    w.bones.push([p.points[k + 32], p.points[k + 33], p.points[k + 34], p.points[k + 35]])
+    w.shares.push([p.points[k + 36].to_f32() / all.max(1.0), p.points[k + 37].to_f32() / all.max(1.0), p.points[k + 38].to_f32() / all.max(1.0), p.points[k + 39].to_f32() / all.max(1.0)])
+    (w.at.len() - 1).to_u32()
+}
+priv fn Worn.tie(mut w: Worn, a: u32, b: u32, firm: f32) {
+    if w.hold[a.to_u64()] >= 1.0 && w.hold[b.to_u64()] >= 1.0 { return }
+    let (fa, fb) = (w.hold[a.to_u64()] < 1.0, w.hold[b.to_u64()] < 1.0)
+    let share = firm * (if fa && fb { 0.5f32 } else { 1.0 })
+    w.links.push(Link { a, b, long: w.rest[a.to_u64()].distance(w.rest[b.to_u64()]), firm, go_a: if fa { share } else { 0.0 }, go_b: if fb { share } else { 0.0 } })
+}
+
+/// thin: only every so manieth lock of hair swings by itself, the others go along with one beside them. A film takes 1, a game that has other things to do 4.
+pub fn Worn.of(m: model.Model, thin: u64 = 1) -> Worn {
+    let w = Worn { at: [], speed: [], hold: [], goal: [], begin: [], rest: [], bones: [], shares: [], hair: [], sleeve: [], links: [], ties: [], corners: [], ups: [], forms: [], placed: [], pieces: [] }
+    if m.worn.is_empty() { return w }
+    w.forms = forms(m)
+    for p in m.worn {
+        let n = p.points.len() / model.POINT
+        let rides: Vec<Rides> = []
+        if p.name.starts_with("hair-") {
+            let alone = if thin > 1 { locks(p, thin) } else { [] }
+            let spots: Vec<u32> = []
+            for i in 0..n / 2 {
+                let (a, b) = (vec_of(p.points, i * 2 * model.POINT), vec_of(p.points, (i * 2 + 1) * model.POINT))
+                let mid = a.add(b).scale(0.5)
+                spots.push(w.at.len().to_u32())
+                if alone.len() > 0 && alone[i] != i.to_u32() { continue }
+                let s = w.spot(p, i * 2, mid, true)
+                rides.push(Rides { spot: s, out: 0.0, side: a.sub(mid) })
+                rides.push(Rides { spot: s, out: 0.0, side: b.sub(mid) })
+                let v = f32_of(p.points, i * 2 * model.POINT + 28)
+                if v > 0.0 && i > 0 {
+                    w.tie(s - 1, s, 1.0)
+                    if i > 1 && f32_of(p.points, (i * 2 - 2) * model.POINT + 28) > 0.0 { w.tie(s - 2, s, 0.25) }
+                }
+            }
+            if alone.len() > 0 {
+                rides.clear()
+                for i in 0..n / 2 {
+                    let s = spots[alone[i].to_u64()]
+                    for e in 0u64..2 { rides.push(Rides { spot: s, out: 0.0, side: vec_of(p.points, (i * 2 + e) * model.POINT).sub(w.rest[s.to_u64()]) }) }
+                }
+            }
+        } else if p.name.starts_with("cloth-") {
+            let known: Map<(i64, i64, i64), u32> = Map.new()
+            for i in 0..n {
+                let at = vec_of(p.points, i * model.POINT)
+                let s = match known.lookup(key(at)) {
+                    .Some(s) => s,
+                    .None => w.spot(p, i, at, false),
+                }
+                known.insert(key(at), s)
+                rides.push(Rides { spot: s, out: 0.0, side: math.Vec3.ZERO })
+            }
+            // threads along every edge, and weak ones over it, so that it folds in curves and not in creases
+            let over: Map<(u32, u32), u32> = Map.new()
+            for t in 0..p.count / 3 {
+                let c: [u32; 3] = [rides[std.bytes.load_u32_le(p.order, t * 12).to_u64()].spot, rides[std.bytes.load_u32_le(p.order, t * 12 + 4).to_u64()].spot, rides[std.bytes.load_u32_le(p.order, t * 12 + 8).to_u64()].spot]
+                if c[0] == c[1] || c[1] == c[2] || c[2] == c[0] { continue }
+                for k in c { w.corners.push(k) }
+                for e in 0u64..3 {
+                    let (a, b, far) = (c[e], c[(e + 1) % 3], c[(e + 2) % 3])
+                    let edge = if a < b { (a, b) } else { (b, a) }
+                    match over.lookup(edge) {
+                        .Some(other) => { if other != far { w.tie(other, far, 0.3) } },
+                        .None => { over.insert(edge, far); w.tie(a, b, 1.0) },
+                    }
+                }
+            }
+        }
+        w.pieces.push(Piece { hair: p.name.starts_with("hair-"), rides: move rides, base: p.points.clone() })
+    }
+    let (patches, clumps) = patches(m, [w.rest[i] for i in 0..w.at.len() if !w.hair[i]])
+    w.spread = [Spread { at: math.Vec3.ZERO, up: math.Vec3.Y, was: math.Vec3.ZERO, was_up: math.Vec3.Y } for _ in patches]
+    w.here = [Here { at: math.Vec3.ZERO, up: math.Vec3.Y, wide: p.wide * p.wide } for p in patches]
+    w.patches = patches
+    w.clumps = clumps
+    // a lining goes with the cloth it lies on
+    for k in 0..m.worn.len() {
+        let p: view model.Part = m.worn[k]
+        if !p.name.starts_with("lining-") { continue }
+        for i in 0..p.points.len() / model.POINT {
+            let (at, n) = (vec_of(p.points, i * model.POINT), vec_of(p.points, i * model.POINT + 12))
+            let (best, least) = (0u32, 1.0e9f32)
+            // of two sheets that lie close together, the one it faces away from
+            for s in 0..w.at.len() {
+                if w.hair[s] { continue }
+                let d = w.rest[s].sub(at)
+                let far = d.length() + (d.dot(n) * -0.5).max(0.0)
+                if far < least { least = far; best = s.to_u32() }
+            }
+            w.pieces[k].rides.push(Rides { spot: best, out: -0.003, side: math.Vec3.ZERO })
+        }
+    }
+    let bones = arms(m)
+    for i in 0..w.at.len() {
+        let much = 0.0f32
+        for h in 0u64..4 { let n: view str = m.bones[w.bones[i][h].to_u64()].name; if arm_bone(n) { much += w.shares[i][h] } }
+        w.sleeve.push(!w.hair[i] && much > 0.75)
+        w.armed.push(!w.hair[i] && much > 0.15)
+        let (core, far) = (w.rest[i], 1.0e9f32)
+        if w.sleeve[i] {
+            for (a, b) in bones {
+                let along = b.sub(a)
+                let q = a.add(along.scale((w.rest[i].sub(a).dot(along) / along.length_sq().max(1.0e-6)).max(0.0).min(1.0)))
+                if q.distance(w.rest[i]) < far { far = q.distance(w.rest[i]); core = q }
+            }
+        }
+        w.core.push(core)
+        w.side.push(math.Vec3.ZERO)
+        // near the armpit a sleeve can't keep far off the coat, no farther than it was sewn; and what is sewn on keeps what it had, or a shoulder would look out of it
+        let off = CLOTH_OFF
+        if w.sleeve[i] { off = sewn_over(w.patches, w.rest[i]).min(SLEEVE).max(0.005) }
+        if w.hold[i] >= 1.0 && !w.hair[i] { off = off.min(sewn_over(w.patches, w.rest[i]).max(0.004)) }
+        w.offs.push(off)
+    }
+    let which: Map<(i64, i64, i64, bool), u64> = Map.new()
+    let crowds: Vec<Vec<u32>> = []
+    for i in 0..w.at.len() {
+        if w.hair[i] { continue }
+        let p = w.rest[i]
+        let k = ((p.x / CLUMP).floor().to_i64(), (p.y / CLUMP).floor().to_i64(), (p.z / CLUMP).floor().to_i64(), w.hold[i] >= 1.0 || w.sleeve[i])
+        let c = match which.lookup(k) { .Some(c) => c, .None => { crowds.push([]); which.insert(k, crowds.len() - 1); crowds.len() - 1 } }
+        crowds[c].push(i.to_u32())
+    }
+    for c in crowds { for i in c { w.crowd.push(i) }; w.crowds.push(w.crowd.len().to_u32()) }
+    let hairs = [l for l in w.links if w.hair[l.a.to_u64()]]
+    let weak = [l for l in w.links if !w.hair[l.a.to_u64()] && l.firm < 1.0]
+    w.links = [l for l in w.links if !w.hair[l.a.to_u64()] && l.firm >= 1.0]
+    w.firm_cloth = w.links.len()
+    for l in weak { w.links.push(l) }
+    w.of_cloth = w.links.len()
+    for l in hairs { w.links.push(l) }
+    w.tied()
+    w
+}
+
+/// Which step of the hair each step goes with: itself, if its lock is one of those that swing.
+priv fn locks(p: model.Part, thin: u64) -> Vec<u32> {
+    let n = p.points.len() / model.POINT / 2
+    let roots: Vec<u64> = [i for i in 0..n if i == 0 || f32_of(p.points, i * 2 * model.POINT + 28) <= 0.0]
+    let long: Vec<u64> = [(if k + 1 < roots.len() { roots[k + 1] } else { n }) - roots[k] for k in 0..roots.len()]
+    let out: Vec<u32> = [i.to_u32() for i in 0..n]
+    for k in 0..roots.len() {
+        if k % thin == 0 { continue }
+        // the one that lies most as it does, and isn't much shorter
+        let (best, least) = (k, 1.0e9f32)
+        let from = roots[k]
+        for q in 0..roots.len() {
+            if q % thin != 0 { continue }
+            let to = roots[q]
+            let short = if long[q] < long[k] { step_of(p, from + long[k] - 1).distance(step_of(p, from + long[q] - 1)) } else { 0.0 }
+            let same = std.num.min(long[q], long[k]) - 1
+            let far = step_of(p, from).distance(step_of(p, to)) + 0.5 * step_of(p, from + same).distance(step_of(p, to + same)) + 1.5 * short
+            if far < least { least = far; best = q }
+        }
+        for i in 0..long[k] { out[from + i] = (roots[best] + std.num.min(i, long[best] - 1)).to_u32() }
+    }
+    out
+}
+
+priv fn step_of(p: model.Part, i: u64) -> math.Vec3 { vec_of(p.points, i * 2 * model.POINT).add(vec_of(p.points, (i * 2 + 1) * model.POINT)).scale(0.5) }
+/// How much thread lies between every spot and the nearest one that is sewn on: Dijkstra, the simple way, over the firm threads.
+priv fn Worn.tied(mut w: Worn) {
+    let n = w.at.len()
+    let far = Vec.filled(n, 1.0e9f32)
+    let from: Vec<u32> = [i.to_u32() for i in 0..n]
+    for i in 0..n { if w.hold[i] >= 1.0 { far[i] = 0.0 } }
+    loop (left: u64 = 200) {
+        let changed = false
+        for l in w.links {
+            if l.firm < 1.0 { continue }
+            let (a, b) = (l.a.to_u64(), l.b.to_u64())
+            if far[a] + l.long < far[b] - 1.0e-6 { far[b] = far[a] + l.long; from[b] = from[a]; changed = true }
+            if far[b] + l.long < far[a] - 1.0e-6 { far[a] = far[b] + l.long; from[a] = from[b]; changed = true }
+        }
+        if !changed || left == 0 { break }
+        continue(left - 1)
+    }
+    for i in 0..n { w.ties.push((from[i], far[i])) }
+}
+
+/// Lets go of all it was doing: next time it hangs as the body has it.
+pub fn Worn.again(mut w: Worn) { w.begun = false }
+
+priv fn Worn.faces(mut w: Worn) {
+    for u in mut w.ups { u = math.Vec3.ZERO }
+    for t in 0..w.corners.len() / 3 {
+        let (a, b, c) = (w.corners[t * 3].to_u64(), w.corners[t * 3 + 1].to_u64(), w.corners[t * 3 + 2].to_u64())
+        let n = w.at[b].sub(w.at[a]).cross(w.at[c].sub(w.at[a]))
+        w.ups[a] = w.ups[a].add(n)
+        w.ups[b] = w.ups[b].add(n)
+        w.ups[c] = w.ups[c].add(n)
+    }
+    for u in mut w.ups { u = u.normalize_or_zero() }
+}
+
+/// world: where the body stands. skin: its bones, as model.stand gives them. a: the scene's air, already ticked for this picture.
+/// runs: how fast he walks where the ground slides away under him and he stays put, as on a treadmill; otherwise nothing. floor: how high the ground is.
+pub fn Worn.step(mut w: Worn, world: math.Mat4, skin: [math.Mat4], a: air.Air, runs: math.Vec3, dt: f32, floor: (f32, f32) -> f32) {
+    let n = w.at.len()
+    if n == 0 { return }
+    let now: Vec<math.Mat4> = [world.mul(m) for m in skin]
+    let fresh = !w.begun
+    let (gone, sum, many, all) = (0.0f32, 0.0f32, 0.0f32, math.Vec3.ZERO)
+    for i in 0..n {
+        let to = math.Vec3.ZERO
+        for h in 0u64..4 { if w.shares[i][h] > 0.0 { to = to.add(now[w.bones[i][h].to_u64()].transform_point3(w.rest[i]).scale(w.shares[i][h])) } }
+        if w.sleeve[i] {
+            let mid = math.Vec3.ZERO
+            for h in 0u64..4 { if w.shares[i][h] > 0.0 { mid = mid.add(now[w.bones[i][h].to_u64()].transform_point3(w.core[i]).scale(w.shares[i][h])) } }
+            w.side[i] = to.sub(mid)
+        }
+        gone = gone.max(to.distance_sq(w.goal[i]))
+        sum += to.distance_sq(w.goal[i])
+        many += 1.0
+        all = all.add(to.sub(w.goal[i]))
+        w.begin[i] = w.goal[i]
+        w.goal[i] = to
+    }
+    // set down somewhere else
+    if gone > 2.25 { fresh = true }
+    let was: Vec<Placed> = w.placed.clone()
+    w.placed = [f.placed(now[f.bone]) for f in w.forms]
+    if fresh {
+        for i in 0..n { w.at[i] = w.goal[i]; w.begin[i] = w.goal[i]; w.speed[i] = math.Vec3.ZERO }
+        was = w.placed.clone()
+        w.begun = true
+    }
+    // whoever runs while a picture takes long goes far in one: all he wears goes along for most of the way, and feels the rest
+    let goes = all.scale(1.0 / many)
+    let far = goes.length()
+    let along = if !fresh && far > RUNS { goes.scale(1.0 - RUNS / far) } else { math.Vec3.ZERO }
+    if along != math.Vec3.ZERO {
+        for i in 0..n { w.at[i] = w.at[i].add(along); w.begin[i] = w.begin[i].add(along) }
+        for k in 0..was.len() { was[k].from = was[k].from.add(along) }
+        for k in 0..w.spread.len() { w.spread[k].at = w.spread[k].at.add(along) }
+    }
+    // another move from one picture to the next: nobody can jump out of his coat, so it jumps along, and is brought out of his skin again
+    let jumps = !fresh && sum / many - far * far > JUMP * JUMP
+    if jumps {
+        for i in 0..n { w.at[i] = w.at[i].add(w.goal[i].sub(w.begin[i])); w.begin[i] = w.goal[i] }
+        was = w.placed.clone()
+    }
+    // which bones each spot can touch before the next step, so that nobody asks the feet about the hair
+    w.near.clear()
+    w.first.clear()
+    let reach: Vec<(math.Vec3, f32)> = []
+    for k in 0..w.forms.len() {
+        let far = w.forms[k].reach + CLOTH_OFF + 0.12
+        reach.push((w.placed[k].from.add(w.placed[k].way.scale(w.forms[k].mid)), far * far))
+    }
+    for i in 0..n {
+        w.first.push(w.near.len().to_u32())
+        // cloth feels the patches of his real skin, and of the tubes only those round the arms
+        if w.hold[i] >= 1.0 || !(w.hair[i] || w.armed[i]) { continue }
+        let p = w.at[i]
+        for k in 0..reach.len() {
+            if reach[k].0.distance_sq(p) < reach[k].1 && (w.hair[i] || w.forms[k].arm) { w.near.push(k.to_u8()) }
+        }
+    }
+    w.first.push(w.near.len().to_u32())
+    w.turn += 1
+    w.skin_near(now, fresh || jumps, fresh || jumps || w.turn % w.looks == 0)
+    if fresh || jumps { w.settled() }
+    if fresh || jumps || (w.turn + w.looks / 2) % w.looks == 0 { w.layers() }
+    let time = dt.max(0.0).min(0.05)
+    if time <= 0.0 { w.faces(); return }
+    let parts = std.num.min((time * 120.0).ceil().max(1.0).to_u64(), std.num.max(w.most, 1))
+    // what doesn't fit is left out: he hangs a little behind the clock, nobody sees that
+    let h = (time / parts.to_f32()).min(1.0 / 50.0)
+    for part in 0..parts {
+        let (t0, t1) = (part.to_f32() / parts.to_f32(), (part.to_f32() + 1.0) / parts.to_f32())
+        let before: Vec<Placed> = [was[k].between(w.placed[k], t0) for k in 0..was.len()]
+        let here: Vec<Placed> = [was[k].between(w.placed[k], t1) for k in 0..was.len()]
+        w.part(before, here, a, runs, part.to_f32() * h, h, t0, t1, floor)
+    }
+    w.faces()
+}
+
+/// Brings the patches of skin to where they are now, and finds those each spot of cloth can touch. Hair keeps to the rough body: it has thousands of spots.
+priv fn Worn.skin_near(mut w: Worn, now: [math.Mat4], fresh: bool, looks: bool) {
+    let n = w.at.len()
+    for k in 0..w.patches.len() {
+        let (at, up) = w.patches[k].spread(now)
+        let s = w.spread[k]
+        w.spread[k] = if fresh { Spread { at, up, was: at, was_up: up } } else { Spread { at, up, was: s.at, was_up: s.up } }
+        w.here[k].at = at
+        w.here[k].up = up
+    }
+    if !looks && w.begins.len() == n { return }
+    // clump by clump: how far each reaches round its middle
+    let round: Vec<(math.Vec3, f32)> = []
+    for c in 0..w.clumps.len() - 1 {
+        let (from, to) = (w.clumps[c].to_u64(), w.clumps[c + 1].to_u64())
+        let mid = math.Vec3.ZERO
+        for k in from..to { mid = mid.add(w.here[k].at) }
+        mid = mid.scale(1.0 / (to - from).to_f32())
+        let far = 0.0f32
+        for k in from..to { far = far.max(w.here[k].at.distance_sq(mid)) }
+        round.push((mid, far.sqrt()))
+    }
+    if w.begins.len() != n { w.begins = Vec.filled(n, 0u32); w.ends = Vec.filled(n, 0u32); w.calm = Vec.filled(n, false) }
+    w.felt.clear()
+    let some: Vec<u32> = []
+    for c in 0..w.crowds.len() - 1 {
+        let (from, to) = (w.crowds[c].to_u64(), w.crowds[c + 1].to_u64())
+        let mid = math.Vec3.ZERO
+        for e in from..to { mid = mid.add(w.at[w.crowd[e].to_u64()]) }
+        mid = mid.scale(1.0 / (to - from).to_f32())
+        let wide = 0.0f32
+        for e in from..to { wide = wide.max(w.at[w.crowd[e].to_u64()].distance_sq(mid)) }
+        wide = wide.sqrt()
+        some.clear()
+        let first = w.crowd[from].to_u64()
+        let bare = w.hold[first] >= 1.0 || w.sleeve[first]
+        if wide.is_finite() {
+            for k in 0..round.len() {
+                let far = round[k].1 + wide + 0.16
+                if round[k].0.distance_sq(mid) > far * far { continue }
+                for q in w.clumps[k].to_u64()..w.clumps[k + 1].to_u64() {
+                    if !(bare && w.patches[q].thing) && w.here[q].close(mid.sub(w.here[q].at), wide) { some.push(q.to_u32()) }
+                }
+            }
+        }
+        for e in from..to {
+            let i = w.crowd[e].to_u64()
+            let p = w.at[i]
+            w.begins[i] = w.felt.len().to_u32()
+            for q in some { let h: view Here = w.here[q.to_u64()]; if h.close(p.sub(h.at), 0.0) { w.felt.push(q) } }
+            w.ends[i] = w.felt.len().to_u32()
+        }
+    }
+}
+
+/// Dresses him: where the bones alone would put the cloth, a bent hip looks out of it. So the cloth is brought out of his skin and evened, before anything moves.
+priv fn Worn.settled(mut w: Worn) {
+    for _ in 0..w.evens {
+        w.pulled(0, w.of_cloth)
+        for i in 0..w.at.len() {
+            if w.hold[i] >= 1.0 || w.hair[i] { continue }
+            if over_skin(w.spread, w.here, w.felt[w.begins[i].to_u64()..w.ends[i].to_u64()], 1.0, 0.0, w.at[i], w.at[i], w.offs[i]) is .Inside(to, _, _) { w.at[i] = to }
+        }
+    }
+}
+
+/// Finds the layers that lie on each other: spots within a mesh and a half that weren't as near in the pose of rest.
+priv fn Worn.layers(mut w: Worn) {
+    w.pairs.clear()
+    let wide = 0.07f32
+    // boxes as wide as that, numbered by a hash; in each the spots hang one behind the other
+    let last = Vec.filled(BOXES, NOBODY)
+    let before = Vec.filled(w.at.len(), NOBODY)
+    // all the boxes round one: how much farther on their numbers are
+    let round: Vec<u64> = [box_of(k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1) for k in 0i64..27]
+    for i in 0..w.at.len() {
+        let p = w.at[i]
+        if w.hair[i] || !(p.x + p.y + p.z).is_finite() { continue }
+        let (x, y, z) = ((p.x / wide).floor().to_i64(), (p.y / wide).floor().to_i64(), (p.z / wide).floor().to_i64())
+        let own = box_of(x, y, z)
+        // for the spots that came before: so each pair is found once
+        for more in round {
+            let j = last[(own + more) & (BOXES - 1)]
+            while j != NOBODY {
+                let q = j.to_u64()
+                if (w.hold[i] < 1.0 || w.hold[q] < 1.0) && p.distance_sq(w.at[q]) < wide * wide && w.rest[i].distance_sq(w.rest[q]) > 0.0025 { w.pairs.push((j, i.to_u32(), LAYERS)) }
+                j = before[q]
+            }
+        }
+        before[i] = last[own]
+        last[own] = i.to_u32()
+    }
+}
+priv const BOXES: u64 = 4096
+priv const NOBODY: u32 = 0xFFFFFFFF
+priv fn box_of(x: i64, y: i64, z: i64) -> u64 { ((x * 73 + y * 1031 + z * 2707) & 4095).to_u64() }
+priv fn Worn.apart(mut w: Worn) {
+    for (a, b, least) in w.pairs {
+        let (i, j) = (a.to_u64(), b.to_u64())
+        let d = w.at[j].sub(w.at[i])
+        let far = d.length()
+        if far >= least || far < 1.0e-6 { continue }
+        let (fi, fj) = (w.hold[i] < 1.0, w.hold[j] < 1.0)
+        let by = d.scale((least / far - 1.0) * (if fi && fj { 0.5f32 } else { 1.0 }))
+        if fi { w.at[i] = w.at[i].sub(by) }
+        if fj { w.at[j] = w.at[j].add(by) }
+    }
+}
+
+/// Gives the threads of this stretch of the list their length back.
+priv fn Worn.pulled(mut w: Worn, from: u64, to: u64) {
+    for l in w.links[from..to] {
+        let (a, b) = (l.a.to_u64(), l.b.to_u64())
+        let (p, q) = (w.at[a], w.at[b])
+        let d = q.sub(p)
+        let long = d.length_sq()
+        // weak threads only push: they keep it from creasing, not from hanging
+        if long < 1.0e-12 || l.firm < 1.0 && long > l.long * l.long { continue }
+        let much = 1.0 - l.long / long.sqrt()
+        w.at[a] = p.add(d.scale(much * l.go_a))
+        w.at[b] = q.sub(d.scale(much * l.go_b))
+    }
+}
+
+priv fn Worn.part(mut w: Worn, before: Vec<Placed>, here: Vec<Placed>, a: air.Air, runs: math.Vec3, later: f32, h: f32, t0: f32, t: f32, floor: (f32, f32) -> f32) {
+    let n = w.at.len()
+    let from = w.at.clone()
+    w.faces()
+    let slow = std.f32.exp(-w.damp * h)
+    for k in 0..w.spread.len() { w.here[k].at = mix(w.spread[k].was, w.spread[k].at, t); w.here[k].up = w.spread[k].up }
+    w.lain.clear()
+    for _ in 0..n { w.lain.push((math.Vec3.ZERO, math.Vec3.ZERO)) }
+    for i in 0..n {
+        w.calm[i] = w.hair[i] || w.begins[i] == w.ends[i]
+        let goal = mix(w.begin[i], w.goal[i], t)
+        if w.hold[i] >= 1.0 {
+            w.at[i] = goal
+            if w.hair[i] { continue }
+            if over_skin(w.spread, w.here, w.felt[w.begins[i].to_u64()..w.ends[i].to_u64()], t0, t - t0, goal, goal, w.offs[i]) is .Inside(to, _, _) { w.at[i] = to }
+            continue
+        }
+        let v = w.speed[i].scale(slow)
+        let rel = a.soon(from[i], later).sub(runs).sub(v)
+        if w.hair[i] {
+            let k = 5.0 * h
+            v = v.add(rel.scale(k / (1.0 + k))).add(math.Vec3.new(0.0, -PULL * w.hangs * h, 0.0))
+        } else {
+            // the air only pushes on the face of the cloth, and never makes it faster than itself
+            let u = w.ups[i]
+            let along = rel.dot(u)
+            let k = 0.6 * rel.length() / w.heavy * h
+            v = v.add(u.scale(along * k / (1.0 + k))).add(rel.scale(0.25 * h)).add(math.Vec3.new(0.0, -PULL * h, 0.0))
+        }
+        let to = from[i].add(v.scale(h))
+        // held a little: drawn back to where the body has it
+        if w.hold[i] > 0.0 { to = mix(to, goal, 1.0 - std.f32.pow(1.0 - w.hold[i], h * 120.0)) }
+        w.at[i] = to
+    }
+    for pass in 0..w.passes {
+        w.pulled(0, w.firm_cloth)
+        if pass % 3 == 0 { w.pulled(w.firm_cloth, w.of_cloth) }
+        if pass + HAIR_PASSES >= w.passes { w.pulled(w.of_cloth, w.links.len()) }
+        // against skin, ground and itself half way and at the end
+        if (w.passes - 1 - pass) % 3 != 0 { continue }
+        if pass + 1 < w.passes || w.passes < 4 { w.apart() }
+        for i in 0..n {
+            if w.hold[i] >= 1.0 { continue }
+            let (root, long) = w.ties[i]
+            if long < 1.0e8 {
+                let d = w.at[i].sub(w.at[root.to_u64()])
+                let far = d.length()
+                if far > long * 1.02 { w.at[i] = w.at[root.to_u64()].add(d.scale(long * 1.02 / far)) }
+                if w.leash > 0.0 && !w.hair[i] {
+                    let goal = mix(w.begin[i], w.goal[i], t)
+                    let off = w.at[i].sub(goal)
+                    let most = 0.02 + w.leash * long
+                    if off.length_sq() > most * most { w.at[i] = goal.add(off.scale(most / off.length())) }
+                }
+            }
+            for e in w.first[i].to_u64()..w.first[i + 1].to_u64() {
+                let k = w.near[e].to_u64()
+                let f: view Form = w.forms[k]
+                let mid = here[k].from.add(here[k].way.scale(f.mid))
+                let off = if w.hair[i] { OFF } else { CLOTH_OFF }
+                if mid.distance_sq(w.at[i]) > (f.reach + off + 0.05) * (f.reach + off + 0.05) { continue }
+                let .Some((to, skin, out)) = f.meets(here[k], before[k], w.at[i], from[i], off) else { continue }
+                // the skin takes it along
+                let rubs = to.sub(from[i]).sub(to.sub(skin))
+                let slides = rubs.sub(out.scale(rubs.dot(out)))
+                w.at[i] = to.sub(slides.scale(w.sticks))
+            }
+            // a narrow sleeve can turn round the arm a little, but no spot of it gets through to the other side
+            if w.sleeve[i] {
+                let side = w.side[i]
+                let wide = side.length()
+                if wide < NARROW {
+                    let u = side.scale(1.0 / wide.max(1.0e-5))
+                    let past = w.at[i].sub(mix(w.begin[i], w.goal[i], t)).add(side).dot(u) - wide * 0.3
+                    if past < 0.0 { w.at[i] = w.at[i].sub(u.scale(past)) }
+                }
+            }
+            if !w.calm[i] {
+                match over_skin(w.spread, w.here, w.felt[w.begins[i].to_u64()..w.ends[i].to_u64()], t0, t - t0, w.at[i], from[i], w.offs[i]) {
+                    .Far => { w.calm[i] = true },
+                    .Outside => {},
+                    .Inside(to, skin, out) => {
+                        let rubs = to.sub(from[i]).sub(to.sub(skin))
+                        let slides = rubs.sub(out.scale(rubs.dot(out)))
+                        w.at[i] = to.sub(slides.scale(w.sticks))
+                        w.lain[i] = (out, to.sub(skin).scale(1.0 / h))
+                    },
+                }
+            }
+            let low = floor(w.at[i].x, w.at[i].z) + 0.008
+            if w.at[i].y < low {
+                w.at[i] = math.Vec3.new(w.at[i].x + (from[i].x - w.at[i].x) * 0.4, low, w.at[i].z + (from[i].z - w.at[i].z) * 0.4)
+            }
+        }
+    }
+    for i in 0..n {
+        let v = w.at[i].sub(from[i]).scale(1.0 / h)
+        // being brought out of the skin is no throw: it leaves no faster than the skin itself moves, and a little
+        let (out, goes) = w.lain[i]
+        let off = v.sub(goes).dot(out)
+        if off > 0.3 { v = v.sub(out.scale(off - 0.3)) }
+        let fast = v.length()
+        w.speed[i] = if fast > 25.0 { v.scale(25.0 / fast) } else { v }
+    }
+}
+
+/// Which share of the narrow sleeves is on the wrong side of the arm.
+pub fn Worn.turned(w: Worn) -> f32 {
+    let (many, all) = (0.0f32, 0.0f32)
+    for i in 0..w.at.len() {
+        if !w.sleeve[i] || w.hold[i] >= 1.0 || w.side[i].length() > NARROW { continue }
+        all += 1.0
+        if w.at[i].sub(w.goal[i]).add(w.side[i]).dot(w.side[i]) < 0.0 { many += 1.0 }
+    }
+    many / all.max(1.0)
+}
+
+/// How much the firm threads are out of their length at worst, as a share, and on average.
+pub fn Worn.strain(w: Worn) -> (f32, f32) {
+    let (worst, sum, count) = (0.0f32, 0.0f32, 0.0f32)
+    for l in w.links {
+        if l.firm < 1.0 { continue }
+        let s = (w.at[l.a.to_u64()].distance(w.at[l.b.to_u64()]) / l.long.max(1.0e-5) - 1.0).abs()
+        worst = worst.max(s)
+        sum += s
+        count += 1.0
+    }
+    (worst, sum / count.max(1.0))
+}
+/// For `bunched`: with each free spot some that were sewn a hand's length away from it, and how far exactly.
+pub fn Worn.spans(w: Worn) -> Vec<(u32, u32, f32)> {
+    let out: Vec<(u32, u32, f32)> = []
+    for i in 0..w.at.len() {
+        if w.hair[i] || w.sleeve[i] || w.hold[i] > 0.0 { continue }
+        for j in 0..w.at.len() {
+            if w.hair[j] || w.sleeve[j] { continue }
+            let far = w.rest[i].distance(w.rest[j])
+            if far > 0.18 && far < 0.26 { out.push((i.to_u32(), j.to_u32(), far)) }
+        }
+    }
+    out
+}
+
+/// How much of the cloth has gathered in a heap, 0 to 1: spots round which it has drawn together to little more than half, a hand's length to all sides.
+/// A tail that flies up in a run stays as wide as it was, so that is none.
+pub fn Worn.bunched(w: Worn, spans: Vec<(u32, u32, f32)>) -> f32 {
+    let (many, all, k) = (0.0f32, 0.0f32, 0u64)
+    while k < spans.len() {
+        let i = spans[k].0
+        let (sum, n) = (0.0f32, 0.0f32)
+        while k < spans.len() && spans[k].0 == i {
+            sum += w.at[i.to_u64()].distance(w.at[spans[k].1.to_u64()]) / spans[k].2
+            n += 1.0
+            k += 1
+        }
+        all += 1.0
+        if sum / n < 0.6 { many += 1.0 }
+    }
+    many / all.max(1.0)
+}
+/// How deep the deepest free spot is under the skin, metres, and how many are more than 5 mm under it.
+pub fn Worn.sunk(w: Worn) -> (f32, u64) {
+    let (deep, many) = (0.0f32, 0u64)
+    for i in 0..w.at.len() {
+        if w.hold[i] >= 1.0 { continue }
+        let most = 0.0f32
+        for k in 0..w.forms.len() { if w.forms[k].meets(w.placed[k], w.placed[k], w.at[i], w.at[i], 0.0) is .Some((to, _, _)) { most = most.max(to.distance(w.at[i])) } }
+        deep = deep.max(most)
+        if most > 0.005 { many += 1 }
+    }
+    (deep, many)
+}
+
+/// Part k of the model's `worn`, as it hangs now, seen from `origin`.
+pub fn Worn.points(w: Worn, k: u64, origin: math.Vec3, skin: [math.Mat4], world: math.Mat4, mut out: Vec<u8>) {
+    let p: view Piece = w.pieces[k]
+    out = p.base.clone()
+    let (held, bone) = (255u8, math.Mat4.IDENTITY)
+    for i in 0..p.rides.len() {
+        let r = p.rides[i]
+        let s = r.spot.to_u64()
+        let (at, up) = (w.at[s], w.ups[s])
+        if p.hair {
+            // the ribbon keeps the side it had, square to the way it runs now
+            let first = s == 0 || !w.hair[s - 1] || w.ties[s - 1].0 != w.ties[s].0
+            let last = s + 1 >= w.at.len() || !w.hair[s + 1] || w.ties[s + 1].0 != w.ties[s].0
+            let run = (if last { at } else { w.at[s + 1] }).sub(if first { at } else { w.at[s - 1] }).normalize_or_zero()
+            if w.bones[s][0] != held { held = w.bones[s][0]; bone = world.mul(skin[held.to_u64()]) }
+            let side = bone.transform_vector3(r.side)
+            let wide = side.length()
+            side = side.sub(run.scale(side.dot(run))).normalize_or_zero()
+            at = at.add(side.scale(wide))
+            up = bone.transform_vector3(vec_of(p.base, i * model.POINT + 12)).normalize_or_zero()
+        } else if r.out != 0.0 {
+            at = at.add(up.scale(r.out))
+            up = up.neg()
+        }
+        let o = i * model.POINT
+        let q = at.sub(origin)
+        for (k, v) in [(0u64, q.x), (4, q.y), (8, q.z), (12, up.x), (16, up.y), (20, up.z)] { out.put_u32_le(o + k, v.to_bits()) }
+    }
+}
+/// For each drawn point of part k, the spot it rides on.
+pub fn Worn.spots(w: Worn, k: u64) -> Vec<u32> { [r.spot for r in w.pieces[k].rides] }
+/// Dressed for a game, where a hundred other things want the same moment: one step for each picture, and every fourth lock of the hair by itself. The old wizard: 1.2 ms a picture instead of 5.0, natively in the cloud, with threads 9 to 12 % out of their length instead of 3 to 4.
+pub fn Worn.game(m: model.Model) -> Worn {
+    let w = Worn.of(m, 4)
+    w.most = 1
+    w.passes = 3
+    w.evens = 8
+    w.looks = 4
+    w
+}
+/// How much there is of it, in words.
+pub fn Worn.size(w: Worn) -> str {
+    let (hair, held) = (0u64, 0u64)
+    for i in 0..w.at.len() { if w.hair[i] { hair += 1 } else if w.hold[i] >= 1.0 { held += 1 } }
+    "${w.at.len() - hair} spots of cloth, $held of them sewn on, $hair of hair; ${w.firm_cloth} firm threads, ${w.of_cloth - w.firm_cloth} weak ones, ${w.links.len() - w.of_cloth} of hair; ${w.patches.len()} patches of skin, ${w.felt.len()} times near cloth, ${w.pairs.len()} pairs of layers"
+}

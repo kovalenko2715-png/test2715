@@ -1,0 +1,26 @@
+/// A machine as a sheet without a view from above leaves it: flat arms, one foot with a spike for a toe and one without.
+namespace close
+
+test "both arms become as deep as high, both feet as long as the profile, and the outlines stay" {
+    let at: Vec<math.Vec3> = []
+    for g in [-1.0f32, 1.0] {
+        cloud(mut at, v(g * 0.3, 2.0, -0.05), v(g * 1.2, 2.3, 0.05))
+        cloud(mut at, v(g * 0.1, 0.0, -0.1), v(g * 0.4, 1.0, 0.1))
+    }
+    cloud(mut at, v(0.2, 0.0, -0.2), v(0.3, 0.1, 0.5))
+    let now = evened(at, Even { arms: 0.5, legs: 1.0, feet: 0.2 })
+    assert now.len() == at.len()
+    for g in [-1.0f32, 1.0] {
+        let (arm, toe, side) = (Span {}, Span {}, Span {})
+        for i in 0..now.len() {
+            let p = now[i]
+            // seen from the front nothing has moved
+            assert p.x == at[i].x && p.y == at[i].y
+            if p.x * g > 0.6 { arm = arm.with(p.z) }
+            if p.x * g > 0.0 && p.y < 0.05 { toe = toe.with(p.z); if p.x * g > 0.34 && p.x * g < 0.38 { side = side.with(p.z) } }
+        }
+        assert (arm.long() - 0.3).abs() < 0.02
+        assert (toe.high - 0.5).abs() < 0.03 && (toe.low + 0.2).abs() < 0.03
+        assert side.high > 0.35
+    }
+}

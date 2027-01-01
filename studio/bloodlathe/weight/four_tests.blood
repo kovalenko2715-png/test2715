@@ -1,0 +1,99 @@
+/// A free animal without its bones, given them back: every joint has to come out where the people who made it put it.
+namespace weight
+
+priv fn farthest_off(rig: model.Model) -> f64 fails { Unknown } {
+    let back = skin(rig, 0).four(eyes_of(rig))?.tall
+    let (m, _notes) = stood_four(rig.clone(), rig, back, Dress {})?
+    let (here, there) = (joints(m), joints(rig))
+    let worst: f64 = 0.0
+    for joint in ["FrontUpperLeg.L", "FrontLowerLeg.R", "BackUpperLeg.L", "BackLowerLeg.R", "Head", "Neck1"] {
+        let i = known(rig, joint)?
+        worst = worst.max(here[i].sub(there[i]).long() / back)
+    }
+    assert m.moves.len() == rig.moves.len() && m.bones.len() == rig.bones.len()
+    worst
+}
+
+test "a wolf gets its own joints back, and bites" {
+    provide { std.sys.Host } {
+        let wolf = model.read(std.sys.Fs.read("library/parts/animals/wolf/wolf.glb")?)?
+        assert farthest_off(wolf)? < 0.05
+        assert head_first(wolf, 100.0).parts[0].does[0] == "bite"
+    }
+}
+test "a stag gets its own joints back" { provide { std.sys.Host } { assert farthest_off(model.read(std.sys.Fs.read("library/parts/animals/stag/stag.glb")?)?)? < 0.05 } }
+test "the dinosaurs get their own joints back, on four legs and on two" {
+    provide { std.sys.Host } {
+        for name in ["triceratops", "stegosaurus", "apatosaurus", "trex", "velociraptor", "parasaurolophus"] {
+            let m = model.read(std.sys.Fs.read("library/parts/animals/$name/$name.glb")?)?
+            let two = name == "trex" || name == "velociraptor" || name == "parasaurolophus"
+            let was = joints(m)
+            let chest: f64 = if two { 0.34 } else { 0.0 }
+            let back = skin(m, 0).stands_on(eyes_of(m), chest)?.tall
+            let (new, notes) = stood_four(m.clone(), m, back, Dress {})?
+            let is = joints(new)
+            for joint in ["FrontUpperLeg.L", "FrontLowerLeg.R", "IKFrontLeg.L", "BackUpperLeg.L", "BackLowerLeg.R", "IKBackLeg.R", "Head", "Neck1", "Tail3"] {
+                let i = known(m, joint)?
+                let off = is[i].sub(was[i]).long() / back
+                // a tail is shared out evenly, an arm is found by its finger tips
+                if off > (if joint == "Tail3" { 0.2 } else if two && joint.contains("Front") { 0.08 } else { 0.05 }) { std.sys.Stdio.eprintln("$name $joint ${(off * 1000.0).round() / 10.0} % off"); assert false }
+            }
+            for note in notes { assert !note.contains("tail") && !note.contains("arm") }
+            // those on four legs find their feet on any ground
+            assert (moves.fours(new) is .Some(_)) == !two
+        }
+    }
+}
+test "a fish gets its own joints back" {
+    provide { std.sys.Host } {
+        for name in ["dolphin", "fish-finned", "fish-slim", "fish-striped", "shark", "whale"] {
+            let m = model.read(std.sys.Fs.read("library/parts/fish/$name/$name.glb")?)?
+            let long = skin(m, 0).swimmer().long()
+            let (new, _notes) = stood_fish(m.clone(), m, long, Dress {})?
+            let (was, is) = (joints(m), joints(new))
+            assert new.moves.len() == 1 && new.bones.len() == m.bones.len()
+            // it may lie elsewhere along itself: all of it by the same
+            let by = is[1].sub(was[1])
+            for i in 1..m.bones.len() {
+                let off = is[i].sub(was[i]).sub(by).long() / long
+                if off > 0.04 { std.sys.Stdio.eprintln("$name ${m.bones[i].name} ${off * 100.0} % off"); assert false }
+            }
+        }
+    }
+}
+test "horns move with the head, and no leg is taken for one" {
+    provide { std.sys.Host } {
+        for name in ["triceratops", "bull", "wolf", "trex"] {
+            let m = model.read(std.sys.Fs.read("library/parts/animals/$name/$name.glb")?)?
+            let net = skin(m, 0)
+            let f = net.stands_on(eyes_of(m), if name == "trex" { 0.34 } else { 0.0 })?
+            let head = joints(m)[known(m, "Head")?]
+            let horn = net.horns(f.neck, f.neck.nearest(head), f.tall)
+            let floor = FAR
+            for p in net.at { floor = floor.min(p.y) }
+            let (tips, low) = ([0.0f64, 0.0], 0.0f64)
+            for i in 0..horn.len() {
+                let p = net.at[i]
+                if p.y < floor + f.tall * 0.4 { low = low.max(horn[i]) }
+                if p.x > 0.0 { tips[1] = tips[1].max(horn[i]) } else { tips[0] = tips[0].max(horn[i]) }
+            }
+            assert(low == 0.0)
+            if name == "triceratops" { assert(tips[0] > 0.99); assert(tips[1] > 0.99) }
+        }
+    }
+}
+test "a mane behind an ear goes with the neck, the ear itself doesn't" {
+    provide { std.sys.Host } {
+        let rig = model.read(std.sys.Fs.read("library/parts/animals/wolf/wolf.glb")?)?
+        let (ear, neck, back) = (known(rig, "Ear1.L")?, known(rig, "Neck2")?, known(rig, "Neck1")?)
+        let rods = [Rod { bone: ear, from: sinew.v(0.1, 1.3, 0.0), to: sinew.v(0.1, 1.4, 0.0) }, Rod { bone: neck, from: sinew.v(0.0, 1.0, -0.2), to: sinew.v(0.0, 1.0, 0.0) }, Rod { bone: back, from: sinew.v(0.0, 1.0, -0.6), to: sinew.v(0.0, 1.0, -0.2) }].to_vec()
+        // a spot of the ear, and one of the mane
+        let net = Skin.new([sinew.v(0.12, 1.36, 0.0), sinew.v(0.05, 1.3, -0.4), sinew.v(0.0, 1.3, -0.4)], [0, 1, 2], [0, 1, 2], 0)
+        let shares = Shares { bone: [ear, neck, back, 0, ear, neck, back, 0, ear, neck, back, 0], much: [0.9, 0.1, 0.0, 0.0, 0.9, 0.1, 0.0, 0.0, 0.9, 0.1, 0.0, 0.0] }
+        shares.unmane(net, rods, rig)
+        assert(shares.much[0] == 0.9)
+        assert(shares.much[4] < 0.001)
+        assert(shares.much[6] > shares.much[5])
+        assert((shares.much[4] + shares.much[5] + shares.much[6] + shares.much[7] - 1.0).abs() < 0.000001)
+    }
+}

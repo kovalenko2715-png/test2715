@@ -1,0 +1,63 @@
+/// Boxes: packs, chests, armour plates.
+namespace loose
+
+/// A box with rounded edges, all its triangles alike: long splinters could not be thinned out later. half: from the middle to each side.
+pub fn crate(mid: math.Vec3, half: math.Vec3, bevel: f32, fine: f32) -> Piece {
+    let at: Vec<math.Vec3> = []
+    let tri: Vec<u32> = []
+    let many = [(half.x * 2.0 / fine).to_u64(), (half.y * 2.0 / fine).to_u64(), (half.z * 2.0 / fine).to_u64()]
+    let size = [half.x, half.y, half.z]
+    let known: std.Map<u64, u32> = std.Map.new()
+    for way in 0..3u64 {
+        let (u, v) = ((way + 1) % 3, (way + 2) % 3)
+        for far in 0..2u64 {
+            let here: Vec<u32> = []
+            for i in 0..many[u] + 1 {
+                for j in 0..many[v] + 1 {
+                    let c = [0u64, 0, 0]
+                    c[way] = far * many[way]
+                    c[u] = i
+                    c[v] = j
+                    // two sides share the points of their edge
+                    let key = (c[0] << 40) | (c[1] << 20) | c[2]
+                    let n = known.get(key) ?? at.len().to_u32()
+                    if n.to_u64() == at.len() {
+                        known.insert(key, n)
+                        let q = [0.0f32, 0.0, 0.0]
+                        for e in 0..3u64 { q[e] = size[e] * (c[e].to_f32() * 2.0 / many[e].to_f32() - 1.0) }
+                        let p = v3(q[0], q[1], q[2])
+                        let core = v3(std.f32.clamp(p.x, bevel - half.x, half.x - bevel), std.f32.clamp(p.y, bevel - half.y, half.y - bevel), std.f32.clamp(p.z, bevel - half.z, half.z - bevel))
+                        at.push(mid.add(core).add(p.sub(core).normalize_or_zero().scale(bevel)))
+                    }
+                    here.push(n)
+                }
+            }
+            let w = many[v] + 1
+            for i in 0..many[u] {
+                for j in 0..many[v] {
+                    let k = i * w + j
+                    let (a, b, c, d) = (here[k], here[k + w], here[k + w + 1], here[k + 1])
+                    for n in (if far == 1 { [a, b, c, a, c, d] } else { [a, c, b, a, d, c] }) { tri.push(n) }
+                }
+            }
+        }
+    }
+    let tint: Vec<math.Vec3> = Vec.filled(at.len(), v3(0.05, 0.055, 0.065))
+    Piece { name: "box", at: move at, tint: move tint, tri: move tri, rough: 0.55, made_of: "metal" }
+}
+
+/// A painted box from the file, turned about its middle.
+pub fn boxed(p: Told, b: Brush) -> Piece {
+    let half = three(p.size).scale(0.5)
+    let least = half.x.min(half.y).min(half.z)
+    let c = crate(math.Vec3.ZERO, half, p.bevel.min(least * 0.95), (half.x.max(half.y).max(half.z) * 2.0 / 330.0).max(0.001))
+    let turn = math.Quat.from_axis_angle(math.Vec3.X, p.turn * std.f32.PI / 180.0)
+    for i in 0..c.at.len() {
+        let q = c.at[i]
+        // the same picture on all four sides, upright; the top and the bottom go on from its edge
+        let x = if q.z.abs() > half.z - p.bevel { q.x / half.x } else { q.z / half.z }
+        c.tint[i] = b.at((0.5 - 0.5 * q.y / half.y).max(0.0).min(1.0), (0.5 + 0.5 * x).max(0.0).min(1.0) / b.how.round.max(0.0001))
+        c.at[i] = three(p.at).add(turn.mul_vec3(q))
+    }
+    p.made(move c.at, move c.tint, move c.tri)
+}

@@ -1,0 +1,73 @@
+/// A blow that knocks him over with everything on, by the same falls as in a game (engine/play/moves): cloth under him, over his head, and on the ground.
+namespace wear
+
+priv const FROM: [(str, f32, f32); 4] = [("a blow from behind", 0.0, 1.0), ("a blow from its right", 1.0, 0.0), ("a blow from the front", 0.0, -1.0), ("a blow from its left", -1.0, 0.0)]
+
+/// He stands half a second, gets a blow and falls, until he has stood again for a second: his bones in the world, and those of his skin, picture by picture at 60 a second.
+priv const STANDS: u64 = 30
+priv fn thrown(m: model.Model, human: [u8], which: u64) -> Vec<(Vec<math.Mat4>, Vec<math.Mat4>)> fails { moves.Bad } {
+    let book = moves.library(human, m)?
+    let stands = moves.idle(m, book)?
+    let f = moves.Frame.of(m, moves.Names {})?
+    let hide = moves.Hide.of(m, f)
+    let size = f.leg / 0.9
+    let way = v3(FROM[which].1, 0.0, FROM[which].2)
+    let walker = moves.Walker.new(f, moves.Manner {})
+    let fall = moves.Fall { stiff: 0.5, hide: .Some(hide) }
+    let out: Vec<(Vec<math.Mat4>, Vec<math.Mat4>)> = []
+    let still = 0u64
+    for i in 0u64..660 {
+        if i == STANDS { fall.blow(mut walker, way.scale(-0.35 * size).add(v3(0.0, 1.5 * size, 0.0)), way.scale(4.0 * size.sqrt())) }
+        if i > STANDS { if !fall.busy() { still += 1 } else { fall.step(mut walker, 1.0 / 60.0) { _, _ => 0.0 } }; if still > 60 { break } }
+        let now: Vec<model.Stand> = [b.rest for b in m.bones]
+        stands.pose(i.to_f32() / 60.0, mut now)
+        if i > STANDS && still == 0 { let _ = fall.pose(mut walker, book, mut now) }
+        let (at, skin): (Vec<math.Mat4>, Vec<math.Mat4>) = ([], [])
+        m.stand(now, mut at, mut skin)
+        let world = walker.world()
+        out.push(([world.mul(b) for b in at], [world.mul(b) for b in skin]))
+    }
+    out
+}
+
+/// Knocks him over from four sides. In a fall cloth may be caught between him and the ground, so more of it may lie under his skin than in a walk; but when he has stood again for a second it has to hang
+/// as before, or nearly: that is one moment and not the mean of a move, so twice as much of it may be under his skin or bunched up.
+priv const CAUGHT: f32 = 0.03
+fn falls(m: model.Model, human: [u8], mut w: cloth.Worn, spans: Vec<(u32, u32, f32)>) -> (str, bool) fails { moves.Bad } {
+    let (out, good) = ("", true)
+    for which in 0u64..4 {
+        let whose = Vec.filled(m.bones.len() + m.parts.len(), 0u64)
+        let (under, looks, worst, when, last, stretch, heap) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32)
+        let (turned, most) = (0.0f32, 0.0f32)
+        let all = thrown(m, human, which)?
+        w.again()
+        for i in 0..all.len() {
+            w.step(math.Mat4.IDENTITY, all[i].1, air.Air {}, math.Vec3.ZERO, 1.0 / 60.0) { _, _ => 0.0 }
+            if i < STANDS || (all.len() - 1 - i) % 6 != 0 { continue }
+            let (share, _) = through(w, flesh(m, all[i].0, all[i].1), m.bones.len(), mut whose)
+            under += share
+            looks += 1.0
+            last = share
+            heap = w.bunched(spans)
+            turned = w.turned()
+            most = most.max(turned)
+            if share > worst { worst = share; when = (i - STANDS).to_f32() / 60.0 }
+            stretch = stretch.max(w.strain().1)
+        }
+        let end = (all.len() - STANDS).to_f32() / 60.0
+        let mean = under / looks.max(1.0)
+        let bad = !stretch.is_finite() || stretch > 0.25 || mean > CAUGHT || last > UNDER * 2.0 || heap > BUNCHED * 2.0 || turned > TURNED
+        if bad { good = false }
+        out.push("${FROM[which].0}: ${(mean * 1000.0).round() / 10.0} % of it under his skin, at worst ${(worst * 1000.0).round() / 10.0} % after ${(when * 10.0).round() / 10.0} s (${most_of(m, whose)}); a second after he stands again, after ${(end * 10.0).round() / 10.0} s in all, ${(last * 1000.0).round() / 10.0} % and ${(heap * 1000.0).round() / 10.0} % bunched up, ${(turned * 1000.0).round() / 10.0} % of the sleeves on the wrong side of the arm (at worst ${(most * 1000.0).round() / 10.0} %); threads at worst ${(stretch * 1000.0).round() / 10.0} % out of length${if bad { "   NOT GOOD" } else { "" }}\n")
+    }
+    (move out, good)
+}
+
+/// Him so many seconds after a blow, as a plain model to look at. which: 0 from behind, 1 from his right, 2 from the front, 3 from his left.
+pub fn struck(m: model.Model, human: [u8], which: u64, seconds: f32) -> model.Model fails { moves.Bad } {
+    let w = cloth.Worn.of(m)
+    let all = thrown(m, human, which % 4)?
+    let last = std.num.min((seconds * 60.0).round().to_u64() + STANDS, all.len() - 1)
+    for i in 0..last + 1 { w.step(math.Mat4.IDENTITY, all[i].1, air.Air {}, math.Vec3.ZERO, 1.0 / 60.0) { _, _ => 0.0 } }
+    drawn(m, w, all[last].0, all[last].1)
+}

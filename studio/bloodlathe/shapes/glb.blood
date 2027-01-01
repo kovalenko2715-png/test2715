@@ -1,0 +1,206 @@
+/// Writes .glb, the common format for 3D models: a short text that says what is where, then the bare numbers.
+namespace shapes
+
+/// made_of: fur, skin, leather, cloth, metal, bone, claw ... stands in the material's extras, for whatever hits it later. Empty: not said.
+pub struct Part { pub name: str, pub model: Model, pub both_sides: bool = false, pub made_of: str = "" }
+
+/// A piece that is not baked: coloured by its points, or by one picture of its own.
+pub struct Extra {
+    pub name: str
+    pub at: Vec<math.Vec3>
+    pub face: Vec<math.Vec3>
+    pub uv: Vec<math.Vec2>
+    pub tint: Vec<math.Vec3>
+    pub tri: Vec<u32>
+    pub picture: Option<Picture> = .None
+    pub cut: bool = false
+    pub rough: f32 = 0.7
+    /// how much light comes through from behind, 0 to 1: the engine reads it
+    pub thin: f32 = 0.0
+    pub made_of: str = ""
+}
+
+pub struct Picture { pub side: u64, pub dots: Vec<u8> }
+
+priv struct Pack { bin: std.bytes.Bytes, views: str = "", access: str = "", nv: u64 = 0, na: u64 = 0 }
+
+priv fn Pack.view(mut k: Pack, from: u64) -> u64 {
+    let long = k.bin.len() - from
+    while k.bin.len() % 4 != 0 { k.bin.push_byte(0) }
+    if k.nv > 0 { k.views.push(",") }
+    k.views.push("{\"buffer\":0,\"byteOffset\":$from,\"byteLength\":$long}")
+    k.nv += 1
+    k.nv - 1
+}
+
+priv fn Pack.list(mut k: Pack, from: u64, count: u64, sort: str, kind: u64, more: str) -> u64 {
+    let v = k.view(from)
+    if k.na > 0 { k.access.push(",") }
+    k.access.push("{\"bufferView\":$v,\"componentType\":$kind,\"count\":$count,\"type\":\"$sort\"$more}")
+    k.na += 1
+    k.na - 1
+}
+
+priv fn f32le(mut b: std.bytes.Bytes, x: f32) { b.push_u32_le(x.to_bits()) }
+
+pub fn glb(parts: Vec<Part>) -> Vec<u8> fails { image.Error } { glb_with(parts, [])? }
+
+pub fn glb_with(parts: Vec<Part>, extras: Vec<Extra>) -> Vec<u8> fails { image.Error } {
+    let k = Pack { bin: std.bytes.Bytes.new() }
+    let meshes = ""
+    let nodes = ""
+    let kids = ""
+    let mats = ""
+    let texs = ""
+    let imgs = ""
+    for i in 0..parts.len() {
+        let m: view Model = parts[i].model
+        let from = k.bin.len()
+        let lo = m.at[0]
+        let hi = m.at[0]
+        for p in m.at {
+            lo = lo.min(p)
+            hi = hi.max(p)
+            f32le(mut k.bin, p.x)
+            f32le(mut k.bin, p.y)
+            f32le(mut k.bin, p.z)
+        }
+        let n = m.at.len()
+        let pos = k.list(from, n, "VEC3", 5126, ",\"min\":[${lo.x},${lo.y},${lo.z}],\"max\":[${hi.x},${hi.y},${hi.z}]")
+        from = k.bin.len()
+        for p in m.face {
+            f32le(mut k.bin, p.x)
+            f32le(mut k.bin, p.y)
+            f32le(mut k.bin, p.z)
+        }
+        let nor = k.list(from, n, "VEC3", 5126, "")
+        from = k.bin.len()
+        for p in m.along {
+            f32le(mut k.bin, p.x)
+            f32le(mut k.bin, p.y)
+            f32le(mut k.bin, p.z)
+            f32le(mut k.bin, 1.0)
+        }
+        let tan = k.list(from, n, "VEC4", 5126, "")
+        from = k.bin.len()
+        for p in m.uv {
+            f32le(mut k.bin, p.x)
+            f32le(mut k.bin, p.y)
+        }
+        let uv = k.list(from, n, "VEC2", 5126, "")
+        from = k.bin.len()
+        for t in m.tri { k.bin.push_u32_le(t) }
+        let tri = k.list(from, m.tri.len(), "SCALAR", 5125, "")
+        if i > 0 {
+            meshes.push(",")
+            nodes.push(",")
+            kids.push(",")
+            mats.push(",")
+            texs.push(",")
+            imgs.push(",")
+        }
+        let name: view str = parts[i].name
+        meshes.push("{\"name\":\"$name\",\"primitives\":[{\"attributes\":{\"POSITION\":$pos,\"NORMAL\":$nor,\"TANGENT\":$tan,\"TEXCOORD_0\":$uv},\"indices\":$tri,\"material\":$i}]}")
+        nodes.push("{\"name\":\"$name\",\"mesh\":$i}")
+        kids.push("$i")
+        let t = i * 3
+        let of: view str = parts[i].made_of
+        let made = if of.len() > 0 { ",\"extras\":{\"made_of\":\"$of\"}" } else { "" }
+        let two = if parts[i].both_sides { "true" } else { "false" }
+        mats.push("{\"name\":\"$name\",\"doubleSided\":$two,\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":$t},\"metallicRoughnessTexture\":{\"index\":${t + 2}}},\"normalTexture\":{\"index\":${t + 1}},\"occlusionTexture\":{\"index\":${t + 2}}$made}")
+        texs.push("{\"source\":$t},{\"source\":${t + 1}},{\"source\":${t + 2}}")
+        let side = m.side.to_u32()
+        let a = picture(mut k, side, m.colour)?
+        let b = picture(mut k, side, m.bumps)?
+        let c = picture(mut k, side, m.rough)?
+        imgs.push("{\"mimeType\":\"image/png\",\"bufferView\":$a},{\"mimeType\":\"image/png\",\"bufferView\":$b},{\"mimeType\":\"image/png\",\"bufferView\":$c}")
+    }
+    let pics = parts.len() * 3
+    for j in 0..extras.len() {
+        let e: view Extra = extras[j]
+        let i = parts.len() + j
+        let n = e.at.len()
+        let from = k.bin.len()
+        let lo = e.at[0]
+        let hi = e.at[0]
+        for p in e.at {
+            lo = lo.min(p)
+            hi = hi.max(p)
+            f32le(mut k.bin, p.x)
+            f32le(mut k.bin, p.y)
+            f32le(mut k.bin, p.z)
+        }
+        let pos = k.list(from, n, "VEC3", 5126, ",\"min\":[${lo.x},${lo.y},${lo.z}],\"max\":[${hi.x},${hi.y},${hi.z}]")
+        from = k.bin.len()
+        for p in e.face {
+            f32le(mut k.bin, p.x)
+            f32le(mut k.bin, p.y)
+            f32le(mut k.bin, p.z)
+        }
+        let nor = k.list(from, n, "VEC3", 5126, "")
+        from = k.bin.len()
+        for p in e.uv {
+            f32le(mut k.bin, p.x)
+            f32le(mut k.bin, p.y)
+        }
+        let uv = k.list(from, n, "VEC2", 5126, "")
+        from = k.bin.len()
+        for p in e.tint {
+            f32le(mut k.bin, p.x)
+            f32le(mut k.bin, p.y)
+            f32le(mut k.bin, p.z)
+        }
+        let tint = k.list(from, n, "VEC3", 5126, "")
+        from = k.bin.len()
+        for t in e.tri { k.bin.push_u32_le(t) }
+        let tri = k.list(from, e.tri.len(), "SCALAR", 5125, "")
+        if i > 0 {
+            meshes.push(",")
+            nodes.push(",")
+            kids.push(",")
+            mats.push(",")
+        }
+        let name: view str = e.name
+        meshes.push("{\"name\":\"$name\",\"primitives\":[{\"attributes\":{\"POSITION\":$pos,\"NORMAL\":$nor,\"TEXCOORD_0\":$uv,\"COLOR_0\":$tint},\"indices\":$tri,\"material\":$i}]}")
+        nodes.push("{\"name\":\"$name\",\"mesh\":$i}")
+        kids.push("$i")
+        let how = ""
+        if e.picture is .Some(b) {
+            let a = picture(mut k, b.side.to_u32(), b.dots)?
+            if pics > 0 {
+                texs.push(",")
+                imgs.push(",")
+            }
+            imgs.push("{\"mimeType\":\"image/png\",\"bufferView\":$a}")
+            texs.push("{\"source\":$pics}")
+            how = "\"baseColorTexture\":{\"index\":$pics},"
+            pics += 1
+        }
+        let of: view str = e.made_of
+        let made = if of.len() > 0 { ",\"made_of\":\"$of\"" } else { "" }
+        let alpha = if e.cut { ",\"alphaMode\":\"MASK\",\"alphaCutoff\":0.5" } else { "" }
+        mats.push("{\"name\":\"$name\",\"doubleSided\":true,\"pbrMetallicRoughness\":{$how\"metallicFactor\":0,\"roughnessFactor\":${e.rough}},\"extras\":{\"thin\":${e.thin}$made}$alpha}")
+    }
+    let size = k.bin.len()
+    let views: view str = k.views
+    let access: view str = k.access
+    let text = "{\"asset\":{\"version\":\"2.0\",\"generator\":\"shapes, in Blood\"},\"scene\":0,\"scenes\":[{\"nodes\":[$kids]}],\"nodes\":[$nodes],\"meshes\":[$meshes],\"materials\":[$mats],\"textures\":[$texs],\"images\":[$imgs],\"accessors\":[$access],\"bufferViews\":[$views],\"buffers\":[{\"byteLength\":$size}]}"
+    while text.len() % 4 != 0 { text.push(" ") }
+    let out = std.bytes.Bytes.with_capacity(size + text.len() + 28)
+    out.push_u32_le(1179937895)
+    out.push_u32_le(2)
+    out.push_u32_le((size + text.len() + 28).to_u32())
+    out.push_u32_le(text.len().to_u32())
+    out.push_u32_le(1313821514)
+    out.push_str(text)
+    out.push_u32_le(size.to_u32())
+    out.push_u32_le(5130562)
+    out.push_bytes(k.bin)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn picture(mut k: Pack, side: u32, rgba: Vec<u8>) -> u64 fails { image.Error } {
+    let from = k.bin.len()
+    k.bin.push_bytes(image.png_encode(image.Image { w: side, h: side, pixels: rgba.clone() })?)
+    k.view(from)
+}

@@ -1,0 +1,11 @@
+// A film of the duel, for somebody who can't open the page: node testing/duel/clip.mjs PAGE OUT.mp4 WHO MOVE [FROM TO SPEED TURN HIGH FAR GOES LOOK]    needs Playwright with Chromium, and ffmpeg
+//   WHO counts the figures from 0. FROM and TO in seconds, SPEED 0.25 is slow. TURN and HIGH: where the camera stands, in radians. GOES 1: it walks along. LOOK: how high the camera looks, 0.3 for the feet.
+import { createRequire } from 'node:module'; import { spawn } from 'node:child_process'; import { serve } from './serve.mjs';
+const [page, out, who, move, from = 0, to = 9, speed = 1, turn = .95, high = .22, far = 5.2, goes = 0, look = .78] = process.argv.slice(2), { chromium } = createRequire(import.meta.url)('playwright'), s = await serve(page, 0);
+const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }), p = await b.newPage({ viewport: { width: 1280, height: 860 } }); p.on('pageerror', e => { console.error(e.message); process.exitCode = 1 });
+await p.addInitScript('self.still = true'); await p.goto(`http://localhost:${s.address().port}`); await p.waitForFunction('self.duel && document.getElementById("word").hidden', null, { timeout: 60000 });
+const long = await p.evaluate(async x => { Object.assign(duel.s, x, { plays: false }); await duel.choose(); return Math.max(...Object.values((await (await fetch('./measured.json')).json()).bodies[x.who].moves.find(m => m.name == x.move).by).map(v => v.seconds)) }, { who: +who, move, turn: +turn, high: +high, far: +far, goes: +goes > 0, look: +look });
+await p.addStyleTag({ content: '.line{display:none!important}' }); await p.evaluate(() => duel.graph());
+const film = spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', '30', '-c:v', 'mjpeg', '-i', '-', '-c:v', 'libx264', '-crf', '21', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out], { stdio: ['pipe', 'inherit', 'inherit'] });
+for (let t = +from; t <= Math.min(long, +to); t += speed / 30) { await p.evaluate(t => { duel.s.t = t; duel.draw() }, t); film.stdin.write(await p.screenshot({ type: 'jpeg', quality: 92 })) }
+film.stdin.end(); await new Promise(r => film.on('close', r)); await b.close(); s.close();

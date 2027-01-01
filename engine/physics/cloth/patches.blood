@@ -1,0 +1,191 @@
+/// His real skin, as cloth feels it: a few thousand patches a palm's breadth across, each going with its bones just as the drawn skin does. `Form` alone, one rough tube
+/// round every bone, leaves gaps at hips and seat, and a run pushed half a coat through them.
+namespace cloth
+
+priv const PATCH: f32 = 0.04
+/// Limbs are thin, so theirs are smaller.
+priv const SMALL: f32 = 0.025
+/// What he carries has far more points than a coat can feel.
+priv const HARD: f32 = 0.06
+/// How far to its sides a patch counts, in its own widths.
+priv const ROUND: f32 = 1.4
+/// So deep under a patch a spot is still brought out.
+priv const DEEP: f32 = 0.14
+
+/// thing: not his skin, but something hard he carries.
+@derive(Copy)
+struct Patch { at: math.Vec3, up: math.Vec3, bones: [u8; 4], shares: [f32; 4], thing: bool, wide: f32 }
+/// Where it is now, and where it was at the last picture.
+@derive(Copy)
+struct Spread { at: math.Vec3, up: math.Vec3, was: math.Vec3, was_up: math.Vec3 }
+/// The little of it that is asked for thousands of times: where it is at the end of the step that is being worked out, and the square of its width.
+@derive(Copy)
+struct Here { at: math.Vec3, up: math.Vec3, wide: f32 }
+
+/// From the knee down.
+priv fn limb(name: str) -> bool { name.starts_with("calf") || name.starts_with("foot") || name.starts_with("ball") }
+
+priv struct Heap { wide: f32, at: math.Vec3, up: math.Vec3, many: f32, who: u64, far: f32, high: f32 }
+
+/// cloth: the spots of all he wears. No thread is long enough to bring a coat over his face, so of his head only what is near one of them.
+/// They come in clumps that lie together and go with one bone: clump k is out.0[out.1[k]..out.1[k + 1]].
+fn patches(m: model.Model, cloth: Vec<math.Vec3>) -> (Vec<Patch>, Vec<u32>) {
+    let clumps: Vec<Vec<Patch>> = []
+    let which: Map<(i64, i64, i64, u64), u64> = Map.new()
+    if cloth.is_empty() { return ([], [0]) }
+    for p in m.parts {
+        // an eye lies in its lid, and glass has nothing to do with cloth
+        if p.name.starts_with("eye") || p.name.contains("glass") { continue }
+        let lies = match p.on {
+            .Some(b) if !p.bends => (m.bones[b].undo.try_inverse() ?? math.Mat4.IDENTITY).mul(p.lies),
+            _ => math.Mat4.IDENTITY,
+        }
+        // a tool swung in the fist would catch the coat and wind it up
+        if !p.bends && (match p.on { .Some(b) => arm_bone(m.bones[b].name) || finger(m, b), .None => true }) { continue }
+        let known: Map<(i64, i64, i64, i64), u64> = Map.new()
+        let heaps: Vec<Heap> = []
+        let own: Vec<u64> = []
+        let n = p.points.len() / model.POINT
+        for i in 0..n {
+            let o = i * model.POINT
+            let (q, u) = (lies.transform_point3(vec_of(p.points, o)), lies.transform_vector3(vec_of(p.points, o + 12)).normalize_or_zero())
+            let e = 0u64
+            for h in 1u64..4 { if p.points[o + 36 + h] > p.points[o + 36 + e] { e = h } }
+            let thin = p.bends && limb(m.bones[p.points[o + 32 + e].to_u64()].name)
+            let wide = if thin { SMALL } else if p.bends { PATCH } else { HARD }
+            // two skins back to back, a coat tail or a fin, stay two
+            let h = 0u64
+            for side in 0i64..3 {
+                let k = ((q.x / wide).floor().to_i64(), (q.y / wide).floor().to_i64(), (q.z / wide).floor().to_i64(), if thin { side + 8 } else { side })
+                match known.lookup(k) {
+                    .Some(old) => { h = old; if heaps[old].up.dot(u) >= 0.0 || side == 2 { break } },
+                    .None => { heaps.push(Heap { wide, at: math.Vec3.ZERO, up: math.Vec3.ZERO, many: 0.0, who: i, far: 1.0e9, high: 0.0 }); h = heaps.len() - 1; known.insert(k, h); break },
+                }
+            }
+            own.push(h)
+            heaps[h].at = heaps[h].at.add(q)
+            heaps[h].up = heaps[h].up.add(u)
+            heaps[h].many += 1.0
+        }
+        for h in mut heaps { h.at = h.at.scale(1.0 / h.many); h.up = h.up.normalize_or_zero() }
+        for i in 0..n {
+            let q = lies.transform_point3(vec_of(p.points, i * model.POINT))
+            let h = own[i]
+            let d = q.sub(heaps[h].at)
+            if d.length_sq() < heaps[h].far { heaps[h].far = d.length_sq(); heaps[h].who = i }
+            heaps[h].high = heaps[h].high.max(d.dot(heaps[h].up))
+        }
+        for h in heaps {
+            if h.up.length() < 0.5 { continue }
+            let o = h.who * model.POINT
+            let (bones, shares): ([u8; 4], [f32; 4]) = ([0; 4], [0.0; 4])
+            if p.bends {
+                let all = 0.0f32
+                for e in 0u64..4 { all += p.points[o + 36 + e].to_f32() }
+                for e in 0u64..4 { bones[e] = p.points[o + 32 + e]; shares[e] = p.points[o + 36 + e].to_f32() / all.max(1.0) }
+            } else {
+                let .Some(b) = p.on else { continue }
+                bones[0] = b.to_u8()
+                shares[0] = 1.0
+            }
+            let e = 0u64
+            for k in 1u64..4 { if shares[k] > shares[e] { e = k } }
+            let b = bones[e].to_u64()
+            // round an arm the tube is better: on patches a wide sleeve crept up to the shoulder and stayed there in a heap
+            if p.bends && (finger(m, b) || arm_bone(m.bones[b].name)) { continue }
+            if m.bones[b].name == "Head" {
+                let least = 1.0e9f32
+                for c in cloth { least = least.min(c.distance_sq(h.at)) }
+                if least > 0.04 { continue }
+            }
+            let k = ((h.at.x / CLUMP).floor().to_i64(), (h.at.y / CLUMP).floor().to_i64(), (h.at.z / CLUMP).floor().to_i64(), b)
+            let c = match which.lookup(k) { .Some(c) => c, .None => { clumps.push([]); which.insert(k, clumps.len() - 1); clumps.len() - 1 } }
+            clumps[c].push(Patch { at: h.at.add(h.up.scale(h.high.min(0.04))), up: h.up, bones, shares, thing: !p.bends, wide: h.wide * ROUND })
+        }
+    }
+    let (out, begins): (Vec<Patch>, Vec<u32>) = ([], [0])
+    for c in clumps { for p in c { out.push(p) }; begins.push(out.len().to_u32()) }
+    (out, begins)
+}
+/// How wide the clumps of patches and those of cloth are, that are asked for together.
+const CLUMP: f32 = 0.14
+
+/// From a to b. Vec3.lerp is exact at both ends and takes ten times as long, which shows with ten thousand spots.
+fn mix(a: math.Vec3, b: math.Vec3, t: f32) -> math.Vec3 { a.add(b.sub(a).scale(t)) }
+
+fn Patch.spread(p: Patch, now: [math.Mat4]) -> (math.Vec3, math.Vec3) {
+    let (at, up) = (math.Vec3.ZERO, math.Vec3.ZERO)
+    for h in 0u64..4 {
+        if p.shares[h] <= 0.0 { continue }
+        let by = now[p.bones[h].to_u64()]
+        at = at.add(by.transform_point3(p.at).scale(p.shares[h]))
+        up = up.add(by.transform_vector3(p.up).scale(p.shares[h]))
+    }
+    (at, up.normalize_or_zero())
+}
+
+/// How far a spot of cloth lies over his skin as it was sewn; 1 if there is none under it.
+fn sewn_over(all: Vec<Patch>, p: math.Vec3) -> f32 {
+    let least = 1.0f32
+    for s in all {
+        if s.thing { continue }
+        let d = p.sub(s.at)
+        let high = d.dot(s.up)
+        if high > -0.05 && d.length_sq() - high * high < s.wide * s.wide { least = least.min(high) }
+    }
+    least
+}
+
+/// Can something `round` wide and this far from it touch it before the next picture?
+fn Here.close(s: Here, d: math.Vec3, round: f32) -> bool {
+    let high = d.dot(s.up)
+    let side = 0.076 + round
+    high < 0.09 + round && high > -DEEP - round && d.length_sq() - high * high < side * side
+}
+
+/// Far: nothing of him anywhere near. Outside: near, but it needn't move. Inside: where it has to go, where the skin there was at the beginning of the step, and the way out.
+enum Touch { Far, Outside, Inside(math.Vec3, math.Vec3, math.Vec3) }
+
+/// Where a spot has to go to lie `off` over the skin made of these patches, where that skin was at the beginning of the step, and the way out. 
+/// here: where each patch is at the end of the step; t0: when the step began, between the last picture (0) and this one (1), and how long it is. came: where the spot
+/// was then. A patch it was behind already is on the far side of a thin leg, and wouldn't bring it out but through.
+fn over_skin(all: Vec<Spread>, here: Vec<Here>, near: [u32], t0: f32, long: f32, p: math.Vec3, came: math.Vec3, off: f32) -> Touch {
+    let (best, least, first, over) = (near.len(), 1.0e9f32, 0.0f32, 0.0f32)
+    for k in 0..near.len() {
+        let i = near[k].to_u64()
+        let h: view Here = here[i]
+        let d = p.sub(h.at)
+        let far = d.length_sq()
+        if far >= least { continue }
+        let high = d.dot(h.up)
+        if far - high * high > h.wide || high < -DEEP { continue }
+        let cost = far
+        if high < 0.0 { let s: view Spread = all[i]; if came.sub(mix(s.was, s.at, t0)).dot(s.was_up) < -0.02 { cost += 0.04 } }
+        if cost < least { least = cost; first = far; over = high; best = k }
+    }
+    // most cloth hangs free
+    if best == near.len() || over > off + 0.03 { return .Far }
+    let main = here[near[best].to_u64()].up
+    let (high, sum, out, by) = (0.0f32, 0.0f32, math.Vec3.ZERO, math.Vec3.ZERO)
+    for k in near {
+        let i = k.to_u64()
+        let q: view Here = here[i]
+        let d = p.sub(q.at)
+        let far = d.length_sq()
+        // the nearest counts most, or an ankle would be as wide as the planes on its sides
+        let w = (first + 0.0001) / (far + 0.0001)
+        if w < 0.1 { continue }
+        if q.up.dot(main) < 0.4 { continue }
+        let h = d.dot(q.up)
+        if far - h * h > q.wide || h < -DEEP { continue }
+        w *= w
+        high += h * w
+        sum += w
+        out = out.add(q.up.scale(w))
+        by = by.add(all[i].at.sub(all[i].was).scale(w * long))
+    }
+    if sum <= 0.0 || high / sum >= off { return .Outside }
+    let way = out.normalize_or_zero()
+    let to = p.add(way.scale(off - high / sum))
+    .Inside(to, to.sub(by.scale(1.0 / sum)), way)
+}

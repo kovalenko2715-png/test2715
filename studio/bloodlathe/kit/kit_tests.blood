@@ -1,0 +1,248 @@
+namespace kit
+
+/// Three tapering bars on a backdrop, 400 dots long.
+priv fn drawn(back: [u8; 4] = [31, 63, 208, 255], skin: [u8; 4] = [120, 130, 60, 255]) -> image.Image {
+    let dots: Vec<u8> = []
+    for y in 0u64..300 { for x in 0u64..440 {
+        let half = 30.0 - 15.0 * (x.to_f32() - 20.0) / 400.0
+        let inside = x >= 20 && x < 420 && ((y % 100).to_f32() - 50.0).abs() < half
+        for v in (if inside { skin } else { back }) { dots.push(v) }
+    } }
+    image.Image { w: 440, h: 300, pixels: move dots }
+}
+
+test "a drawn neck is read as one tapering tube" {
+    let s = Strip.of(drawn(), .None)?
+    assert((s.half(0.0).x / s.half(1.0).x - 2.0).abs() < 0.15)
+    assert((s.slim() - 6.6).abs() < 0.3)
+    let c = s.hue(0.5, 1.0)
+    assert(c.z < c.x)
+}
+
+test "a violet neck on orange and a blue one on green are read as well as any on blue" {
+    let usual = Strip.of(drawn(), .None)?
+    // as ordered, and as drawn: an image maker never quite hits the colour
+    for (back, skin) in [([208u8, 106, 16, 255], [110u8, 60, 170, 255]), ([222, 120, 40, 255], [60, 30, 90, 255]), ([0, 160, 60, 255], [40, 70, 190, 255]), ([30, 48, 196, 255], [120, 130, 60, 255])] {
+        let s = Strip.of(drawn(back, skin), .None)?
+        assert((s.slim() - usual.slim()).abs() < 0.01)
+        let c = s.hue(0.5, 1.0)
+        assert((c.x - skin[0].to_f32() / 255.0).abs() < 0.02 && (c.z - skin[2].to_f32() / 255.0).abs() < 0.02)
+    }
+}
+
+test "a mouth drawn open is read the same on orange as on blue" {
+    let found: Vec<Mouth> = []
+    for (back, skin) in [([31u8, 63, 208, 255], [120u8, 130, 60, 255]), ([208, 106, 16, 255], [110, 60, 170, 255])] {
+        let dots: Vec<u8> = []
+        for y in 0u64..400 { for x in 0u64..800 {
+            // a head in the third cell, facing left, with a wedge cut out between its jaws
+            let (u, v) = (x.to_f32() - 400.0, y.to_f32())
+            let on = u > 30.0 && u < 170.0 && v > 50.0 && v < 150.0 && !(u < 100.0 && (v - 105.0).abs() < (100.0 - u) * 0.4)
+            for c in (if on { skin } else { back }) { dots.push(c) }
+        } }
+        found.push(mouth_of(image.Image { w: 800, h: 400, pixels: move dots }, math.Vec3.new(-0.5, -0.5, -0.7), math.Vec3.new(0.5, 0.5, 0.7))?)
+    }
+    assert(found[0].wide > 0.3 && (found[0].wide - found[1].wide).abs() < 0.001 && found[0].hinge.distance(found[1].hinge) < 0.001)
+}
+
+test "a fin keeps its colour, whatever it was drawn on" {
+    for (back, skin) in [([31u8, 63, 208, 255], [150u8, 90, 40, 255]), ([208, 106, 16, 255], [90, 60, 190, 255])] {
+        let dots: Vec<u8> = []
+        for y in 0u64..300 { for x in 0u64..600 { for c in (if x > 30 && x < 570 && y > 40 && y < 260 { skin } else { back }) { dots.push(c) } } }
+        let (cut, _high) = cut_out(image.Image { w: 600, h: 300, pixels: move dots })
+        let k: u64 = (128 * 1024 + 512) * 4
+        assert(cut.pixels[k + 3] > 250)
+        for c in 0u64..3 { assert((cut.pixels[k + c].to_f32() - skin[c].to_f32()).abs() < 2.5) }
+    }
+}
+
+test "each spot along a neck hangs on two links that share it" {
+    let s = Stem { root: math.Vec3.ZERO, way: math.Vec3.Z, turn: math.Quat.IDENTITY, links: 12, long: 0.3, thick: 0.2, neck: true }
+    let (a, b, t) = s.links_at(0.15)
+    assert(a == 0 && b == 1 && t < 0.001)
+    let (c, d, u) = s.links_at(3.6)
+    assert(c == 11 && d == 12 && (u - 0.5).abs() < 0.001)
+    assert(flare(0.0) > 1.3 && flare(0.3) == 1.0)
+}
+
+/// A box of this name, as `light` leaves a piece.
+priv fn box(name: str, half: math.Vec3) -> model.Model fails { image.Error, model.Bad } {
+    let at: Vec<math.Vec3> = [math.Vec3.new((if i & 1 == 0 { -1.0f32 } else { 1.0 }) * half.x, (if i & 2 == 0 { -1.0f32 } else { 1.0 }) * half.y, (if i & 4 == 0 { -1.0f32 } else { 1.0 }) * half.z) for i in 0u64..8]
+    let tri: Vec<u32> = [0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5]
+    let one = shapes.Extra { name: name.clone(), uv: Vec.filled(8, math.Vec2.ZERO), face: [p.normalize_or_zero() for p in at], tint: Vec.filled(8, math.Vec3.ONE), at: move at, tri: move tri, made_of: "skin" }
+    model.read(shapes.glb_with([], [one])?)?
+}
+
+test "a long body stands and walks on the points of its legs, and none of them slides" { on_points(Chain.told(["many=8", "thin=0.3"])?)? }
+test "so does one body with eight legs or six round it" { on_points(Chain.told(["round=8", "leg=2.6"])?)?; on_points(Chain.told(["round=6", "leg=1.8"])?)? }
+
+priv fn on_points(c: Chain) fails { image.Error, model.Bad } {
+    let (segment, skull, leg) = (box("segment", math.Vec3.new(0.65, 0.5, 0.5))?, box("skull", math.Vec3.new(0.6, 0.6, 0.6))?, box("leg", math.Vec3.new(0.1, 1.0, 0.1))?)
+    let m = c.built { name => if name == "segment" { .Some(segment.clone()) } else if name == "skull" { .Some(skull.clone()) } else if name == "leg" { .Some(leg.clone()) } else { .None } }?
+    let hangs = hung_on(m)
+    for a in crawling() {
+        let mv = c.goes(m, a)
+        let (now, at, skin): (Vec<model.Stand>, Vec<math.Mat4>, Vec<math.Mat4>) = ([], [], [])
+        let was: Vec<Option<f32>> = Vec.filled(c.pairs() * 2, .None)
+        let speed: Vec<f32> = []
+        let highest = 0.0f32
+        for f in 0u64..12 {
+            now.clear()
+            for b in m.bones { now.push(b.rest) }
+            mv.pose(f.to_f32() / 30.0, mut now)
+            m.stand(now, mut at, mut skin)
+            let down = 0u64
+            for k in 0..c.pairs() { for side in 0u64..2 {
+                let i = k * 2 + side
+                let bone = m.bone("Leg$k${if side == 0 { "L" } else { "R" }}Blade") ?? 0
+                // the spot of its skin that is lowest: always the same one, for the blade keeps its slant
+                let spot = hangs[bone][0]
+                for p in hangs[bone] { if at[bone].transform_point3(p).y < at[bone].transform_point3(spot).y - 0.001 { spot = p } }
+                let tip = at[bone].transform_point3(spot)
+                assert(tip.y > -0.01)
+                highest = highest.max(tip.y)
+                if tip.y < 0.004 {
+                    down += 1
+                    if was[i] is .Some(z) { speed.push((z - tip.z) * 30.0) }
+                    was[i] = .Some(tip.z)
+                } else { was[i] = .None }
+            } }
+            // enough of them carry it, all the time
+            assert(down >= if c.round > 0 { c.pairs() } else { c.many * 2 / 3 })
+        }
+        let (lo, hi) = (speed.fold(99.0f32) { l, x => l.min(x) }, speed.fold(-99.0f32) { h, x => h.max(x) })
+        dbg("${a.name}: the ground passes at $lo to $hi, feet up to $highest")
+        assert(hi - lo < 0.15)
+        if c.round == 0 || a.name != "Strike" { assert((highest > 0.1) == (a.name == "Walk" || a.name == "Charge")) }
+    }
+}
+
+test "whatever strikes keeps its sting, its claws and its belly out of the ground, and its feet on it" {
+    for words in [["round=12", "leg=2.2", "claw=1.6"], ["round=8", "leg=1.8", "claw=1.8"], ["round=4", "leg=1.5", "claw=2.5"], ["many=5", "leg=2.0", "claw=2.0"]] {
+        let c = Chain.told(words)?
+        // a sting three times as long as the body is high, and a body longer than wide
+        let parts = [("segment", box("segment", math.Vec3.new(0.9, 0.5, if c.round > 0 { 1.5 } else { 0.5 }))?), ("skull", box("skull", math.Vec3.new(0.6, 0.6, 0.6))?), ("leg", box("leg", math.Vec3.new(0.1, 1.0, 0.1))?), ("claw", box("claw", math.Vec3.new(0.15, 1.0, 0.15))?), ("tail", box("tail", math.Vec3.new(0.4, 0.4, 1.9))?)]
+        let m = c.built { name => for p in parts { if p.0 == name { return .Some(p.1.clone()) } }; .None }?
+        let hangs = hung_on(m)
+        for a in crawling() {
+            let mv = c.goes(m, a)
+            let (now, at, skin): (Vec<model.Stand>, Vec<math.Mat4>, Vec<math.Mat4>) = ([], [], [])
+            let was: Vec<math.Vec3> = []
+            let frames = (a.seconds * 60.0).to_u64()
+            for f in 0..=frames {
+                now.clear()
+                for b in m.bones { now.push(b.rest) }
+                mv.pose(a.seconds * f.to_f32() / frames.to_f32() * 0.9999, mut now)
+                m.stand(now, mut at, mut skin)
+                let low = Vec.filled(m.bones.len(), 99.0f32)
+                for b in 0..m.bones.len() { for p in hangs[b] { low[b] = low[b].min(at[b].transform_point3(p).y) } }
+                for b in 0..m.bones.len() {
+                    assert(low[b] > -0.01)
+                    // only the front pair is lifted
+                    if a.name == "Strike" && m.bones[b].name.ends_with("Blade") && !(c.round > 0 && m.bones[b].name.starts_with("Leg0")) { assert(low[b] < 0.01) }
+                }
+                // and nothing jumps: no joint goes more than 20 cm in a sixtieth of a second
+                for b in 0..m.bones.len() {
+                    let p = at[b].transform_point3(math.Vec3.ZERO)
+                    if f > 0 { assert(p.distance(was[b]) < 0.2); was[b] = p } else { was.push(p) }
+                }
+            }
+        }
+    }
+}
+
+test "the check measures a slide, and only a slide, also twenty metres behind the head" {
+    let c = Chain.told(["many=20", "thin=0.4"])?
+    let (segment, skull, leg) = (box("segment", math.Vec3.new(0.65, 0.5, 0.5))?, box("skull", math.Vec3.new(0.6, 0.6, 0.6))?, box("leg", math.Vec3.new(0.1, 1.0, 0.1))?)
+    let m = c.built { name => if name == "segment" { .Some(segment.clone()) } else if name == "skull" { .Some(skull.clone()) } else if name == "leg" { .Some(leg.clone()) } else { .None } }?
+    for a in crawling() { m.moves.push(c.goes(m, a)) }
+    for k in 0u64..3 { assert(walked(m, k).1 < 0.02) }
+    // the whole body pushed 15 cm ahead in the course of a walk, and back again
+    let one = m.moves[1].tracks.find_index { t => t.bone == 0 && !t.places.is_empty() } ?? 0
+    let n = m.moves[1].tracks[one].places.len()
+    for i in 0..n { m.moves[1].tracks[one].places[i].z += 0.15 * std.f32.sin(std.f32.PI * i.to_f32() / (n - 1).to_f32()) }
+    let worst = walked(m, 1).1
+    assert(worst > 0.1 && worst < 0.4)
+}
+
+test "a limb cut through is closed again, and nothing sticks out of the cut" {
+    let to = model.Model { bones: [], parts: [], materials: [], pictures: [], moves: [] }
+    let p = Piece.of(mut to, box("leg", math.Vec3.new(0.1, 1.0, 0.1))?, "leg")?
+    // flat, and then with a low dome on it
+    for (ball, least, most) in [(9.0f32, -0.0001f32, 0.0001f32), (0.0, 0.0005, 0.003)] {
+        let half = p.cut(ball) { q => q.y - 0.25 }.slim()
+        // six times the room inside: right only if every hole has its lid, turned outwards
+        let room = 0.0f32
+        for t in 0..half.part.count / 3 {
+            let q = [at_of(half.part, std.bytes.load_u32_le(half.part.order, t * 12 + k * 4).to_u64(), 0) for k in 0u64..3]
+            if ball > 1.0 { for v in q { assert(v.y > 0.2499) } }
+            room += q[0].dot(q[1].cross(q[2]))
+        }
+        let over = room / 6.0 - 0.2 * 0.2 * 0.75
+        assert(over > least && over < most)
+    }
+}
+
+test "a plate over the knee goes to the shin whole, a plain leg has none" {
+    let to = model.Model { bones: [], parts: [], materials: [], pictures: [], moves: [] }
+    let p = Piece.of(mut to, box("leg", math.Vec3.new(0.1, 1.0, 0.1))?, "leg")?
+    let plain = p.over_knee(math.Vec3.new(0.0, 0.95, 0.0), math.Vec3.new(0.0, 0.3, 0.0))
+    assert(plain.holds(math.Vec3.new(0.0, 0.4, 0.5)) < 0.0)
+    let worn = Plate { hip: math.Vec3.new(0.0, 0.95, 0.0), knee: math.Vec3.new(0.0, 0.3, 0.0), thin: 0.1, out: 0.125, wide: 0.1, top: 0.6 }
+    assert(worn.holds(math.Vec3.new(0.0, 0.5, 0.2)) > 0.0 && worn.holds(math.Vec3.new(0.0, 0.7, 0.2)) < 0.0 && worn.holds(math.Vec3.new(0.0, 0.5, 0.05)) < 0.0)
+}
+
+test "the hide of a snake runs from the head to the tip without a gap: its drawn length again and again, then the tail" {
+    let (middle, tail) = (Strip.of(drawn(), .None)?, Strip.of(drawn(), .None)?)
+    let h = Slough.of(4.0, 0.08, 1.0, middle, tail)
+    assert(h.many >= 2 && (h.step * h.many.to_f32() + h.tail - 4.0).abs() < 0.001)
+    let before = h.spots(0.0)
+    for i in 0u64..=400 {
+        let now = h.spots(i.to_f32() * 0.01)
+        assert((now[0].2 + now[1].2 - 1.0).abs() < 0.001)
+        // what counts most where one length runs into the next was there a step before
+        for q in now { if q.2 > 0.6 { assert(before[0].2 > 0.0 && before[0].0 == q.0 && (before[0].1 - q.1).abs() < 0.1 || before[1].2 > 0.0 && before[1].0 == q.0 && (before[1].1 - q.1).abs() < 0.1) } }
+        before = now
+    }
+    assert(now_tip(h))
+}
+priv fn now_tip(h: Slough) -> bool { let q = h.spots(4.0)[0]; q.0 && q.1 > 0.99 }
+
+test "a snake with a head that hangs lower than its body carries it over the ground, and the loop still closes" {
+    let (middle, tail) = (Strip.of(drawn(), .None)?, Strip.of(drawn(), .None)?)
+    let c = Coil { long: 22.0, slim: 10.0 }
+    let l = c.laid(2.5, math.Vec3.new(0.0, -0.3, 0.5))
+    let h = Slough.of(l.back, l.thick, girth_at(l.all, c.long * 0.7), middle, tail)
+    let m = model.Model { bones: [b.clone() for b in l.rig.bones], parts: [Skin.part(l.tube(h, middle, tail), "Hide", 0)], materials: [], pictures: [], moves: [] }
+    // a lip all round, twice as wide as the body, half of it on the jaw
+    let (lip, at) = (Skin.new(), Plan.stem_long(l.plan.stems[0]))
+    for i in 0u64..12 {
+        let (sn, cs) = std.f32.sin_cos(i.to_f32() / 12.0 * std.f32.TAU)
+        for z in [1.0f32, 2.5] { lip.point(math.Vec3.new(sn * 2.0 * l.thick, l.thick + cs * 2.0 * l.thick, at + z), math.Vec3.Y, math.Vec2.new(0.5, 0.5), [(if cs < 0.0 { l.rig.jaw[0] } else { l.rig.head[0] }, 1.0)]) }
+    }
+    m.parts.push(Skin.part(move lip, "Head", 0))
+    let is = slither.body(m) catch { e => fail model.Bad { why: e.why } }
+    let chin = Chin.of(m)
+    assert(chin.head.len() > 6 && chin.jaw.len() > 6 && chin.head.len() + chin.jaw.len() == 24)
+    let mouth = Mouth { hinge: math.Vec3.ZERO, mid: 0.0, wide: 0.5, from: 0.0, to: 2.5, upper: [], lower: [] }
+    let (walk, _) = crawled(slither.goer(slither.body(m) catch { e => fail model.Bad { why: e.why } }), "Walk", 0.55, mouth.wide, chin, ROOM * l.thick)
+    let strike = coiled(l, is, Act { name: "Strike", seconds: 2.8, loops: false, hit: 1.2 }, mouth, chin)
+    let (head, jaw) = (l.rig.head[0], l.rig.jaw[0])
+    m.moves.push(move walk)
+    m.moves.push(move strike)
+    for one in 0u64..2 {
+        let low = std.f32.INFINITY
+        for k in 0u64..=60 {
+            let now = [b.rest for b in m.bones]
+            m.pose(one, m.moves[one].seconds * k.to_f32() / 60.0, mut now)
+            let (stand, skin): (Vec<math.Mat4>, Vec<math.Mat4>) = ([], [])
+            m.stand(now, mut stand, mut skin)
+            for p in chin.head { low = low.min(stand[head].transform_point3(p).y) }
+            for p in chin.jaw { low = low.min(stand[jaw].transform_point3(p).y) }
+        }
+        // off the ground, and no higher than it has to be for that
+        assert(low > -0.01)
+        if m.moves[one].loops { assert(low < 0.1) }
+    }
+    for t in m.moves[0].tracks { if t.places.len() > 1 { assert(t.places[0].distance(t.places[t.places.len() - 1]) < 0.001) } }
+}

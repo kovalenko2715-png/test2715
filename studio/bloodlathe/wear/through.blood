@@ -1,0 +1,89 @@
+/// Where cloth goes through him, measured on the skin that is drawn and not on the simple body the cloth itself feels: that one is blind for its own gaps.
+namespace wear
+
+priv const WIDE: f32 = 0.05
+priv const BOXES: u64 = 16384
+priv const NOBODY: u32 = 0xFFFFFFFF
+/// Shallower than this nobody sees it.
+priv const SEEN: f32 = 0.003
+
+/// All that is hard on him at one moment: points, the way each looks out, and whose they are: a bone's, or after the bones a hard part's. Eyes and glass left out.
+pub struct Flesh { at: Vec<math.Vec3>, up: Vec<math.Vec3>, bone: Vec<u32>, last: Vec<u32>, before: Vec<u32> }
+priv fn box_of(x: i64, y: i64, z: i64) -> u64 { ((x * 73 + y * 1031 + z * 2707) & 16383).to_u64() }
+priv fn box(v: f32) -> i64 { (v / WIDE).floor().to_i64() }
+
+pub fn flesh(m: model.Model, at: [math.Mat4], skin: [math.Mat4]) -> Flesh {
+    let f = Flesh { at: [], up: [], bone: [], last: Vec.filled(BOXES, NOBODY), before: [] }
+    for part in 0..m.parts.len() {
+        let p: view model.Part = m.parts[part]
+        if p.name.starts_with("eye") || p.name.contains("glass") { continue }
+        // what is left out inside a sleeve isn't seen through it either
+        let drawn = Vec.filled(p.points.len() / model.POINT, false)
+        for i in 0..p.count { drawn[std.bytes.load_u32_le(p.order, i * 4).to_u64()] = true }
+        for i in 0..p.points.len() / model.POINT {
+            if !drawn[i] { continue }
+            let o = i * model.POINT
+            let (q, n) = (spot(p, i), v3(f32_of(p.points, o + 12), f32_of(p.points, o + 16), f32_of(p.points, o + 20)))
+            let (a, b, who, most) = (math.Vec3.ZERO, math.Vec3.ZERO, 0u32, 0.0f32)
+            if p.bends {
+                for h in 0u64..4 {
+                    let much = p.points[o + 36 + h].to_f32() / 255.0
+                    if much <= 0.0 { continue }
+                    if much > most { most = much; who = p.points[o + 32 + h].to_u32() }
+                    let by = skin[p.points[o + 32 + h].to_u64()]
+                    a = a.add(by.transform_point3(q).scale(much))
+                    b = b.add(by.transform_vector3(n).scale(much))
+                }
+            } else {
+                let by = if p.on is .Some(j) { at[j].mul(p.lies) } else { p.lies }
+                a = by.transform_point3(q)
+                b = by.transform_vector3(n)
+                who = (m.bones.len() + part).to_u32()
+            }
+            let own = box_of(box(a.x), box(a.y), box(a.z))
+            f.before.push(f.last[own])
+            f.last[own] = f.at.len().to_u32()
+            f.at.push(a)
+            f.up.push(b.normalize_or_zero())
+            f.bone.push(who)
+        }
+    }
+    f
+}
+
+/// How deep this spot lies under the nearest skin, and whose skin that is. None: it is outside, or far from any.
+pub fn Flesh.over(f: Flesh, p: math.Vec3) -> Option<(f32, u32)> {
+    let (best, least) = (NOBODY, WIDE * WIDE)
+    let (x, y, z) = (box(p.x), box(p.y), box(p.z))
+    for k in 0i64..27 {
+        let j = f.last[box_of(x + k % 3 - 1, y + k / 3 % 3 - 1, z + k / 9 - 1)]
+        while j != NOBODY {
+            let d = p.distance_sq(f.at[j.to_u64()])
+            if d < least { least = d; best = j }
+            j = f.before[j.to_u64()]
+        }
+    }
+    if best == NOBODY { return .None }
+    let deep = f.at[best.to_u64()].sub(p).dot(f.up[best.to_u64()])
+    if deep < SEEN { .None } else { .Some((deep, f.bone[best.to_u64()])) }
+}
+
+/// Which share of his cloth is under his skin now, at its spots and in the middle of every triangle, how deep at most, and under whose bones: adds to `whose`.
+/// bones: how many he has; from there on `whose` counts hard parts.
+pub fn through(w: cloth.Worn, f: Flesh, bones: u64, mut whose: Vec<u64>) -> (f32, f32) {
+    let (all, under, deepest) = (0u64, 0u64, 0.0f32)
+    for t in 0..w.corners.len() / 3 {
+        let (a, b, c) = (w.at[w.corners[t * 3].to_u64()], w.at[w.corners[t * 3 + 1].to_u64()], w.at[w.corners[t * 3 + 2].to_u64()])
+        let sewn = w.hold[w.corners[t * 3].to_u64()] >= 1.0
+        for p in [a, a.add(b).add(c).scale(1.0 / 3.0)] {
+            all += 1
+            let .Some((deep, who)) = f.over(p) else { continue }
+            // what is sewn on under a pack or a collar lies in it for all we know, and nobody sees it
+            if who.to_u64() >= bones && sewn { continue }
+            under += 1
+            deepest = deepest.max(deep)
+            whose[who.to_u64()] += 1
+        }
+    }
+    (under.to_f32() / std.num.max(all, 1).to_f32(), deepest)
+}

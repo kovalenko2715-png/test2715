@@ -1,0 +1,22 @@
+/// The block mesher leaves no holes, and its points lie on the shape.
+namespace shapes
+
+@derive(Copy)
+priv struct Ball { r: f32 }
+
+impl Field for Ball {
+    fn form(f: Self, p: math.Vec3) -> f32 { p.length() - f.r }
+    fn dist(f: Self, p: math.Vec3) -> f32 { p.length() - f.r }
+    fn paint(_f: Self, _p: math.Vec3, _n: math.Vec3) -> Paint { Paint { c: math.Vec3.new(1.0, 1.0, 1.0), rough: 0.5 } }
+}
+
+test "a ball meshed in blocks is closed and round" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for step in [0.05f32, 0.031] {
+            let (m, holes) = mesh_sparse(Ball { r: 0.7 }, math.Vec3.new(-1.0, -1.0, -1.0), math.Vec3.new(1.0, 1.0, 1.0), step, 1.0)
+            assert holes == 0
+            assert m.tri.len() > 1000
+            for p in m.at { assert (p.length() - 0.7).abs() < step * 0.5 }
+        }
+    }
+}

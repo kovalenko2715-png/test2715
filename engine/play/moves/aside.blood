@@ -1,0 +1,147 @@
+/// Recorded moves that keep their hands out of the body: a drawn move doesn't know how fat the body is that wears it.
+/// Each arm is turned at the shoulder, just far enough and gently over time. Elbow, wrist and fingers stay as they were drawn.
+namespace moves
+
+/// Pictures a second that are looked at and written.
+priv const LOOKS: f32 = 30.0
+/// How long before and after a touch the arm makes way, in seconds.
+priv const EASE: f32 = 0.10
+/// Deeper than this is through, in metres.
+priv const SINKS: f32 = 0.004
+
+/// A model, and what is solid on it.
+pub struct Bulk { f: Frame, b: Body, skin: Vec<Prick> }
+
+/// What `keep_out` did: how deep the arms went before and after, in metres, and the furthest an arm was turned aside, in radians.
+@derive(Copy)
+pub struct Aside { pub was: f32, pub deep: f32, pub turned: f32 }
+
+/// Reads the skin once; good for any number of moves. For bodies on the shared human skeleton.
+pub fn Bulk.of(m: model.Model) -> Bulk fails { Bad } {
+    let f = Frame.of(m, Names {})?
+    let joints: Vec<u64> = [f.hips, f.spine, f.chest, f.neck, f.head, f.arm[0], f.fore[0], f.hand[0], f.arm[1], f.fore[1], f.hand[1]]
+    for n in ["spine_01", "spine_02"] { if m.bone(n) is .Some(i) { if !joints.contains(i) { joints.push(i) } } }
+    joints.sort()
+    joints.dedup()
+    let b = Body.of(f, weigh(m, 75.0)?, joints, [f.thigh[0], f.thigh[1]])?
+    b.solid(m, f, [f.arm[0], f.arm[1]], [])
+    let skin = b.pricks(m, f, 500)
+    Bulk { f, b: move b, skin }
+}
+
+/// The deepest a hand or forearm goes into trunk, head or thighs anywhere in the move, in metres, when, and for what part of the time it is more than a centimetre.
+pub fn Bulk.deep(mut k: Bulk, m: model.Model, v: model.Move) -> (f32, f32, f32) {
+    let worst = (0.0f32, 0.0f32, 0.0f32)
+    let now: Vec<model.Stand> = []
+    for i in 0..looks(v) + 1 {
+        let t = v.seconds * i.to_f32() / looks(v).to_f32()
+        stand_in(m, v, t, mut now)
+        k.b.lay(k.f, now, mut k.skin)
+        let here = 0.0f32
+        for side_ in 0u64..2 {
+            let (deep, _) = k.b.pressed(k.skin, side_ + 1, math.Vec3.ZERO, math.Quat.IDENTITY)
+            here = here.max(deep)
+        }
+        if here > worst.0 { worst = (here, t, worst.2) }
+        if here > 0.01 { worst.2 += 1.0 / (looks(v) + 1).to_f32() }
+    }
+    worst
+}
+
+/// The same move with both arms kept out of trunk, head and thighs. A move that is clear already comes back as it was.
+pub fn Bulk.keep_out(mut k: Bulk, m: model.Model, v: model.Move) -> (model.Move, Aside) {
+    let (was, _, _) = k.deep(m, v)
+    let most = 0.0f32
+    let n = looks(v)
+    let count = if v.loops { n } else { n + 1 }
+    let made: Vec<(u64, Vec<math.Quat>)> = []
+    let now: Vec<model.Stand> = []
+    for a in 0u64..2 {
+        let arm = k.f.arm[a]
+        // how far it is turned aside in each picture, seen from the chest
+        let aside = Vec.filled<math.Vec3>(count, math.Vec3.ZERO)
+        let touched = false
+        for round_ in 0u64..12 {
+            if round_ > 0 { aside = eased(aside, v.loops) }
+            for i in 0..count {
+                stand_in(m, v, v.seconds * i.to_f32() / n.to_f32(), mut now)
+                k.b.lay(k.f, now, mut k.skin)
+                let chest = k.f.joint(now, k.f.chest).turn
+                let hangs = k.f.joint(now, arm).at
+                let q = chest.mul(swung(aside[i])).mul(chest.conjugate())
+                let moved = false
+                for _ in 0u64..24 {
+                    let (deep, push) = k.b.pressed(k.skin, a + 1, hangs, q)
+                    if deep < 0.5 * SINKS || push == math.Vec3.ZERO { break }
+                    q = swung(push).mul(q).normalize_or_identity()
+                    moved = true
+                }
+                if moved {
+                    touched = true
+                    aside[i] = spun(chest.conjugate().mul(q).mul(chest))
+                }
+            }
+            if !touched { break }
+        }
+        if !touched { continue }
+        let keys: Vec<math.Quat> = []
+        for i in 0..n + 1 {
+            let e = aside[i % count]
+            most = most.max(e.length())
+            stand_in(m, v, v.seconds * i.to_f32() / n.to_f32(), mut now)
+            let chest = k.f.joint(now, k.f.chest).turn
+            let whole = k.f.joint(now, arm).turn
+            let up = whole.mul(now[arm].turn.conjugate())
+            let q = up.conjugate().mul(chest).mul(swung(e)).mul(chest.conjugate()).mul(whole).normalize_or_identity()
+            if i > 0 && q.dot(keys[i - 1]) < 0.0 { q = q.neg() }
+            keys.push(q)
+        }
+        made.push((arm, keys))
+    }
+    let tracks: Vec<model.Track> = []
+    for t in v.tracks {
+        let gone = t.turns.len() > 0 && made.any({ x => x.0 == t.bone })
+        if !gone { tracks.push(model.Track { bone: t.bone, turns: t.turns.clone(), places: t.places.clone(), times: t.times.clone() }) }
+        else if t.places.len() > 0 { tracks.push(model.Track { bone: t.bone, turns: [], places: t.places.clone(), times: t.times.clone() }) }
+    }
+    for (bone, keys) in made { tracks.push(model.Track { bone, turns: keys.clone(), places: [], times: [v.seconds * i.to_f32() / n.to_f32() for i in 0..n + 1] }) }
+    let out = model.Move { name: v.name.clone(), seconds: v.seconds, loops: v.loops, hit: v.hit, tracks, path: v.path.clone(), hits: v.hits.clone() }
+    let (deep, _, _) = k.deep(m, out)
+    (move out, Aside { was, deep, turned: most })
+}
+
+/// Puts what is solid where a pose has it. Then ask `sinks`.
+pub fn Bulk.stands(mut k: Bulk, now: Vec<model.Stand>) { k.b.lay(k.f, now, mut k.skin) }
+/// How deep a spot lies in trunk, head or thighs, in metres; 0 outside.
+pub fn Bulk.sinks(k: Bulk, at: math.Vec3) -> f32 { k.b.sinks(at) }
+
+priv fn looks(v: model.Move) -> u64 { (v.seconds * LOOKS).round().max(1.0).to_u64() }
+priv fn swung(v: math.Vec3) -> math.Quat {
+    let a = v.length()
+    if a < 1.0e-7 { math.Quat.IDENTITY } else { math.Quat.from_axis_angle(v.scale(1.0 / a), a) }
+}
+
+/// The pose at `t`; the end of a loop is its beginning.
+priv fn stand_in(m: model.Model, v: model.Move, t: f32, mut now: Vec<model.Stand>) {
+    now.clear()
+    for b in m.bones { now.push(b.rest) }
+    v.pose(t, mut now)
+}
+
+/// Spreads each turn over the pictures around it, so that the arm makes way before it has to.
+priv fn eased(v: [math.Vec3], loops: bool) -> Vec<math.Vec3> {
+    let n = v.len()
+    let wide = (2.5 * EASE * LOOKS).ceil().to_u64()
+    [{
+        let (sum, all) = (math.Vec3.ZERO, 0.0f32)
+        for d in 0..2 * wide + 1 {
+            let j = i + d
+            let at = if loops { (j + n * (wide / n + 1) - wide) % n } else { least(if j > wide { j - wide } else { 0 }, n - 1) }
+            let x = (d.to_f32() - wide.to_f32()) / (EASE * LOOKS)
+            let w = std.f32.exp(-0.5 * x * x)
+            sum = sum.add(v[at].scale(w))
+            all += w
+        }
+        sum.scale(1.0 / all)
+    } for i in 0..n]
+}

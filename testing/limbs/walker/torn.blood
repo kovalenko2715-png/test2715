@@ -1,0 +1,29 @@
+/// A long body that comes apart, and every part of it walks on.
+///
+///     let all = [w.whole()]; all[0].beast.put(at, face, ground)
+///     if all[0].tears(5) is .Some(rest) { all.push(move rest) }
+///     for p in all { let how = w.part(m, p, seconds, 0.0) }            // the bones of each: draw the same model once for every part
+namespace walker
+
+/// A part that walks by itself. first: which segment of the whole its first one is; legs: which leg of the whole each of its own is.
+pub struct Piece { pub beast: limbs.Beast, pub first: u64, pub legs: Vec<u64> }
+
+/// All of it in one part, not yet stood anywhere.
+pub fn Body.whole(w: Body) -> Piece { Piece { beast: w.beast(), first: 0, legs: [k for k in 0..w.legs.len()] } }
+/// Comes apart before its own segment k. What hung behind is handed back, with its legs and its speed.
+pub fn Piece.tears(mut p: Piece, k: u64) -> Option<Piece> {
+    let .Some((beast, which)) = p.beast.split(k) else { return .None }
+    let (front, back): (Vec<u64>, Vec<u64>) = ([], [p.legs[n] for n in which])
+    for n in 0..p.legs.len() { if !which.contains(n) { front.push(p.legs[n]) } }
+    p.legs = move front
+    .Some(Piece { beast: move beast, first: p.first + k, legs: move back })
+}
+/// How every bone stands for this part. The bones of the others are folded away.
+pub fn Body.part(w: Body, m: model.Model, p: Piece, seconds: f32, strike: f32) -> Shown { w.shown(m, p.beast, p.first, p.legs, seconds, strike) }
+/// A leg that this part has shed: which of the whole it was, and its bones.
+pub fn Body.part_lost(w: Body, m: model.Model, p: Piece, n: u64) -> (u64, Vec<model.Stand>) {
+    let d = p.beast.shed[n].clone()
+    d.leg = p.legs[d.leg]
+    let now = w.lost(m, d)
+    (d.leg, move now)
+}

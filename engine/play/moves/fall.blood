@@ -1,0 +1,377 @@
+/// Shoved, knocked down, lying there and getting up again: anybody on the human rig, on any ground.
+///
+///     fall.push(mut w, change)                               what hit them, as a change of speed in the world, metres a second
+///     if fall.busy() { fall.step(mut w, dt) { x, z => height(x, z) } } else { w.step(...) }
+///     w.perform(book, mut now)
+///     fall.pose(mut w, book, mut now)                        after every other pose; leaves it alone while they stand
+///
+/// What stands or lies around them goes into `fall.blocks`, in the world: whoever is pushed against a low one trips over it, a tall one holds them up.
+///
+/// Their place stays `w.at`: it follows the hips while they lie there, so an eye or a mind that looks at it needs to know nothing.
+namespace moves
+
+priv const UP: u32 = 0
+priv const REELS: u32 = 1
+/// the joints let go at the next pose
+priv const DROPS: u32 = 2
+priv const LIES: u32 = 3
+priv const RISES: u32 = 4
+/// The pose they lay in fades into the move over this long.
+priv const FADES: f32 = 0.45
+
+/// How much of a blow the part takes that was hit; the rest tips the whole body.
+priv const FIRST: f32 = 0.35
+
+pub struct Fall {
+    /// 0 to 1: how firmly the body holds together, and how quickly it steps to catch itself
+    pub stiff: f32 = 0.35
+    /// The cheat, as one number: a blow moves somebody who stands as if they weighed this many times more. A body whose shape could never keep its balance needs it.
+    pub steady: f32 = 1.0
+    /// the skin of a body that isn't shaped like a human: `Hide.of`
+    pub hide: Option<Hide> = .None
+    /// they stay down for good
+    pub dead: bool = false
+    /// what is in their way. Only looked at while `busy`, so it can be set at the blow and again whenever something moves
+    pub blocks: Vec<Block> = []
+    /// a foot was held: they go over it instead of flying off
+    trips: bool = false
+    phase: u32 = 0
+    rag: Ragdoll = Ragdoll {}
+    balance: Option<Balance> = .None
+    /// what they are thrown with when the joints let go, in the world
+    speed: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// where the last blow landed, in the world, and what it did: that part goes first, and the feet stay behind
+    blow: Option<(math.Vec3, math.Vec3)> = .None
+    /// time that is still to be simulated then
+    tail: f32 = 0.0
+    lies: f32 = 0.0
+    rises: f32 = 0.0
+    /// hit again while getting up
+    half: bool = false
+    takes: f32 = 1.0
+    clip: str = ""
+    /// where in that move they begin, and how long they take to get into its first pose, both in seconds
+    opens: f32 = 0.0
+    fades: f32 = FADES
+    /// the pose they lost their feet in: hands, feet and tail keep it while they lie, and the skin was measured in it
+    lost: Vec<model.Stand> = []
+    from: Vec<model.Stand> = []
+    /// how hard each joint was driven past its limit in the last step
+    strains: [f32; 11] = [0.0; 11]
+    /// the ground they get up from
+    slope: math.Vec3 = math.Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+}
+
+/// The body is theirs no longer: step this instead of the walker.
+pub fn Fall.busy(f: Fall) -> bool { f.phase != UP }
+/// They have lost their feet: falling, lying or getting up.
+pub fn Fall.down(f: Fall) -> bool { f.phase >= DROPS }
+/// They are getting up, 0 to 1. Below 0 they aren't.
+pub fn Fall.rising(f: Fall) -> f32 { if f.phase == RISES { f.rises / f.takes } else { -1.0 } }
+
+/// A change of speed. Somebody standing tries to catch it with a step, somebody walking stumbles on, and a hard one or one in the air takes them off their feet.
+pub fn Fall.push(mut f: Fall, mut w: Walker, change: math.Vec3) {
+    let hard = level(change).length()
+    if hard < 0.001 && change.y.abs() < 0.001 { return }
+    if f.phase == DROPS { f.speed = f.speed.add(change); return }
+    if f.phase == LIES {
+        f.rag.carry(turned(-w.face).mul_vec3(change))
+        return
+    }
+    if f.phase == RISES {
+        f.lets_go(change)
+        f.half = true
+        return
+    }
+    let runs = f.phase == UP && w.speed.length() > 0.6
+    // the longer the legs, the further a step catches
+    let most = 2.6 * w.frame.pace()
+    if w.flies || w.climbs >= 0.0 || w.rolls >= 0.0 || hard > most || change.y > 0.8 || (runs && hard > 1.5) {
+        f.lets_go(w.speed.add(change))
+        return
+    }
+    if runs { w.speed = w.speed.add(level(change)); return }
+    let local = turned(-w.face).mul_vec3(change)
+    let b = f.balance ?? Balance.new(w.frame)
+    b.push(local)
+    f.balance = .Some(b)
+    f.phase = REELS
+    w.speed = math.Vec3.ZERO
+    w.strikes = -1.0
+}
+/// The same from something that lands at a spot, in the world. The feet stay where they stand, so a blow to the chest tips the body over
+/// them, and the part that was hit goes first. Whoever lies there is only moved where they are hit.
+pub fn Fall.blow(mut f: Fall, mut w: Walker, at: math.Vec3, change: math.Vec3) {
+    let back = turned(-w.face)
+    if f.phase == LIES {
+        f.rag.struck(back.mul_vec3(at.sub(w.at)), back.mul_vec3(change))
+        return
+    }
+    let stands = (f.phase == UP || f.phase == REELS) && !w.flies && w.climbs < 0.0 && w.rolls < 0.0
+    let felt = if stands { change.scale(1.0 / f.steady.max(0.01)) } else { change }
+    f.push(mut w, felt)
+    // whoever ran on through it has forgotten it
+    if stands && f.phase != UP { f.blow = .Some((at, felt)) }
+}
+/// Part of somebody else is here, a ball in the world: whoever lies there makes room for it, `most` metres at a time.
+pub fn Fall.beside(mut f: Fall, w: Walker, at: math.Vec3, radius: f32, most: f32) {
+    if f.phase == LIES { f.rag.beside(turned(-w.face).mul_vec3(at.sub(w.at)), radius, most) }
+}
+/// How fast the body goes as a whole, in the world. What strikes it needs to know, or it strikes twice.
+pub fn Fall.speed(f: Fall, w: Walker) -> math.Vec3 {
+    if f.phase == DROPS { return f.speed }
+    if f.phase == LIES { return turned(w.face).mul_vec3(f.rag.speed()) }
+    if f.balance is .Some(b) { return turned(w.face).mul_vec3(b.speed) }
+    w.speed
+}
+/// How hard each joint was forced past its limit during the last `step`, in degrees a second, in the order of `PIECES`: the joint above that piece.
+/// 0 while they stand. A blow between two steps counts in the next one, and the first moments of a fall do too.
+pub fn Fall.strain(f: Fall) -> [f32; 11] { f.strains }
+// How much slower than a human everything about them goes, by the length of their legs: a pendulum twice as long swings 1.4 times slower.
+priv fn Frame.pace(f: Frame) -> f32 { (f.leg / RIG_LEG).sqrt() }
+/// Off their feet at once, with this speed in the world.
+pub fn Fall.lets_go(mut f: Fall, speed: math.Vec3) {
+    f.phase = DROPS
+    f.speed = speed
+    f.tail = 0.0
+}
+
+/// Something round and heavy rolls into them: its middle, its speed, how big it is and how much it weighs. Call it in every picture. True when it has thrown them.
+pub fn Fall.ball(mut f: Fall, mut w: Walker, at: math.Vec3, speed: math.Vec3, radius: f32, kg: f32) -> bool {
+    if f.phase == LIES {
+        f.rag.ball(turned(-w.face).mul_vec3(at.sub(w.at)), radius)
+        return false
+    }
+    let size = w.frame.leg / RIG_LEG
+    let near = math.Vec3.new(w.at.x, at.y.max(w.at.y + 0.25 * size).min(w.at.y + 1.55 * size), w.at.z)
+    let off = near.sub(at)
+    if off.length() > radius + 0.28 * size { return false }
+    let way = off.normalize_or_zero()
+    let meets = speed.sub(w.speed).dot(way)
+    if meets < 0.3 { return false }
+    // a little bounce; 80 kg stand in its way
+    f.push(mut w, way.scale(meets * 1.25 * kg / (kg + 80.0)))
+    true
+}
+
+/// One moment further while `busy`. `ground` is the same height the walker gets.
+pub fn Fall.step(mut f: Fall, mut w: Walker, dt: f32, ground: (f32, f32) -> f32) {
+    if dt <= 0.0 { return }
+    f.strains = [0.0; 11]
+    if f.phase == UP { return }
+    let round = turned(w.face)
+    let at = w.at
+    if f.phase == REELS {
+        let b = f.balance ?? Balance.new(w.frame)
+        let near = [k.seen(at, w.face) for k in f.blocks]
+        let tail = 0.0f32
+        let left = dt
+        while left > 0.0 && !b.fallen {
+            // a foot in a hurry would jump a log between two pictures
+            let bit = if near.is_empty() { left } else { left.min(TICK) }
+            left -= bit
+            tail = b.step(bit, f.stiff) + left
+            for k in near { if !b.fallen && b.meets(k) { f.trips = true; tail = left } }
+        }
+        b.on { x, z =>
+            let p = at.add(round.mul_vec3(math.Vec3.new(x, 0.0, z)))
+            let high = ground(p.x, p.z) - at.y
+            for k in near { if k.top() < 0.3 * w.frame.leg && k.over(math.Vec3.new(x, 0.0, z), 0.0) { high = high.max(k.top()) } }
+            high
+        }
+        if b.fallen {
+            f.phase = DROPS
+            f.speed = round.mul_vec3(b.speed)
+            f.tail = tail
+        } else if !b.stepping() && b.transfer == 0.0 && b.speed.length() < 0.05 {
+            let to = at.add(round.mul_vec3(b.centre))
+            w.put(math.Vec3.new(to.x, ground(to.x, to.z), to.z), w.face)
+            f.phase = UP
+            f.blow = .None
+            f.balance = .None
+            return
+        }
+        f.balance = .Some(b)
+        return
+    }
+    // out of sight nobody draws them: the fall waits for whoever looks
+    if f.phase == DROPS { f.tail = (f.tail + dt).min(0.1); return }
+    if f.phase == RISES {
+        f.rises += dt
+        let high = ground(w.at.x, w.at.z)
+        w.at.y += (high - w.at.y) * soft(FADES, f.takes * 0.8, f.rises)
+        // out of whatever they lay on, before they stand up in it
+        let off = math.Vec3.ZERO
+        for k in f.blocks { off = off.add(k.aside(w.at, 0.7 * w.frame.leg)) }
+        w.at = w.at.add(off.scale((dt * 5.0).min(1.0)))
+        if f.rises >= f.takes { f.phase = UP; w.put(math.Vec3.new(w.at.x, high, w.at.z), w.face) }
+        return
+    }
+    if f.dead && f.rag.dozes(dt) { f.strains = [0.0; 11]; f.lies += dt; return }
+    f.rag.blocks = [k.seen(at, w.face) for k in f.blocks]
+    // nobody stays sitting on a crate or lying across it: they work their way off it
+    for k in f.rag.blocks {
+        let hips = f.rag.hips()
+        let out = k.aside(hips, 0.25 * w.frame.leg)
+        if f.lies > 0.7 && out.length() > 0.0 && hips.y > 0.5 * k.top() { f.rag.slide(out.normalize_or_zero().scale(soft(0.7, 1.2, f.lies) * 0.9 * w.frame.pace() * dt)) }
+    }
+    // high in the air there is nothing to tip over
+    if f.lies > 0.4 && f.rag.hips().y > 0.4 * w.frame.leg && f.rag.hips().y < 1.4 * w.frame.leg { f.rag.tips(8.0 * dt) }
+    // they fight the fall, then the limbs sink down
+    f.rag.step_on(dt, f.stiff * 0.6 * (1.0 - soft(0.5, 1.3, f.lies))) { x, z =>
+        let p = at.add(round.mul_vec3(math.Vec3.new(x, 0.0, z)))
+        ground(p.x, p.z) - at.y
+    }
+    f.strains = f.rag.strained()
+    // their place goes along with the hips
+    let hips = at.add(round.mul_vec3(f.rag.hips()))
+    let on = math.Vec3.new(hips.x, ground(hips.x, hips.z), hips.z)
+    f.rag.shift(round.conjugate().mul_vec3(on.sub(at)))
+    w.at = on
+    f.lies += dt
+    f.slope = slope_at(on, ground)
+    if !f.dead && ((f.lies > 1.0 && f.rag.still() > 0.35) || (f.lies > 4.5 && f.slope.y > 0.77 && f.rag.slow > 0.5) || f.lies > 9.0) { f.phase = RISES; f.rises = -1.0 }
+}
+
+/// Draws whatever the fall has made of them, over the pose they had. True while it does.
+pub fn Fall.pose(mut f: Fall, mut w: Walker, l: Library, mut now: Vec<model.Stand>) -> bool {
+    if f.phase == UP { return false }
+    if f.phase == REELS || f.phase == DROPS {
+        if f.balance is .Some(b) { b.pose(w.frame, mut now) }
+        if f.phase == REELS { return true }
+        if f.half { f.rise_pose(w, l, mut now); f.half = false }
+        f.rag.capture(w.frame, now)
+        f.lost = now.clone()
+        if f.hide is .Some(h) { f.rag.wear(h, w.frame, now) }
+        let back = turned(-w.face)
+        if f.trips { f.rag.topple(back.mul_vec3(f.speed)) } else if f.blow is .Some((at, change)) {
+            f.rag.topple(back.mul_vec3(f.speed.sub(change.scale(FIRST))))
+            f.rag.struck(back.mul_vec3(at.sub(w.at)), back.mul_vec3(change.scale(FIRST)))
+        } else { f.rag.carry(back.mul_vec3(f.speed)) }
+        f.blow = .None
+        f.trips = false
+        f.balance = .None
+        f.phase = LIES
+        f.lies = 0.0
+        w.speed = math.Vec3.ZERO
+        w.flies = false
+        w.climbs = -1.0
+        w.rolls = -1.0
+        w.strikes = -1.0
+    }
+    if f.rises < 0.0 || f.phase == LIES { for i in 0..std.num.min(now.len(), f.lost.len()) { now[i] = f.lost[i] } }
+    if f.phase == LIES { f.rag.pose(w.frame, mut now); return true }
+    if f.rises < 0.0 { f.turns_to_rise(mut w, l, mut now) }
+    f.rise_pose(w, l, mut now)
+    true
+}
+
+// Lying on the back or on the belly: each has a move of its own. Turn that move until its body lies along theirs.
+priv fn Fall.turns_to_rise(mut f: Fall, mut w: Walker, l: Library, mut now: Vec<model.Stand>) {
+    let fr: view Frame = w.frame
+    f.rag.pose(fr, mut now)
+    let hips = fr.joint(now, fr.hips)
+    let chest = fr.joint(now, fr.chest)
+    let faces = chest.turn.mul(fr.turn[fr.chest].conjugate()).mul_vec3(math.Vec3.Z)
+    f.clip = if faces.y > 0.0 { "LayToIdle" } else { "Crawl_Exit" }
+    f.opens = 0.0
+    f.fades = FADES
+    // a book without the way up from the belly, as ours is: up on the knees first, and on from there as somebody who knelt at work
+    if l.find(f.clip) is .None && l.find("Fixing_Kneeling") is .Some(kneels) { f.clip = "Fixing_Kneeling"; f.opens = l.last_low(kneels, fr); f.fades = 0.9 }
+    let i = l.find(f.clip) ?? 0
+    f.takes = (l.all[i].act.seconds - f.opens) * fr.pace() + f.fades - FADES
+    f.rises = 0.0
+    let first: Vec<model.Stand> = []
+    l.pose(i, f.opens, mut first)
+    let a = fr.joint(first, fr.hips).at
+    let b = fr.joint(first, fr.neck).at.sub(a)
+    let to = fr.joint(now, fr.neck).at.sub(hips.at)
+    let turn = wrap(std.f32.atan2(to.x, to.z) - std.f32.atan2(b.x, b.z))
+    let face = wrap(w.face + turn)
+    // the hips stay where they are: the place under them moves instead
+    let hold = w.at.add(turned(w.face).mul_vec3(hips.at))
+    let up = turned(-face).mul_vec3(f.slope)
+    let tilt = math.Quat.from_rotation_arc(math.Vec3.Y, up)
+    let off = turned(face).mul_vec3(tilt.mul_vec3(math.Vec3.new(a.x, 0.0, a.z)))
+    let on = hold.sub(off)
+    let high = w.at.y - (f.slope.x * (on.x - w.at.x) + f.slope.z * (on.z - w.at.z)) / f.slope.y.max(0.3)
+    w.put(math.Vec3.new(on.x, high, on.z), face)
+    // the pose they lay in, as it looks from the new place
+    let rest = tilt.conjugate().mul(turned(-turn))
+    let was = tilt.conjugate().mul(turned(-face)).mul_vec3(hold.sub(w.at))
+    let root = fr.joint(now, fr.up[fr.hips])
+    now[fr.hips].at = root.turn.conjugate().mul_vec3(was.sub(root.at))
+    now[fr.hips].turn = root.turn.conjugate().mul(rest).mul(hips.turn).normalize_or_identity()
+    f.from = now.clone()
+}
+priv fn Fall.rise_pose(f: Fall, w: Walker, l: Library, mut now: Vec<model.Stand>) {
+    let fr: view Frame = w.frame
+    let idle: Vec<model.Stand> = []
+    if f.takes - f.rises < 0.25 {
+        for s in now { idle.push(s) }
+    }
+    // the move waits in its first pose until the longer fade is nearly over
+    l.pose(l.find(f.clip) ?? 0, f.opens + (f.rises - (f.fades - FADES)).max(0.0) / fr.pace(), mut now)
+    if f.rises < f.fades { model.blend(f.from, mut now, f.rises / f.fades) }
+    if idle.len() > 0 {
+        model.blend(now, mut idle, 1.0 - (f.takes - f.rises) / 0.25)
+        now = move idle
+    }
+    // along the slope while they lie, upright once they stand
+    let lean = 1.0 - soft(f.fades, f.takes * 0.8, f.rises)
+    let up = turned(-w.face).mul_vec3(f.slope)
+    if lean > 0.0 {
+        let tilt = math.Quat.IDENTITY.slerp(math.Quat.from_rotation_arc(math.Vec3.Y, up), lean)
+        let top = fr.hips
+        while fr.up[top] != top { top = fr.up[top] }
+        now[top].at = tilt.mul_vec3(now[top].at)
+        now[top].turn = tilt.mul(now[top].turn).normalize_or_identity()
+    }
+    // halfway between two poses, or lifted out of the ground, a limb may point where it can't go
+    fr.ease(mut now)
+    fr.over(mut now, up)
+    // a shin or a forearm that may not bend out of the way takes the whole limb up with it; the hip gives way a little, and only while they roll over
+    for _ in 0u64..2 {
+        fr.eased(mut now, false)
+        for i in 0u64..2 { for (bone, end) in [(fr.arm[i], fr.hand[i]), (fr.thigh[i], fr.foot[i])] { fr.lift(mut now, bone, end, up, 0.0) } }
+    }
+    fr.eased(mut now, false)
+    // whatever hangs lowest carries them: they neither sink in nor hover
+    if f.hide is .Some(h) {
+        let parent = fr.joint(now, fr.up[fr.hips]).turn
+        let off = h.lowest(fr, now, up)
+        if off > 0.0 { off *= soft(0.0, 0.3, f.rises) }
+        off *= 1.0 - soft(f.takes - 0.25, f.takes, f.rises)
+        now[fr.hips].at = now[fr.hips].at.sub(parent.conjugate().mul_vec3(up.scale(off)))
+    }
+}
+/// How far the middle of a joint keeps from the ground, on a human's legs. Small bodies have thin limbs: this much under a small goblin left it hanging in the air.
+priv const ROOM: f32 = 0.045
+// Between the pose they lay in and the move the limbs take the short way, through the ground: lift the trunk out of it, then turn each limb joint by joint until it lies on top. `up`: the way the ground faces, and it runs through the origin.
+priv fn Frame.over(f: Frame, mut now: Vec<model.Stand>, up: math.Vec3) {
+    let room = ROOM * f.leg / RIG_LEG
+    let least = room
+    for bone in [f.hips, f.chest, f.head, f.arm[0], f.arm[1], f.thigh[0], f.thigh[1]] { least = least.min(f.joint(now, bone).at.dot(up)) }
+    if least < room {
+        let parent = f.joint(now, f.up[f.hips]).turn
+        now[f.hips].at = now[f.hips].at.add(parent.conjugate().mul_vec3(math.Vec3.Y.scale((room - least) / up.y.max(0.3))))
+    }
+    for i in 0u64..2 {
+        for (bone, end) in [(f.arm[i], f.fore[i]), (f.fore[i], f.hand[i]), (f.thigh[i], f.shin[i]), (f.shin[i], f.foot[i])] {
+            f.lift(mut now, bone, end, up, room)
+        }
+    }
+}
+/// Turns a bone until what hangs on it, `end`, lies this high above the ground.
+priv fn Frame.lift(f: Frame, mut now: Vec<model.Stand>, bone: u64, end: u64, up: math.Vec3, room: f32) {
+    let from = f.joint(now, bone)
+    let link = f.joint(now, end).at.sub(from.at)
+    if from.at.dot(up) + link.dot(up) >= room { return }
+    let long = link.length()
+    let rise = (room - from.at.dot(up)).max(-long).min(long)
+    let flat = link.sub(up.scale(link.dot(up)))
+    if flat.length() < 0.001 { flat = math.Vec3.Z.sub(up.scale(up.z)) }
+    let to = flat.normalize_or_zero().scale((long * long - rise * rise).max(0.0).sqrt()).add(up.scale(rise))
+    let parent = f.joint(now, f.up[bone]).turn
+    now[bone].turn = parent.conjugate().mul(math.Quat.from_rotation_arc(link.normalize_or_zero(), to.normalize_or_zero())).mul(from.turn).normalize_or_identity()
+}

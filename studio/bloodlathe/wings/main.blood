@@ -1,0 +1,383 @@
+/// wings on BODY.glb OUT.glb [bat|feathers] [size=1.0] [colours=#skin,#between]
+///     gives a finished person or beast a pair of wings of its own size, folded in every move it has, and two new moves to fly with: Hover and Fly.
+///     Nobody drew the beat. It is one beat of the flyers in testing/limbs, whose wings push air and follow a measured bat.
+///     colours: over the bones or small feathers, then between the bones or long feathers. Left out, they come from the body's own back.
+/// wings check FILE.glb        opens it again: are both wings there, do the loops close, does skin tear, does anything go through the ground, also where it walks, and do folded wings stay out of the body? Ends with 2 if not.
+namespace wings
+
+fn turned(t: model.Stand, p: model.Stand) -> model.Stand { model.Stand { turn: t.turn.mul(p.turn).normalize_or_identity(), at: t.at.add(t.turn.mul_vec3(p.at)) } }
+/// p, seen from t.
+fn within(t: model.Stand, p: model.Stand) -> model.Stand { let back = t.turn.conjugate(); model.Stand { turn: back.mul(p.turn).normalize_or_identity(), at: back.mul_vec3(p.at.sub(t.at)) } }
+fn undone(p: model.Stand) -> math.Mat4 { let back = p.turn.conjugate(); math.Mat4.from_rotation_translation(back, back.mul_vec3(p.at).neg()) }
+
+fn over(p: math.Vec3, side: f32) -> math.Vec3 { v(p.x * side, p.y, p.z) }
+/// A joint of the left wing, in the model's space, for the left or the right side.
+fn Seat.world(s: Seat, j: Joint, side: f32) -> model.Stand {
+    let up = if j.face.length() < 0.01 { math.Vec3.Y } else { j.face }
+    model.Stand { turn: moves.faced(over(j.way, side), over(up, side)), at: over(s.hinge.add(j.at.scale(s.size)), side) }
+}
+/// The hind corner of a bat's skin is at the flank. at: in spans from the hinge.
+fn Seat.pinned(s: Seat, wing: Vec<Joint>, feathers: bool) -> Vec<Joint> {
+    let out = wing.clone()
+    if !feathers { out[FLANK] = Joint { up: .None, at: s.flank.sub(s.hinge).scale(1.0 / s.size), way: math.Vec3.Z, face: math.Vec3.Y } }
+    move out
+}
+/// Turns a whole wing about its hinge.
+fn swung(wing: Vec<Joint>, by: math.Quat) -> Vec<Joint> { [Joint { up: j.up, at: by.mul_vec3(j.at), way: by.mul_vec3(j.way), face: by.mul_vec3(j.face) } for j in wing] }
+
+/// How far a wing held so sticks up over its hinge, out to the side and to the front, and behind, in spans.
+fn sprawl(skin: Skin, bind: Vec<Joint>, now: Vec<Joint>) -> (math.Vec3, f32) {
+    let (far, behind) = (math.Vec3.ZERO, 0.0f32)
+    for i in 0..skin.dots.len() {
+        if i % 5 != 0 { continue }
+        let d = skin.dots[i]
+        let p = math.Vec3.ZERO
+        for k in 0u64..6 {
+            if d.on.much[k] <= 0.0 { continue }
+            let (a, e) = (bind[d.on.bone[k]], now[d.on.bone[k]])
+            p = p.add(e.at.add(moves.faced(e.way, e.face).mul_vec3(moves.faced(a.way, a.face).conjugate().mul_vec3(d.at.sub(a.at)))).scale(d.on.much[k]))
+        }
+        far = far.max(v(p.x.abs(), p.y, p.z))
+        behind = behind.max(-p.z)
+    }
+    (far, behind)
+}
+
+/// How much of a folded wing is inside the body, leaving out what is near the hinge or grows at the flank.
+fn Seat.buried(s: Seat, h: Hull, skin: Skin, bind: Vec<Joint>, now: Vec<Joint>) -> f32 {
+    let (inside, all) = (0.0f32, 0.0f32)
+    for i in 0..skin.dots.len() {
+        if i % 3 != 0 { continue }
+        let d = skin.dots[i]
+        let p = math.Vec3.ZERO
+        for k in 0u64..6 {
+            if d.on.much[k] <= 0.0 { continue }
+            let (a, e) = (bind[d.on.bone[k]], now[d.on.bone[k]])
+            let own = moves.faced(a.way, a.face).conjugate().mul_vec3(d.at.sub(a.at))
+            p = p.add(e.at.add(moves.faced(e.way, e.face).mul_vec3(own)).scale(d.on.much[k]))
+        }
+        // nor may it hang down to the floor: then nothing else counts
+        if s.hinge.y + p.y * s.size < 0.05 * s.size + (if s.person { 0.05 * s.hinge.y } else { 0.0 }) { inside += 50.0 }
+        if p.length() < 0.10 { continue }
+        all += 1.0
+        // over to the other side is as bad: there it meets its twin
+        if s.hinge.x + p.x * s.size < 0.0 || h.holds(s.hinge.add(p.scale(s.size)), 0.012 * s.size) { inside += 1.0 }
+    }
+    inside / all.max(1.0)
+}
+
+fn four(mut to: Vec<u8>, x: u32) { for k in 0u32..4 { to.push(((x >> (k * 8)) & 255).to_u8()) } }
+fn part(name: str, s: Skin, seat: Seat, side: f32, first: u64, material: u64) -> model.Part {
+    let points: Vec<u8> = []
+    let (low, high) = (math.Vec3.splat(1.0e9), math.Vec3.splat(-1.0e9))
+    for d in s.dots {
+        let p = seat.hinge.add(d.at.scale(seat.size))
+        p.x *= side
+        low = low.min(p)
+        high = high.max(p)
+        for x in [p.x, p.y, p.z, d.face.x * side, d.face.y, d.face.z, d.uv.x, d.uv.y] { four(mut points, x.to_bits()) }
+        let (bones, shares) = d.on.bytes()
+        for b in bones { points.push((first + b).to_u8()) }
+        for b in shares { points.push(b) }
+        for _k in 0u64..16 { points.push(0) }
+    }
+    let order: Vec<u8> = []
+    for i in 0..s.tri.len() / 3 {
+        let t = [s.tri[i * 3], s.tri[i * 3 + 1], s.tri[i * 3 + 2]]
+        for k in (if side > 0.0 { t } else { [t[0], t[2], t[1]] }) { four(mut order, k) }
+    }
+    model.Part { name: name.clone(), points: move points, count: s.tri.len(), order: move order, material, bends: true, on: .None, lies: math.Mat4.IDENTITY, low, high }
+}
+
+/// What the body does by itself while it flies: its idle move, stretched so that whole beats fit into it.
+fn idle(m: model.Model) -> Option<u64> {
+    for n in ["Stand", "Idle", "Idle_Loop"] { if m.move_named(n) is .Some(k) { return .Some(k) } }
+    .None
+}
+/// Legs let go: which bone, how far back in a hover and on its way, in radians.
+fn legs(person: bool) -> Vec<(str, f32, f32)> {
+    if person { return [("thigh_l", 0.10f32, 0.30f32), ("calf_l", 0.45, 0.30), ("foot_l", 0.45, 0.70), ("thigh_r", -0.12, 0.16), ("calf_r", 0.75, 0.50), ("foot_r", 0.45, 0.70)].to_vec() }
+    let all: Vec<(str, f32, f32)> = []
+    for (side, late) in [("Left", 0.0f32), ("Right", 0.08)] {
+        all.push(("Front${side}Thigh", 0.35 + late, 0.75 + late)); all.push(("Front${side}Shin", -0.55, -0.95)); all.push(("Front${side}Foot", 0.45, 0.80))
+        all.push(("Back${side}Thigh", 0.30 - late, 0.85 - late)); all.push(("Back${side}Shin", 0.10, 0.25)); all.push(("Back${side}Foot", 0.40, 0.70))
+    }
+    // an animal on the free bones: tucked up under it, the hind legs trailing on its way
+    for (side, late) in [("L", 0.0f32), ("R", 0.08)] {
+        all.push(("FrontUpperLeg.$side", -0.55 + late, -0.35 + late)); all.push(("FrontLowerLeg.$side", 1.15, 1.05)); all.push(("IKFrontLeg.$side", 0.55, 0.65))
+        all.push(("BackLeg.$side", 0.15 + late, 0.55 + late)); all.push(("BackUpperLeg.$side", 0.15, 0.35)); all.push(("BackLowerLeg.$side", 0.15, 0.55)); all.push(("IKBackLeg.$side", 0.50, 0.90))
+    }
+    all
+}
+
+/// Hover or Fly, as a move of the winged model.
+fn flight(m: model.Model, name: str, s: Seat, b: Beat, feathers: bool, first: [u64; 2]) -> model.Move {
+    let beat = (b.all.len() - 1).to_f32() / 60.0 * s.size.sqrt()
+    let calm = idle(m)
+    let many = match calm { .Some(k) => (m.moves[k].seconds / beat).round().max(1.0).min(8.0), .None => 1.0 }
+    let whole = beat * many
+    let tracks: Vec<model.Track> = []
+    let resting_ = resting(m)
+    let loose = legs(s.person)
+    let still: Vec<model.Stand> = []
+    if calm is .Some(k) { m.pose(k, 0.0, mut still) } else { still = resting_.clone() }
+    // arms, necks, tail and head go on living
+    if calm is .Some(k) { for t in m.moves[k].tracks {
+        if t.bone == 0 || loose.find_index({ l => l.0 == m.bones[t.bone].name }) is .Some(_) { continue }
+        let c = t.clone()
+        for q in 0..c.times.len() { c.times[q] = c.times[q] / m.moves[k].seconds * whole }
+        tracks.push(move c)
+    } }
+    // legs swing a little with every beat
+    let steps = 8u64 * many.to_u64()
+    let times = [i.to_f32() / steps.to_f32() * whole for i in 0..=steps]
+    let ways: Vec<(u64, Vec<math.Quat>)> = []
+    for l in loose { if m.bone(l.0) is .Some(q) { ways.push((q, [])) } }
+    for i in 0..=steps {
+        let now = still.clone()
+        for l in loose {
+            let .Some(q) = m.bone(l.0) else { continue }
+            let far = if name == "Fly" { l.2 } else { l.1 }
+            m.turn(mut now, q, math.Quat.from_rotation_x(far + 0.05 * std.f32.sin((i % 8).to_f32() * 0.25 * std.f32.PI - 0.9 - far)))
+        }
+        for w in mut ways { w.1.push(now[w.0].turn) }
+    }
+    for w in ways { tracks.push(model.Track { bone: w.0, turns: w.1.clone(), places: [], times: times.clone() }) }
+    // the wings, thirty pictures a second at the size they were flown at
+    let n = b.all.len() - 1
+    let keys: Vec<(u64, f32)> = []
+    for r in 0..many.to_u64() { for i in 0..n { if i % 2 == 0 { keys.push((i, (r.to_f32() + i.to_f32() / n.to_f32()) * beat)) } } }
+    keys.push((n, whole))
+    let clock = [k.1 for k in keys]
+    let chest = stands(m, resting_)[s.chest]
+    for side in 0u64..2 {
+        let sign = if side == 0 { 1.0f32 } else { -1.0 }
+        let count = b.folded.len()
+        let turns: Vec<Vec<math.Quat>> = [[] for _i in 0..count]
+        let places: Vec<Vec<math.Vec3>> = [[] for _i in 0..count]
+        for (i, _t) in keys {
+            let wing = s.pinned(b.all[i].wing, feathers)
+            let at = [s.world(j, sign) for j in wing]
+            for q in 0..count {
+                let own = within(match wing[q].up { .Some(u) => at[u], .None => chest }, at[q])
+                turns[q].push(own.turn)
+                places[q].push(own.at)
+            }
+        }
+        for q in 0..count {
+            let bone = first[side] + q
+            let moved = false
+            for p in places[q] { if p.distance(places[q][0]) > 0.002 * s.size { moved = true } }
+            tracks.push(model.Track { bone, turns: turns[q].clone(), places: [], times: clock.clone() })
+            tracks.push(if moved { model.Track { bone, turns: [], places: places[q].clone(), times: clock.clone() } } else { model.Track { bone, turns: [], places: [places[q][0], places[q][0]].to_vec(), times: [0.0f32, whole].to_vec() } })
+        }
+    }
+    // the whole body: it leans, and rises and sinks with every beat
+    let root = still[0]
+    let turns: Vec<math.Quat> = []
+    let places: Vec<math.Vec3> = []
+    for (i, _t) in keys {
+        let k: view Moment = b.all[i]
+        let t = model.Stand { turn: k.lean, at: s.mid.sub(k.lean.mul_vec3(s.mid)).add(k.off.scale(s.size)) }
+        let w = turned(t, root)
+        turns.push(w.turn)
+        places.push(w.at)
+    }
+    tracks.push(model.Track { bone: 0, turns: move turns, places: [], times: clock.clone() })
+    tracks.push(model.Track { bone: 0, turns: [], places: move places, times: clock.clone() })
+    model.Move { name: name.clone(), seconds: whole, loops: true, hit: 0.0, tracks: move tracks }
+}
+/// The lowest spot of anything in a move.
+fn lowest(m: model.Model, k: u64, pictures: u64) -> f32 {
+    let low = 1.0e9f32
+    let now: Vec<model.Stand> = []
+    for i in 0..pictures {
+        m.pose(k, m.moves[k].seconds * i.to_f32() / pictures.to_f32(), mut now)
+        for wings_ in [false, true] { skinned(m, now, wings_, { _k, _i, p, _n => low = low.min(p.y) }) }
+    }
+    low
+}
+
+fn flyer(person: bool) -> limbs.Beast { if person { limbs.angel() } else { limbs.dragon() } }
+/// Gives a model wings. Hands back what there is to say about them.
+fn winged(mut m: model.Model, feathers: bool, size: f32, dye: Option<Dye>) -> str fails { model.Bad, image.Error } {
+    if m.bones.find_index({ b => b.name == "LeftWingArm" }) is .Some(_) { fail model.Bad { why: "it has wings already" } }
+    let each = names(feathers)
+    if m.bones.len() + 2 * each.len() > 255 { fail model.Bad { why: "too many bones for wings: ${m.bones.len()}, and at most 255 with them" } }
+    let h = hull(m)
+    let s = seat(m, h, size)?
+    let colours = match dye { .Some(d) => d, .None => dyed(m, s, feathers)? }
+    let fast = flyer(s.person).airspeed * 0.8
+    let hover = beat(feathers, flyer(s.person), 12.0, 0.0)
+    let fly = beat(feathers, flyer(s.person), 12.0, fast)
+    // from here on a span is a length of this body
+    s.size *= hover.span
+    let skin = if feathers { feather_skin() } else { bat_skin() }
+    let bind = spread(feathers)
+    // folded as far open as it must be to lie beside the body and not in it
+    let (folded, least) = (s.pinned(hover.folded, feathers), 99.0f32)
+    let open = 0.0f32
+    // a person's go farther back, and higher if they would drag; a beast's farther apart at the tail, and down beside its flanks
+    for tilt in [0.0f32, 0.08, 0.16, 0.24, 0.32, 0.40, 0.50] { for i in 0u64..11 {
+        if least < 0.03 { break }
+        let a = i.to_f32() * 0.1
+        let by = if s.person { math.Quat.from_rotation_z(1.6 * tilt).mul(math.Quat.from_rotation_y(a)) } else { math.Quat.from_rotation_y(-a).mul(math.Quat.from_rotation_x(-tilt)) }
+        let try_ = s.pinned(swung(hover.folded, by), feathers)
+        let much = s.buried(h, skin, bind, try_)
+        if much < least - 0.01 { least = much; folded = move try_; open = a }
+    } }
+    // an animal lays them against its flanks, as a bird does: of all ways to hold them the lowest and slimmest that isn't in the body
+    if s.lies {
+        let best = 1.0e9f32
+        for x in 0u64..21 { for y in 0u64..9 { for z in 0u64..13 {
+            let by = math.Quat.from_rotation_x(x.to_f32() * 0.3 - 3.0).mul(math.Quat.from_rotation_y(y.to_f32() * 0.3 - 1.2)).mul(math.Quat.from_rotation_z(z.to_f32() * 0.25 - 1.5))
+            let try_ = s.pinned(swung(hover.folded, by), feathers)
+            // its upper side looks outwards
+            let hand = try_[1].face
+            if hand.x + 0.5 * hand.y < 0.4 { continue }
+            let (far, behind) = sprawl(skin, bind, try_)
+            let cost = far.y.max(0.0) * 2.0 + far.x * 2.0 + far.z * 2.0 + behind * 0.5
+            if cost >= best { continue }
+            let much = s.buried(h, skin, bind, try_)
+            if cost + much * 4.0 < best { best = cost + much * 4.0; least = much; folded = move try_; open = 0.0 }
+        } } }
+    }
+    let chest = stands(m, resting(m))[s.chest]
+    let first: [u64; 2] = [0, 0]
+    for side in 0u64..2 {
+        let sign = if side == 0 { 1.0f32 } else { -1.0 }
+        first[side] = m.bones.len()
+        let at = [s.world(j, sign) for j in folded]
+        for q in 0..each.len() {
+            let up = folded[q].up
+            m.bones.push(model.Bone {
+                name: "${if side == 0 { "Left" } else { "Right" }}Wing${each[q]}",
+                up: match up { .Some(u) => .Some(first[side] + u), .None => .Some(s.chest) },
+                rest: within(match up { .Some(u) => at[u], .None => chest }, at[q]),
+                undo: undone(s.world(bind[q], sign)),
+            })
+        }
+    }
+    let sheets = painted(colours, feathers)
+    let pic = m.pictures.len()
+    m.pictures.push(image.jpeg_encode(sheets.look, 90)?)
+    m.pictures.push(image.jpeg_encode(sheets.bumps, 90)?)
+    m.pictures.push(image.jpeg_encode(sheets.gloss, 90)?)
+    let red = colours.far.lerp(v(1.0, 0.25, 0.10), 0.6)
+    m.materials.push(model.Material { name: "wings", colour: [1.0, 1.0, 1.0, 1.0], rough: 1.0, metal: 0.0, picture: .Some(pic), painted: [], normal: .Some(pic + 1), bumps: 1.0, surface: .Some(pic + 2), shuts: false, glow: [0.0, 0.0, 0.0], glow_picture: .None,
+        skin: 0.0, thin: if feathers { 0.15 } else { 0.55 }, thin_colour: [red.x, red.y, red.z], cut: 0.0 })
+    let paint = m.materials.len() - 1
+    m.parts.push(part("wing-left", skin, s, 1.0, first[0], paint))
+    m.parts.push(part("wing-right", skin, s, -1.0, first[1], paint))
+    for (name, b) in [("Hover", hover), ("Fly", fly)] {
+        let mv = flight(m, name, s, b, feathers, first)
+        let old = m.move_named(name)
+        if old is .Some(k) { m.moves = [m.moves[i].clone() for i in 0..m.moves.len() if i != k] }
+        m.moves.push(move mv)
+        // high enough that no wingtip meets the ground
+        let k = m.moves.len() - 1
+        let up = 0.10 * s.size - lowest(m, k, 40)
+        for t in mut m.moves[k].tracks { if t.bone == 0 { for p in mut t.places { p.y += up } } }
+    }
+    "${if feathers { "feathers" } else { "a bat's skin" }}, ${(s.size * 2.0 * 100.0).round() / 100.0} m across, ${skin.tri.len() / 3 * 2} triangles, ${each.len() * 2} bones; folded ${(open * 57.3).round()} degrees out, ${(least * 100.0).round()} % of it in the body or across its middle; Hover ${m.moves[m.moves.len() - 2].seconds} s, Fly ${m.moves[m.moves.len() - 1].seconds} s"
+}
+
+fn points_of(m: model.Model, now: Vec<model.Stand>, part: u64) -> Vec<math.Vec3> { let all: Vec<math.Vec3> = []; skinned(m, now, true, { k, _i, p, _n => if k == part { all.push(p) } }); all }
+/// What is wrong with the wings of a finished file, and what was measured.
+fn tried(m: model.Model) -> (Vec<str>, Vec<str>) {
+    let (bad, said): (Vec<str>, Vec<str>) = ([], [])
+    let sides = [k for k in 0..m.parts.len() if m.parts[k].name.starts_with("wing-")]
+    if sides.len() != 2 || m.bone("LeftWingArm") is .None || m.bone("RightWingArm") is .None { bad.push("it has no pair of wings"); return (move bad, move said) }
+    let edges: Vec<(u64, u64)> = []
+    let p: view model.Part = m.parts[sides[0]]
+    for i in 0..p.count { let q = std.bytes.load_u32_le(p.order, i * 4).to_u64(); let r = std.bytes.load_u32_le(p.order, (if i % 3 == 2 { i - 2 } else { i + 1 }) * 4).to_u64(); edges.push((q, r)) }
+    let made = [load3(p, i, 0) for i in 0..p.points.len() / model.POINT]
+    let span = p.high.x - p.low.x
+    for name in ["Hover", "Fly"] {
+        let .Some(k) = m.move_named(name) else { bad.push("there is no $name"); continue }
+        let mv: view model.Move = m.moves[k]
+        let now: Vec<model.Stand> = []
+        let low = lowest(m, k, 40)
+        let worst = 0.0f32
+        for i in 0u64..40 {
+            m.pose(k, mv.seconds * i.to_f32() / 40.0, mut now)
+            let at = points_of(m, now, sides[0])
+            for (a, e) in edges { worst = worst.max(at[a].distance(at[e]) - 1.6 * made[a].distance(made[e])) }
+        }
+        m.moves[k].pose(0.0, mut now)
+        let from = points_of(m, now, sides[0])
+        // a loop's very end reads as its beginning: so just before it
+        m.pose(k, mv.seconds * 0.9999, mut now)
+        let to = points_of(m, now, sides[0])
+        let gap = 0.0f32
+        for i in 0..from.len() { gap = gap.max(from[i].distance(to[i])) }
+        said.push("$name: ${mv.seconds} s, lowest ${(low * 100.0).round()} cm, the loop closes to ${(gap * 1000.0).round()} mm, skin gives ${(worst * 1000.0).round()} mm")
+        if low < 0.0 { bad.push("$name goes ${(-low * 100.0).round()} cm into the ground") }
+        if gap > 0.02 * span { bad.push("$name doesn't close: ${(gap * 1000.0).round()} mm") }
+        if worst > 0.12 * span { bad.push("in $name the skin tears: ${(worst * 1000.0).round()} mm") }
+    }
+    let h = hull(m)
+    let (inside, all) = (0.0f32, 0.0f32)
+    let root = stands(m, resting(m))[m.bone("LeftWingArm") ?? 0].at
+    skinned(m, resting(m), true, { k, i, p, _n =>
+        if k == sides[0] && i % 5 == 0 && p.distance(root) > 0.1 * span { all += 1.0; if p.x < 0.0 || h.holds(p, 0.012 * span) { inside += 1.0 } }
+    })
+    let share = inside / all.max(1.0)
+    said.push("folded: ${(share * 100.0).round()} % of a wing is in the body or across its middle")
+    // and in what it does all day it doesn't drag them through the floor
+    for k in 0..m.moves.len() {
+        if !m.moves[k].loops { continue }
+        let (now, low): (Vec<model.Stand>, f32) = ([], 0.0)
+        for i in 0u64..12 { m.pose(k, m.moves[k].seconds * i.to_f32() / 12.0, mut now); for p in points_of(m, now, sides[0]) { low = low.min(p.y) } }
+        if low < -0.01 * span { bad.push("in ${m.moves[k].name} they go ${(-low * 100.0).round()} cm into the ground") }
+    }
+    if share > 0.12 { bad.push("folded wings cut into the body: ${(share * 100.0).round()} %") }
+    (move bad, move said)
+}
+
+pub fn main() -> u8 {
+    // whatever goes wrong is said in words: uncaught, only the name of the failure is printed
+    provide { std.sys.Host } {
+        try { command()? } catch {
+            model.Bad { why } => { std.sys.Stdio.eprintln("wings: $why"); 1u8 },
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("wings: can't read or write $path"); 1u8 },
+            image.Error.PixelLimit { w, h } => { std.sys.Stdio.eprintln("wings: a picture of $w x $h dots is too large"); 1u8 },
+            image.Error.Malformed => { std.sys.Stdio.eprintln("wings: a picture is broken and can't be read"); 1u8 },
+            image.Error.Unsupported => { std.sys.Stdio.eprintln("wings: a picture is of a kind that can't be read: save it as an ordinary PNG"); 1u8 },
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("wings: a number or a word it was given can't be read: ${std.os.args()}"); 1u8 },
+            std.Overflow => { std.sys.Stdio.eprintln("wings: a number it was given is too large: ${std.os.args()}"); 1u8 },
+        }
+    }
+}
+priv fn command() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, image.Error, model.Bad } {
+    let a = std.os.args()
+    if a.len() == 2 && a[0] == "check" {
+        let (bad, said) = tried(model.read(std.sys.Fs.read(a[1])?)?)
+        for s in said { std.sys.Stdio.write_out("wings, $s\n")? }
+        for s in bad { std.sys.Stdio.write_out("wings: $s   NOT GOOD\n")? }
+        return if bad.is_empty() { 0 } else { 2 }
+    }
+    if a.len() >= 3 && a[0] == "on" {
+        let (feathers, size, dye): (bool, f32, Option<Dye>) = (false, 1.0, .None)
+        for w in a[3..] {
+            if w == "bat" { continue }
+            if w == "feathers" { feathers = true; continue }
+            if w.starts_with("size=") { size = std.num.parse_f32(w[5..])?.max(0.3).min(3.0); continue }
+            if w.starts_with("colours=") {
+                // two at most: over the bones, and between them
+                let one_ = hex(w[8..std.num.min(15, w.len())]) ?? fail model.Bad { why: "colours are written colours=#rrggbb,#rrggbb" }
+                let more = if w.len() > 15 { hex(w[16..]) ?? fail model.Bad { why: "colours are written colours=#rrggbb,#rrggbb" } } else { one_.scale(0.6) }
+                dye = .Some(Dye { near: one_, far: more })
+                continue
+            }
+            fail model.Bad { why: "bat, feathers, size=1.0 or colours=#rrggbb,#rrggbb, not $w" }
+        }
+        let m = model.read(std.sys.Fs.read(a[1])?)?
+        let what = winged(mut m, feathers, size, dye)?
+        std.sys.Fs.write(a[2], m.write()?)?
+        std.sys.Stdio.write_out("wings: $what\n")?
+        return 0
+    }
+    std.sys.Stdio.eprintln("wings on BODY.glb OUT.glb [bat|feathers] [size=1.0] [colours=#rrggbb,#rrggbb] | wings check FILE.glb")
+    1
+}

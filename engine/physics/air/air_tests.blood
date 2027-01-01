@@ -1,0 +1,40 @@
+namespace air
+
+test "a blast blows outwards, half as hard its width away, and is over within a second" {
+    let a = Air {}
+    a.blast(math.Vec3.ZERO, 20.0, 2.0)
+    assert (a.at(math.Vec3.new(2.0, 0.0, 0.0)).x - 10.0).abs() < 0.01
+    assert a.at(math.Vec3.new(0.0, 0.0, -2.0)).z < -9.9
+    assert a.soon(math.Vec3.X, 0.1).length() < a.at(math.Vec3.X).length()
+    for _ in 0u64..60 { a.tick(math.Vec3.ZERO, 1.0 / 60.0) }
+    assert a.blasts.is_empty()
+    assert a.at(math.Vec3.X) == math.Vec3.ZERO
+}
+
+test "the eddies come and go, and on average the wind is the weather's" {
+    let a = Air {}
+    let (sum, count) = (math.Vec3.ZERO, 0u64)
+    let (least, most) = (100.0f32, 0.0f32)
+    for i in 0u64..600 {
+        a.tick(math.Vec3.new(5.0, 0.0, 0.0), 1.0 / 60.0)
+        let v = a.at(math.Vec3.new((i % 7).to_f32(), 1.0, (i % 5).to_f32()))
+        sum = sum.add(v)
+        count += 1
+        least = least.min(v.x)
+        most = most.max(v.x)
+    }
+    let mean = sum.scale(1.0 / count.to_f32())
+    assert (mean.x - 5.0).abs() < 0.5 && mean.z.abs() < 0.5
+    assert least > 0.0 && most > 6.0 && most < 9.0
+}
+
+test "in a battle only the strongest blasts are kept, and handed out as they are now" {
+    let a = Air {}
+    for i in 0u64..60 { a.blast(math.Vec3.new(i.to_f32() * 50.0, 0.0, 0.0), 1.0 + i.to_f32(), 2.0) }
+    assert a.blasts.len() == MOST
+    a.tick(math.Vec3.ZERO, 0.1)
+    let few = a.strongest(4)
+    assert few.len() == 4 && few[0].at.x == 59.0 * 50.0 && few[3].at.x == 56.0 * 50.0
+    let beside = math.Vec3.new(59.0 * 50.0, 2.0, 0.0)
+    assert (a.at(beside).y - few[0].fast * 0.5).abs() < 0.2
+}

@@ -1,0 +1,103 @@
+/// What the four arms want to do in each move. The recorded sword arm leads. The other three strike when the turning body carries them forward, one after the other, so that every turn of the hips is a blow or two.
+/// Whether anything meets anything else on the way isn't asked here: clear.blood sees to that.
+namespace fourarms
+
+/// Where a wrist is at a moment, and which way its weapon points (a shield: which way it faces). Counted from the upper chest in arms of 0.54 m; x goes outwards, for a left hand and a right one alike.
+/// body: seen from the chest, turning with it. Else from the way the whole figure looks, for a guard and for what is meant to hit somebody in front.
+@derive(Copy)
+struct Key { t: f32, body: bool, at: math.Vec3, way: math.Vec3 }
+fn front(t: f32, at: math.Vec3, way: math.Vec3) -> Key { Key { t, body: false, at, way } }
+fn chest(t: f32, at: math.Vec3, way: math.Vec3) -> Key { Key { t, body: true, at, way } }
+fn Key.by(k: Key, t: f32) -> Key { Key { t, ..k } }
+
+/// How each hand waits: sword high left, shield before the belly, mace upright at the right side.
+fn sword_waits() -> Key { front(0.0, v(0.36, 0.20, 0.32), v(-0.15, 0.80, 0.58)) }
+fn shield_waits() -> Key { front(0.0, v(0.17, -0.20, 0.46), v(0.10, 0.05, 1.0)) }
+fn mace_waits() -> Key { chest(0.0, v(0.48, -0.14, 0.20), v(0.05, 0.92, 0.38)) }
+
+/// The mace drawn back, at its farthest, and gone past.
+fn cocked(t: f32) -> Key { chest(t, v(0.50, -0.02, -0.08), v(0.30, 0.75, -0.50)) }
+fn far(t: f32) -> Key { front(t, v(0.05, -0.08, 0.60), v(0.0, 0.22, 1.0)) }
+fn gone(t: f32) -> Key { front(t, v(-0.18, -0.20, 0.44), v(-0.60, -0.15, 0.75)) }
+
+/// The three added arms of a fighting move: the upper left sword, the shield, the mace. None: a move without a fight.
+fn drill(name: str, long: f32) -> Option<[Vec<Key>; 3]> {
+    let (s, d, m) = (sword_waits(), shield_waits(), mace_waits())
+    let drawn = v(0.44, 0.34, 0.0)
+    let back = v(0.15, 0.70, -0.65)
+    // upright, the sword arm hangs where the mace would be: it waits before the hip
+    let near = front(0.0, v(0.26, -0.24, 0.38), v(0.20, 0.80, 0.55))
+    match name {
+        "Sword_Idle" => .Some([[s, s.by(long)].to_vec(), [d, d.by(long)].to_vec(), [m, m.by(long)].to_vec()]),
+        // sword, mace, second sword, shield: four blows out of one swing there and back
+        "Sword_Attack" => .Some([
+            [s, front(0.35, drawn, back), front(0.86, drawn.add(v(0.02, 0.04, -0.04)), back), front(1.00, v(0.06, 0.12, 0.58), v(-0.10, 0.20, 1.0)), front(1.10, v(-0.24, -0.02, 0.42), v(-0.85, -0.15, 0.50)), front(1.30, v(0.24, 0.10, 0.40), v(-0.35, 0.65, 0.65)), s.by(long)].to_vec(),
+            [d, d.by(0.30), front(0.55, v(0.26, -0.10, 0.34), v(0.10, 0.05, 1.0)), front(1.00, v(0.28, -0.22, 0.20), v(0.05, 0.05, 1.0)), front(1.17, v(0.10, -0.14, 0.56), v(0.0, 0.05, 1.0)), d.by(long)].to_vec(),
+            [m, cocked(0.30), cocked(0.42), far(0.55), gone(0.67), chest(1.00, v(0.44, -0.26, 0.20), v(0.10, 0.50, 0.85)), m.by(long)].to_vec(),
+        ]),
+        // both swords crossed over the shield, and the mace answers
+        "Sword_Block" => .Some([
+            [s, front(0.13, v(0.24, 0.14, 0.50), v(-0.80, 0.55, 0.22)), front(0.62, v(0.24, 0.16, 0.48), v(-0.80, 0.55, 0.22)), front(0.90, v(0.34, 0.22, 0.34), v(-0.30, 0.80, 0.50)), s.by(long)].to_vec(),
+            [d, front(0.13, v(0.12, -0.26, 0.50), v(0.0, 0.18, 1.0)), front(0.62, v(0.12, -0.26, 0.48), v(0.0, 0.18, 1.0)), front(0.80, v(0.26, -0.24, 0.34), v(0.20, 0.05, 1.0)), d.by(long)].to_vec(),
+            [near, cocked(0.25), cocked(0.58), far(0.74), far(0.80), near.by(long)].to_vec(),
+        ]),
+        "Sword_Heavy_Combo" => .Some([
+            [s, front(0.40, drawn, back), chest(0.80, v(0.40, 0.10, 0.25), v(0.10, 0.90, 0.10)), front(0.98, drawn, back), front(1.10, v(0.08, 0.10, 0.58), v(-0.10, 0.15, 1.0)), chest(1.22, v(0.05, -0.02, 0.50), v(-0.70, -0.10, 0.70)), chest(1.50, v(0.40, 0.20, 0.20), v(0.20, 0.85, -0.10)),
+                front(1.74, drawn, back), front(1.86, v(0.05, 0.04, 0.58), v(-0.15, 0.05, 1.0)), chest(1.98, v(0.05, -0.05, 0.48), v(-0.70, -0.15, 0.70)), chest(2.25, v(0.26, 0.42, 0.05), v(0.05, 0.75, -0.65)), chest(2.50, v(0.22, 0.48, 0.04), v(0.0, 0.60, -0.80)),
+                front(2.62, v(0.16, 0.05, 0.60), v(0.03, 0.40, 0.92)), front(2.74, v(0.18, -0.16, 0.54), v(0.08, -0.15, 1.0)), front(3.20, v(0.22, -0.08, 0.50), v(0.02, 0.15, 1.0)), s.by(3.90), s.by(long)].to_vec(),
+            [d, front(0.40, v(0.28, -0.16, 0.34), v(0.10, 0.05, 1.0)), chest(0.60, v(0.40, -0.22, 0.22), v(0.55, 0.05, 0.80)), chest(0.80, v(0.24, -0.20, 0.36), v(0.35, 0.05, 0.95)), chest(0.97, v(0.44, -0.08, 0.26), v(0.70, 0.05, 0.70)), chest(1.10, v(0.42, -0.20, 0.24), v(0.60, 0.05, 0.80)), chest(1.50, v(0.24, -0.20, 0.34), v(0.35, 0.05, 0.95)), front(1.80, v(0.24, -0.22, 0.30), v(0.10, 0.0, 1.0)),
+                chest(1.96, v(0.20, -0.16, 0.54), v(0.30, 0.05, 1.0)), chest(2.40, v(0.26, -0.20, 0.34), v(0.20, 0.05, 1.0)), front(2.74, v(0.30, -0.12, 0.38), v(0.20, 0.15, 1.0)), front(3.20, v(0.26, -0.20, 0.42), v(0.10, 0.15, 1.0)), d.by(3.90), d.by(long)].to_vec(),
+            [m, cocked(0.32), cocked(0.42), far(0.54), chest(0.68, v(0.05, -0.16, 0.48), v(-0.50, 0.10, 0.85)), m.by(1.00), cocked(1.60), chest(2.10, v(0.50, -0.10, 0.14), v(0.45, 0.85, 0.10)), cocked(2.45), front(2.56, v(0.40, 0.02, 0.20), v(0.10, 0.90, 0.10)),
+                front(2.76, v(0.12, -0.22, 0.56), v(0.0, -0.05, 1.0)), front(3.20, v(0.24, -0.24, 0.46), v(0.05, 0.25, 0.95)), near.by(3.90), near.by(long)].to_vec(),
+        ]),
+        _ => .None,
+    }
+}
+/// Without a fight: both swords up before the shoulders, the shield at the side, the mace hanging. In the order of the hands.
+fn carried(hand: u64) -> Key {
+    match hand {
+        0 | 1 => chest(0.0, v(0.44, -0.12, 0.20), v(0.14, 0.76, 0.62)),
+        2 => chest(0.0, v(0.31, -0.36, 0.20), v(0.62, 0.0, 0.78)),
+        _ => chest(0.0, v(0.38, -0.42, 0.10), v(0.18, -0.15, 0.95)),
+    }
+}
+
+/// One hand at one moment, in the model's space. base: how the hand itself was turned in the recording, and which way its weapon pointed then. pole: where the elbow goes. firm: how little it gives way to others.
+@derive(Copy)
+struct Want { at: math.Vec3, way: math.Vec3, base: Option<(math.Quat, math.Vec3)>, pole: math.Vec3, firm: f32 }
+
+/// The chest at a moment: how far it has turned from rest, and where it is.
+@derive(Copy)
+struct Trunk { turn: math.Quat, at: math.Vec3 }
+/// A key as it is in the model's space at this moment. Nobody reaches behind his own back: what lies there is brought round to the side.
+fn Trunk.told(c: Trunk, k: Key, side: f32, size: f32) -> (math.Vec3, math.Vec3) {
+    let (at, way) = (v(k.at.x * side, k.at.y, k.at.z), v(k.way.x * side, k.way.y, k.way.z).normalize_or_zero())
+    if k.body { return (c.at.add(c.turn.mul_vec3(at.scale(size))), c.turn.mul_vec3(way)) }
+    let own = c.turn.conjugate().mul_vec3(at)
+    let least = 0.22f32
+    if own.z < least {
+        let more = least - own.z
+        own.z = least
+        own.x += side * more * 0.5
+        if own.length() > 0.62 { own = own.scale(0.62 / own.length()) }
+    }
+    (c.at.add(c.turn.mul_vec3(own.scale(size))), way)
+}
+/// A smooth way through four values, the middle two at 0 and 1; their times count.
+fn through(p: [math.Vec3; 4], t: [f32; 4], u: f32) -> math.Vec3 {
+    let long = t[2] - t[1]
+    let a = if t[2] > t[0] && t[1] > t[0] { p[2].sub(p[0]).scale(long / (t[2] - t[0])) } else { math.Vec3.ZERO }
+    let b = if t[3] > t[1] && t[3] > t[2] { p[3].sub(p[1]).scale(long / (t[3] - t[1])) } else { math.Vec3.ZERO }
+    let (u2, u3) = (u * u, u * u * u)
+    p[1].scale(2.0 * u3 - 3.0 * u2 + 1.0).add(a.scale(u3 - 2.0 * u2 + u)).add(p[2].scale(3.0 * u2 - 2.0 * u3)).add(b.scale(u3 - u2))
+}
+fn Trunk.along(c: Trunk, keys: Vec<Key>, t: f32, side: f32, size: f32) -> (math.Vec3, math.Vec3) {
+    let i = 0u64
+    while i + 2 < keys.len() && keys[i + 1].t <= t { i += 1 }
+    let which = [i.saturating_sub(1), i, i + 1, std.num.min(i + 2, keys.len() - 1)]
+    let times = [keys[k].t for k in which]
+    let said = [c.told(keys[k], side, size) for k in which]
+    let u = ((t - times[1]) / (times[2] - times[1]).max(0.001)).max(0.0).min(1.0)
+    let when = [times[0], times[1], times[2], times[3]]
+    (through([said[0].0, said[1].0, said[2].0, said[3].0], when, u), through([said[0].1, said[1].1, said[2].1, said[3].1], when, u).normalize_or_zero())
+}

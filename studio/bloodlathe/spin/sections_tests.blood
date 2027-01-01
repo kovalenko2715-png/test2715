@@ -1,0 +1,128 @@
+namespace spin
+
+test "measured sections preserve endpoints, winding and closed caps" {
+    let m = section_mesh([[0.0,5.0,0.0,3.0,2.0],[0.0,3.0,0.0,4.0,3.0],[0.0,0.0,0.0,3.0,2.0]], .Level, 3, 16)
+    assert m.at.len() == 114
+    assert m.tri.len() == 224 * 3
+    assert m.at[0].x == 3.0 && m.at[48].x == 4.0
+    let n = m.ups()
+    assert n[48].x > 0.9 && n[112].y > 0.99 && n[113].y < -0.99
+}
+
+test "a chest panel has a flat floor and hard corners" {
+    let m = panel_mesh([[-0.5,0.0],[0.5,0.0],[0.5,0.6],[-0.5,0.6]],-0.3,0.3)
+    let n = m.ups()
+    assert m.tri.len() == 36
+    assert n[0].z>0.99 && n[4].z< -0.99
+    assert n[8].y< -0.99 && n[12].x>0.99
+}
+
+test "along a forward path the initial ring still has a radius" {
+    let m = section_mesh([[0.0,0.0,0.0,2.0,1.0],[0.0,0.0,5.0,1.0,0.5]], .Along, 4, 16)
+    assert m.at[0].x>1.99 && m.at[4].y>0.99
+}
+
+test "prop input separates panels from profiles and rejects invalid measurements" {
+    let p = Stock { name:"lid", swatch:1, colour:[0.1,0.2,0.3], depth:[-0.4,0.4], rows:[[-0.5,0.0],[0.5,0.0],[0.5,0.5],[-0.5,0.5]] }
+    assert valid(p) && piece(p,16).tri.len()==36
+    p.depth = []
+    assert !valid(p)
+    p.rows = [[0.0,0.92,0.0,0.32,0.32],[0.0,0.0,0.0,0.32,0.32]]
+    assert valid(p)
+    assert piece(p,32).tri.len()==2*piece(p,16).tri.len()
+    p.rows[1][1] = 0.93
+    assert !valid(p)
+}
+
+priv fn passes(m: model.Model) -> bool {
+    let verified: Option<()> = try check_skin(m)
+    verified is .Some(_)
+}
+
+test "a finished prop needs embedded paint, relief, finish and mapped triangles" {
+    let p = Stock { name:"lid", swatch:1, colour:[1.0,1.0,1.0], depth:[-0.4,0.4], rows:[[-0.5,0.0],[0.5,0.0],[0.5,0.5],[-0.5,0.5]] }
+    let m = model.read(shapes.glb_with([],[piece(p,16)])?)?
+    assert !passes(m)
+    let pic = image.png_encode(image.Image { w:2,h:2,pixels:[40u8,60,21,255,72,63,55,255,55,80,40,255,69,42,39,255] })?
+    m.pictures = [pic.clone(),pic.clone(),move pic]
+    m.materials[0].picture = .Some(0)
+    assert !passes(m)
+    m.materials[0].normal = .Some(1)
+    assert !passes(m)
+    m.materials[0].surface = .Some(2)
+    m.parts[0].name = "groom-short-patch"
+    assert !passes(m)
+    m.parts[0].coat = Vec.filled(m.parts[0].points.len()/model.POINT,math.Vec3.ZERO)
+    assert !passes(m)
+    m.parts[0].coat[0] = math.Vec3.Y.scale(0.072)
+    let check = model.read(m.write()?)?
+    assert check.parts[0].coat[0].y == 0.072
+    check_skin(check)?
+    for i in 0..check.parts[0].points.len()/model.POINT {
+        for j in 24..32 { check.parts[0].points[i*model.POINT+j] = 0 }
+    }
+    assert !passes(check)
+    m.pictures[0] = image.png_encode(image.Image { w:1,h:1,pixels:[0u8,0,0,255] })?
+    assert !passes(m)
+}
+
+test "a paired sprite keeps travel, scale and the observed height" {
+    let pairs = Pairs { width:400,height:400,px_m:100.0,front_floor:390.0,side_floor:190.0,nose_left:true,
+        labels:["hip"],frames:[
+            MarkedPose { seconds:0.0,pins:[[100.0,290.0,100.0,90.0]] },
+            MarkedPose { seconds:0.3,pins:[[-330.0,355.0,250.0,70.0]] }] }
+    assert pairs.valid()
+    let start=pairs.target(0,0)
+    let next=pairs.target(1,0)
+    assert start.distance(math.Vec3.Y)<0.00001
+    assert next.distance(math.Vec3.new(0.3,1.2,0.5))<0.00001
+    assert (pairs.camera(1,true).see(next).x-250.0).abs()<0.0001
+    pairs.nose_left=false
+    assert (pairs.target(1,0).z+0.5).abs()<0.0001
+    pairs.frames[1].seconds=0.0
+    assert !pairs.valid()
+    pairs.frames[1].seconds=0.3
+    pairs.frames[0].pins[0][0]=401.0
+    assert !pairs.valid()
+    pairs.frames[0].pins[0][0]=100.0
+    pairs.px_m=0.0
+    assert !pairs.valid()
+}
+
+test "white centre refinement leaves occlusions untouched" {
+    let marks = Pairs { width:40,height:40,px_m:10.0,front_floor:39.0,side_floor:19.0,nose_left:true,labels:["foot"],
+        frames:[MarkedPose { seconds:0.0,pins:[[9.0,33.0,-10.0,15.0]] },MarkedPose { seconds:1.0,pins:[[30.0,34.0,30.0,14.0]] }] }
+    let pic = image.Image { w:40,h:40,pixels:Vec.filled(40*40*4,0u8) }
+    for y in [15u64,34] { for i in 0..3 { for j in 0..3 { for k in 0..3 { pic.pixels[((y+i)*40+11+j)*4+k]=255 } } } }
+    assert marks.refine(pic)?==1
+    assert marks.frames[0].pins[0][0]==12.0 && marks.frames[0].pins[0][1]==35.0
+    assert marks.frames[0].pins[0][2]== -10.0 && marks.frames[0].pins[0][3]==15.0
+}
+
+test "a lying piece turns, takes the view it asks for, and one that nothing holds is named" {
+    let bar = Stock { name:"axle", swatch:3, colour:[1.0,1.0,1.0], depth:[], rows:[[0.0,2.0,0.0,0.1,0.1],[0.0,-1.0,0.0,0.1,0.1]], turn:[0.0,0.0,-90.0], paint:"side" }
+    assert valid(bar)
+    let e = piece(bar,16)
+    turned(mut e,bar)
+    let (lo,hi) = (e.at[0],e.at[0])
+    for p in e.at { lo = lo.min(p); hi = hi.max(p) }
+    assert (hi.x-2.0).abs()<0.001 && (lo.x+1.0).abs()<0.001 && hi.y<0.11
+    bar.paint = "below"
+    assert !valid(bar)
+    let lamp = Stock { name:"lamp", swatch:0, colour:[1.0,1.0,1.0], depth:[], rows:[[0.0,3.0,0.0,0.1,0.1],[0.0,2.0,0.0,0.1,0.1]] }
+    let all: Vec<shapes.Extra> = [piece(bar,16),piece(lamp,16)]
+    turned(mut all[0],bar)
+    assert adrift(all).len()==1
+    lamp.rows[1][1] = 0.05
+    all[1] = piece(lamp,16)
+    assert adrift(all).is_empty()
+}
+
+test "a drawn view is found where it stands, at its own size" {
+    let m = panel_mesh([[-1.0,0.0],[1.0,0.0],[1.0,0.5],[0.0,1.2],[-1.0,1.0]],-0.3,0.3)
+    let truth = Frame { x:141.0,y:210.0,s:80.0 }
+    let s = shown(m,0,truth,256,256)
+    let v = View { w:256,h:256,d:distances([if n>EMPTY { 1.0f32 } else { 0.0f32 } for n in s.near],256,256),light:[] }
+    let f = placed_in(m,0,v,0.0)
+    assert (f.x-truth.x).abs()<1.5 && (f.y-truth.y).abs()<1.5 && (f.s-truth.s).abs()<1.0
+}

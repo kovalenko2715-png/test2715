@@ -1,0 +1,17 @@
+/// kit: a body on four legs with one or many long necks, built from parts that are each drawn once.
+Package {
+    name: "kit"
+    version: "0.1.0"
+    entry: "kit.main"
+    deps: [
+        Dep { name: "spin", caps: [.Fs] },
+        Dep { name: "shapes" },
+        Dep { name: "moves", caps: [.Fs] },
+        Dep { name: "model", caps: [.Fs] },
+        Dep { name: "limbs" },
+        Dep { name: "slither", caps: [.Fs] },
+        Dep { name: "math", source: .Blood },
+        Dep { name: "image", source: .Blood },
+    ]
+    ffi: .Some { value: Ffi { symbols: [], macos: Link { c_sources: ["older_clang.c"] } } }
+}

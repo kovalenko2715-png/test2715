@@ -1,0 +1,71 @@
+/// A stop that carries the body's weight, from any moment of a stride and on a hill. It goes along with a Walker and changes nothing until it is asked:
+///
+///     h.step(mut w, wish.go, dt, ground)      just before Walker.step, with the same wish
+///     w.perform(book, mut now)                or Walker.pose
+///     h.pose(w, mut now, dt)
+///     w.contacts(mut now)
+///
+/// It says where the last foot comes down, so that the body ends between its feet, and lets the knees, the chest and the arms take the load.
+namespace moves
+
+@derive(Copy)
+pub struct Halt {
+    /// the foot that ends the walk
+    foot: u64 = 1
+    speed: f32 = 0.0
+    /// how hard the feet hold the body back along the ground, 1 for ten m/s^2
+    brake: f32 = 0.0
+    load: Spring = Spring {}
+    chest: Spring = Spring {}
+    arms: Spring = Spring {}
+    /// which arm goes farther, 1 the right and -1 the left: across from the leg that stands
+    across: Spring = Spring { is: 1.0 }
+    side: Spring = Spring {}
+    ahead: Spring = Spring {}
+    /// how far the hips have come down so that both feet reach
+    sink: Spring = Spring {}
+}
+
+/// Uphill the ground helps them stop, downhill it pulls them on. Then it looks for the last step, and waits a step if they are too fast for this one.
+pub fn Halt.step(mut h: Halt, mut w: Walker, go: math.Vec3, dt: f32, ground: (f32, f32) -> f32) {
+    if dt <= 0.0 { return }
+    let v = level(w.speed).length()
+    let halts = level(go).length() <= 0.05 && !w.flies && w.rolls < 0.0 && w.climbs < 0.0 && !w.striking()
+    w.hill = 0.0
+    if halts && v > 0.03 {
+        let way = level(w.speed).scale(0.3 / v)
+        let rise = (ground(w.at.x + way.x, w.at.z + way.z) - ground(w.at.x - way.x, w.at.z - way.z)) / 0.6
+        w.hill = PULL * rise.max(-0.8).min(0.8) / (1.0 + rise * rise).sqrt()
+    }
+    // on the way down the feet hold back the hill as well as the speed
+    h.brake = if halts && h.speed > v { ((h.speed - v) / dt - w.hill).max(0.0) / 10.0 } else { 0.0 }
+    h.speed = v
+    if !halts || w.last_plant is .Some(_) || (w.still && !w.feet[0].up && !w.feet[1].up) { return }
+    let leg = w.frame.leg
+    let back = turned(-w.face)
+    let way = if v > 0.03 { level(w.speed).scale(1.0 / v) } else { turned(w.face).mul_vec3(math.Vec3.Z) }
+    // sideways or backwards they stop as they always did
+    if back.mul_vec3(way).z < 0.8 { return }
+    let end = w.at.add(way.scale(w.stopping_distance()))
+    if w.feet[0].up && w.feet[1].up { return }
+    if !w.feet[0].up && !w.feet[1].up {
+        // both down, and the body ends well between them: nobody has to step
+        let a = back.mul_vec3(w.feet[0].at.sub(end)).z
+        let b = back.mul_vec3(w.feet[1].at.sub(end)).z
+        if (a + b).abs() < 0.24 * leg && (a - b).abs() < 0.50 * leg {
+            h.foot = if a > b { 1 } else { 0 }
+            w.close(w.feet[h.foot].at)
+        }
+        return
+    }
+    let foot = if w.feet[0].up { 0u64 } else { 1u64 }
+    let lead = w.feet[1 - foot].at
+    let past = 2.0 * back.mul_vec3(end.sub(lead)).z
+    if past > 0.55 * leg { return }
+    let stagger = if past > 0.0 { past.max(0.16 * leg) } else { past.min(-0.16 * leg).max(-0.27 * leg) }
+    let side = if foot == 0 { 1.0f32 } else { -1.0f32 }
+    let to = lead.add(turned(w.face).mul_vec3(math.Vec3.new(side * 0.29 * leg * w.manner.broad, 0.0, stagger)))
+    to.y = ground(to.x, to.z)
+    h.foot = foot
+    w.close(to)
+}

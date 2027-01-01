@@ -1,0 +1,159 @@
+/// Chains of bones for what swings, and stiff skin under what doesn't bend.
+/// The first bone of a chain sits still on the body, the others can be turned. At rest none of them is turned against the body, so its way to the next joint is the rest place
+/// of the next joint.
+namespace loose
+
+priv fn spot(p: model.Part, i: u64) -> math.Vec3 { let k = i * model.POINT; math.Vec3.new(real(p.points, k), real(p.points, k + 4), real(p.points, k + 8)) }
+priv fn soft(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).max(0.0).min(1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+priv fn part(m: model.Model, name: str) -> u64 fails { Wrong } { m.parts.find_index { p => p.name == name } ?? fail Wrong { why: "no part $name" } }
+
+/// How a stiff part was moved, from three of its points far from each other: a turn, then a shift.
+@derive(Copy)
+priv struct Moved { turn: math.Quat, from: math.Vec3, to: math.Vec3 }
+priv fn Moved.of(m: Moved, p: math.Vec3) -> math.Vec3 { m.to.add(m.turn.mul_vec3(p.sub(m.from))) }
+priv fn moved(a: model.Part, b: model.Part) -> Moved fails { Wrong } {
+    let n = a.points.len() / model.POINT
+    if n != b.points.len() / model.POINT || n < 3 { fail Wrong { why: "${a.name} hasn't the same points before and after" } }
+    let first = spot(a, 0)
+    let far = 0u64
+    for i in 0..n { if spot(a, i).distance(first) > spot(a, far).distance(first) { far = i } }
+    let line = spot(a, far).sub(first)
+    let wide = 0u64
+    for i in 0..n { if line.cross(spot(a, i).sub(first)).length() > line.cross(spot(a, wide).sub(first)).length() { wide = i } }
+    let to = spot(b, 0)
+    let one = math.Quat.from_rotation_arc(line.normalize_or_zero(), spot(b, far).sub(to).normalize_or_zero())
+    let axis = spot(b, far).sub(to).normalize_or_zero()
+    let had = one.mul_vec3(spot(a, wide).sub(first))
+    let want = spot(b, wide).sub(to)
+    let u = had.sub(axis.scale(had.dot(axis))).normalize_or_zero()
+    let v = want.sub(axis.scale(want.dot(axis))).normalize_or_zero()
+    let out = Moved { turn: math.Quat.from_axis_angle(axis, std.f32.atan2(axis.dot(u.cross(v)), u.dot(v))).mul(one), from: first, to }
+    let off = 0.0f32
+    for i in 0..n { off = off.max(out.of(spot(a, i)).distance(spot(b, i))) }
+    if off > 0.001 { fail Wrong { why: "${a.name} was bent when it was stood up, by up to ${off * 1000.0} mm: hang it stiffly on one bone" } }
+    out
+}
+
+/// Where a bone lies at rest.
+priv fn place(m: model.Model, bone: u64) -> (math.Vec3, math.Quat) {
+    let chain: Vec<u64> = [bone]
+    while m.bones[chain[chain.len() - 1]].up is .Some(u) { chain.push(u) }
+    let at = math.Vec3.ZERO
+    let turn = math.Quat.IDENTITY
+    for k in 0..chain.len() {
+        let b: view model.Bone = m.bones[chain[chain.len() - 1 - k]]
+        at = at.add(turn.mul_vec3(b.rest.at))
+        turn = turn.mul(b.rest.turn)
+    }
+    (at, turn)
+}
+
+/// Bones along the path, and every point of the part shared between the two nearest.
+pub fn strung(before: model.Model, mut m: model.Model, p: Line) -> f32 fails { Wrong } {
+    let n = part(m, p.name)?
+    let old: view model.Part = before.parts[part(before, p.name)?]
+    let way = moved(old, m.parts[n])?
+    let line = [math.Vec3.new(q[0], q[1], q[2]) for q in p.at]
+    let along: Vec<f32> = [0.0]
+    for i in 1..line.len() { along.push(along[i - 1] + line[i].distance(line[i - 1])) }
+    let long = along[along.len() - 1]
+    let step = long / p.bones.to_f32()
+    let up = m.bones.find_index { b => b.name == p.on } ?? fail Wrong { why: "no bone ${p.on}" }
+    let first = m.bones.len()
+    for j in 0..p.bones {
+        let want = j.to_f32() * step
+        let i = 1u64
+        while i + 1 < line.len() && along[i] < want { i += 1 }
+        let at = way.of(line[i - 1].lerp(line[i], ((want - along[i - 1]) / (along[i] - along[i - 1]).max(0.000001)).max(0.0).min(1.0)))
+        let (from, turn) = place(m, up)
+        m.bones.push(model.Bone { name: "${p.name}_0${j + 1}", up: .Some(up), rest: model.Stand { turn: turn.conjugate(), at: turn.conjugate().mul_vec3(at.sub(from)) }, undo: math.Mat4.from_translation(at.neg()) })
+        up = first + j
+    }
+    for i in 0..old.points.len() / model.POINT {
+        let q = spot(old, i)
+        let best: f32 = 1.0e9
+        let s = 0.0f32
+        for k in 1..line.len() {
+            let d = line[k].sub(line[k - 1])
+            let u = (q.sub(line[k - 1]).dot(d) / d.dot(d).max(0.0000001)).max(0.0).min(1.0)
+            let off = q.distance(line[k - 1].add(d.scale(u)))
+            if off < best {
+                best = off
+                s = (along[k - 1] + u * (along[k] - along[k - 1])) / step
+            }
+        }
+        // a joint lies at every whole number: the skin goes over from one bone to the next round it
+        let x = (s - 0.5).max(0.0)
+        let j = std.num.min(x.to_u64(), p.bones - 1)
+        let w = (soft(0.0, 1.0, x - j.to_f32()) * 255.0).round().to_u64()
+        if j + 1 >= p.bones { w = 0 }
+        let k = i * model.POINT
+        let on = [first + j, if w > 0 { first + j + 1 } else { first + j }, first, first]
+        let much = [255 - w, w, 0u64, 0]
+        for e in 0u64..4 {
+            m.parts[n].points[k + 32 + e] = on[e].to_u8()
+            m.parts[n].points[k + 36 + e] = much[e].to_u8()
+        }
+    }
+    long
+}
+
+/// Makes a point follow these two bones, half and half, as far as `much` says.
+priv fn hold(mut p: model.Part, i: u64, bones: (u64, u64), much: f32) {
+    let k = i * model.POINT
+    let has: Vec<(u64, f32)> = if bones.0 == bones.1 { [(bones.0, much)] } else { [(bones.0, much * 0.5), (bones.1, much * 0.5)] }
+    for e in 0u64..4 {
+        let (b, w) = (p.points[k + 32 + e].to_u64(), p.points[k + 36 + e].to_f32() / 255.0 * (1.0 - much))
+        let at = has.len()
+        for n in 0..has.len() { if has[n].0 == b { at = n } }
+        if at < has.len() { has[at].1 += w } else { has.push((b, w)) }
+    }
+    std.Vec.sort_by(mut has, { (a: (u64, f32), b: (u64, f32)) -> Ordering => if a.1 > b.1 { Ordering.Less } else if a.1 < b.1 { Ordering.Greater } else { Ordering.Equal } })
+    // a fifth bone finds no room. Where it changes places with the fourth both count nothing, or the skin tears along that line
+    let least = if has.len() > 4 { has[4].1 } else { 0.0 }
+    let all: f32 = 0.0
+    for n in 0..4u64 {
+        if n >= has.len() { break }
+        has[n].1 -= least
+        all += has[n].1
+    }
+    let left = 255u64
+    for e in 0u64..4 {
+        let n = 3 - e
+        let w = if n == 0 { left } else if n < has.len() { (has[n].1 / all * 255.0).to_u64() } else { 0 }
+        left -= w
+        p.points[k + 32 + n] = (if n < has.len() { has[n].0 } else { bones.0 }).to_u8()
+        p.points[k + 36 + n] = w.to_u8()
+    }
+}
+
+/// How far inside: 1 in the inner box, 0 outside the outer one.
+priv fn Stiff.much(s: Stiff, q: math.Vec3) -> f32 {
+    let at = [q.x, q.y, q.z]
+    let m: f32 = 1.0
+    for e in 0..3u64 {
+        let (a, b, c, d) = (s.outer[e], s.inner[e], s.inner[e + 3], s.outer[e + 3])
+        if at[e] < a || at[e] > d { return 0.0 }
+        if at[e] < b { m = m * soft(a, b, at[e]) }
+        if at[e] > c { m = m * soft(d, c, at[e]) }
+    }
+    m
+}
+priv fn named(m: model.Model, name: str) -> u64 fails { Wrong } { m.bones.find_index { b => b.name == name } ?? fail Wrong { why: "no bone $name" } }
+
+/// Skin that keeps its shape. Says how many points.
+pub fn stiffened(mut m: model.Model, g: Gear) -> u64 fails { Wrong } {
+    let count = 0u64
+    for s in g.stiff {
+        let n = part(m, s.piece)?
+        let bones = (named(m, s.bones[0])?, named(m, s.bones[s.bones.len() - 1])?)
+        for i in 0..m.parts[n].points.len() / model.POINT {
+            let much = s.much(spot(m.parts[n], i))
+            if much > 0.0 { hold(mut m.parts[n], i, bones, much); count += 1 }
+        }
+    }
+    count
+}

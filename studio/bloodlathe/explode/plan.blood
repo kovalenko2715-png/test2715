@@ -1,0 +1,138 @@
+/// Into which pieces? Nobody lists them: the skeleton and the size of what hangs on it say so.
+/// A head stays whole with its jaw and eyes. A limb, a neck or a tail gives pieces a little longer than thick. What would be smaller than a hand joins what it hangs on. A trunk is broken like bread.
+namespace explode
+
+/// No more pieces than this: small ones are joined until they are that few.
+const MOST: u64 = 44
+/// A piece is at least so long, against the side of a square of all the creature's skin: a hand and a wrist on a person, whatever the length of the necks on a hydra.
+const LEAST: f32 = 0.12
+
+/// How a heap of skin lies: its middle, its three axes from the longest, and half its length along each.
+@derive(Copy)
+struct Lump { mid: math.Vec3, axes: [math.Vec3; 3], half: [f32; 3], area: f32 }
+
+/// spots: places and how much each counts.
+fn lump(spots: Vec<(math.Vec3, f32)>) -> Lump {
+    let (mid, all) = (math.Vec3.ZERO, 0.0f32)
+    for (p, w) in spots { mid = mid.add(p.scale(w)); all += w }
+    let none = Lump { mid: math.Vec3.ZERO, axes: [math.Vec3.X, math.Vec3.Y, math.Vec3.Z], half: [0.0; 3], area: 0.0 }
+    if all <= 0.0 { return none }
+    mid = mid.scale(1.0 / all)
+    let (xx, xy, xz, yy, yz, zz) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32)
+    for (p, w) in spots { let d = p.sub(mid); xx += d.x * d.x * w; xy += d.x * d.y * w; xz += d.x * d.z * w; yy += d.y * d.y * w; yz += d.y * d.z * w; zz += d.z * d.z * w }
+    let (r1, r2, r3) = (v(xx, xy, xz), v(xy, yy, yz), v(xz, yz, zz))
+    // the longest way through it: what the spread turns every way into
+    let a = v(0.61, 0.53, 0.59)
+    for _ in 0u64..40 { let n = v(r1.dot(a), r2.dot(a), r3.dot(a)).normalize_or_zero(); if n.length() > 0.5 { a = n } }
+    let b = a.cross(if a.x.abs() < 0.7 { math.Vec3.X } else { math.Vec3.Y }).normalize_or_zero()
+    for _ in 0u64..40 { let t = v(r1.dot(b), r2.dot(b), r3.dot(b)); let n = t.sub(a.scale(t.dot(a))).normalize_or_zero(); if n.length() > 0.5 { b = n } }
+    let axes = [a, b, a.cross(b)]
+    let half = [0.0f32; 3]
+    let centre = mid
+    for k in 0u64..3 {
+        let on: Vec<f32> = [p.0.sub(mid).dot(axes[k]) for p in spots]
+        on.sort_by({ x, y => if x < y { .Less } else if x > y { .Greater } else { .Equal } })
+        let (low, high) = (on[on.len() / 50], on[on.len() - 1 - on.len() / 50])
+        half[k] = (high - low) * 0.5
+        centre = centre.add(axes[k].scale((high + low) * 0.5))
+    }
+    Lump { mid: centre, axes, half, area: all }
+}
+
+/// what: a name for people. bone: where it hangs on the rest. head: never cut any further. held: a sword or a pack, nothing that bleeds.
+struct Group { what: str, bone: u64, head: bool, held: bool, up: Option<u64> }
+struct Plan { groups: Vec<Group>, of: Vec<u64>, held: Vec<Option<u64>>, tall: f32, least: f32 }
+
+fn headed(name: str) -> bool { name.contains("Head") || name.contains("head") || name.contains("Skull") || name.contains("skull") }
+
+fn plan(m: model.Model, s: Soup) -> Plan {
+    let (low, high) = (math.Vec3.splat(1.0e9), math.Vec3.splat(-1.0e9))
+    for d in s.dots { low = low.min(d.at); high = high.max(d.at) }
+    let tall = high.sub(low).length()
+    let skin = 0.0f32
+    for t in s.tris { if t.part.to_u64() < m.parts.len() && m.parts[t.part.to_u64()].bends { skin += s.area(t) } }
+    if skin <= 0.0 { for t in s.tris { skin += s.area(t) } }
+    let more = 1.0f32
+    loop {
+        let p = tried(m, s, tall, skin.sqrt() * LEAST * more)
+        if p.groups.len() <= MOST - 4 || more > 6.0 { return move p }
+        more *= 1.18
+    }
+}
+priv fn tried(m: model.Model, s: Soup, tall: f32, least: f32) -> Plan {
+    let bones = std.num.max(m.bones.len(), 1)
+    // the skin of each bone, and what hangs below it and is too small to be a piece
+    let skin: Vec<Vec<(math.Vec3, f32)>> = [[] for _ in 0..bones]
+    let mine: Vec<Vec<u64>> = [[b].to_vec() for b in 0..bones]
+    let all = 0.0f32
+    let hung: Vec<Vec<(math.Vec3, f32)>> = [[] for _ in m.parts]
+    for t in s.tris {
+        let (a, mid) = (s.area(t), s.mid(t))
+        let k = t.part.to_u64()
+        if k < m.parts.len() && !m.parts[k].bends { hung[k].push((mid, a)); continue }
+        all += a
+        skin[s.owner(t)].push((mid, a))
+    }
+    let groups: Vec<Group> = []
+    let of: Vec<u64> = Vec.filled<u64>(bones, 999999)
+    // the bone at which a head begins, for all in it
+    let skull: Vec<bool> = []
+    let ups: Vec<Option<u64>> = [b.up for b in m.bones]
+    // a wolf's ears hang on its neck, and are part of its head all the same
+    if m.bone("Head") is .Some(head) { for b in head + 1..m.bones.len() { if m.bones[b].name.starts_with("Ear") && ups[b] is .Some(u) && !m.bones[u].name.starts_with("Ear") { ups[b] = .Some(head) } } }
+    for b in 0..m.bones.len() { skull.push(headed(m.bones[b].name) || (if ups[b] is .Some(u) { skull[u] } else { false })) }
+    // where a limb leaves the trunk it may be short and thick, as a hydra's legs are
+    let forks: Vec<u64> = Vec.filled<u64>(bones, 0)
+    for b in m.bones { if b.up is .Some(u) { forks[u] += 1 } }
+    let b = m.bones.len()
+    while b > 0 {
+        b -= 1
+        let up = ups[b]
+        let inside = skull[b] && (if up is .Some(u) { skull[u] } else { false })
+        let l = lump(skin[b])
+        let (long, thick) = (l.half[0] * 2.0, l.half[1] * 2.0)
+        let whole = skull[b] && !inside && l.area > 0.0
+        let stands = !inside && l.area > all * 0.004 && (long >= least && (long >= thick * 1.5 || long >= least * 2.2) || long >= least * 0.7 && l.area > all * 0.02 && (if up is .Some(u) { forks[u] > 1 } else { false }))
+        if up is .Some(u) && !whole && !stands {
+            let (theirs, below) = (std.mem.take(mut skin[b]), std.mem.take(mut mine[b]))
+            for p in theirs { skin[u].push(p) }
+            for x in below { mine[u].push(x) }
+            continue
+        }
+        if up is .None && l.area < all * 0.004 && groups.len() > 0 { continue }
+        for x in mine[b] { of[x] = groups.len() }
+        groups.push(Group { what: m.bones[b].name.clone(), bone: b, head: whole, held: false, up: .None })
+    }
+    if groups.is_empty() { groups.push(Group { what: "body", bone: 0, head: false, held: false, up: .None }) }
+    // what is left at the root, too little for a piece, goes with the largest that hangs on it: the last one made
+    for x in 0..bones { if of[x] == 999999 { of[x] = groups.len() - 1 } }
+    for g in 0..groups.len() {
+        let at = if groups[g].bone < m.bones.len() { m.bones[groups[g].bone].up } else { Option<u64>.None }
+        if at is .Some(u) && of[u] != g { groups[g].up = .Some(of[u]) }
+    }
+    let held: Vec<Option<u64>> = []
+    for k in 0..m.parts.len() + m.worn.len() {
+        if k >= m.parts.len() || m.parts[k].bends || m.parts[k].on is .None { held.push(.None); continue }
+        let on = m.parts[k].on ?? 0
+        // a blade, its hilt and its grip are three parts of one name, and stay one sword
+        let first = k
+        let whole: Vec<(math.Vec3, f32)> = []
+        for q in 0..m.parts.len() { if m.parts[q].name == m.parts[k].name && !m.parts[q].bends && (m.parts[q].on ?? 999999) == on { if q < first { first = q }; for x in hung[q] { whole.push(x) } } }
+        if first < k { let same = held[first]; held.push(same); continue }
+        if lump(whole).half[0] * 2.0 < least { held.push(.None); continue }
+        held.push(.Some(groups.len()))
+        groups.push(Group { what: m.parts[k].name.clone(), bone: on, head: false, held: true, up: .Some(of[on]) })
+    }
+    Plan { groups: move groups, of: move of, held: move held, tall, least }
+}
+/// The bone that holds most of a triangle.
+fn Soup.owner(s: Soup, t: Tri) -> u64 {
+    let (best, most) = (0u32, 0.0f32)
+    for d in [t.a, t.b, t.c] { for k in 0u64..4 {
+        let on = s.dots[d.to_u64()].on[k]
+        let sum = 0.0f32
+        for e in [t.a, t.b, t.c] { for q in 0u64..4 { if s.dots[e.to_u64()].on[q] == on { sum += s.dots[e.to_u64()].much[q] } } }
+        if sum > most { most = sum; best = on }
+    } }
+    best.to_u64()
+}

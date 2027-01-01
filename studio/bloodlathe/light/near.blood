@@ -1,0 +1,223 @@
+/// Finds which triangles of a heavy mesh lie near a spot: space is cut into cells, and each cell knows its triangles.
+namespace light
+
+const NONE: u64 = 18446744073709551615
+
+/// Triangles as they came from the heavy model. laid: does this triangle only lie on top, as fur on skin?
+pub struct Heavy {
+    pub at: Vec<math.Vec3>
+    pub up: Vec<math.Vec3>
+    pub colour: Vec<math.Vec3>
+    pub tri: Vec<u32>
+    pub laid: Vec<bool>
+    /// rough and metal, one for each triangle
+    pub stuff: Vec<math.Vec2>
+}
+
+pub fn Heavy.new() -> Heavy { Heavy { at: [], up: [], colour: [], tri: [], laid: [], stuff: [] } }
+
+pub fn Heavy.corner(h: Heavy, t: u64, e: u64) -> math.Vec3 { h.at[h.tri[t * 3 + e].to_u64()] }
+
+pub struct Cells { lo: math.Vec3, size: f32, nx: u64, ny: u64, nz: u64, first: Vec<u32>, list: Vec<u32> }
+
+/// size: how wide a cell is. A few triangles wide is quickest.
+pub fn Cells.of(h: Heavy, size: f32) -> Cells {
+    let lo = math.Vec3.splat(1.0e30)
+    let hi = math.Vec3.splat(-1.0e30)
+    for p in h.at {
+        lo = lo.min(p)
+        hi = hi.max(p)
+    }
+    lo = lo.sub(math.Vec3.splat(size))
+    let far = hi.sub(lo).scale(1.0 / size)
+    let g = Cells { lo: lo, size: size, nx: far.x.to_u64() + 2, ny: far.y.to_u64() + 2, nz: far.z.to_u64() + 2, first: [], list: [] }
+    let first: Vec<u32> = Vec.filled(g.nx * g.ny * g.nz + 1, 0)
+    for t in 0..h.tri.len() / 3 {
+        let (a, b) = g.span(h, t)
+        for z in a[2]..b[2] + 1 { for y in a[1]..b[1] + 1 { for x in a[0]..b[0] + 1 { first[g.cell(x, y, z) + 1] += 1 } } }
+    }
+    for i in 1..first.len() { first[i] += first[i - 1] }
+    let list: Vec<u32> = Vec.filled(first[first.len() - 1].to_u64(), 0)
+    let next = first.clone()
+    for t in 0..h.tri.len() / 3 {
+        let (a, b) = g.span(h, t)
+        for z in a[2]..b[2] + 1 { for y in a[1]..b[1] + 1 { for x in a[0]..b[0] + 1 {
+            let c = g.cell(x, y, z)
+            list[next[c].to_u64()] = t.to_u32()
+            next[c] += 1
+        } } }
+    }
+    g.first = move first
+    g.list = move list
+    g
+}
+
+priv fn Cells.cell(g: Cells, x: u64, y: u64, z: u64) -> u64 { (z * g.ny + y) * g.nx + x }
+
+/// The first and the last cell that the box round a triangle touches.
+priv fn Cells.span(g: Cells, h: Heavy, t: u64) -> ([u64; 3], [u64; 3]) {
+    let a = h.corner(t, 0)
+    let b = h.corner(t, 1)
+    let c = h.corner(t, 2)
+    let lo = a.min(b).min(c).sub(g.lo).scale(1.0 / g.size)
+    let hi = a.max(b).max(c).sub(g.lo).scale(1.0 / g.size)
+    ([lo.x.to_u64(), lo.y.to_u64(), lo.z.to_u64()], [hi.x.to_u64(), hi.y.to_u64(), hi.z.to_u64()])
+}
+
+/// A walk through all cells along a line, nearest first.
+priv struct Walk { x: i64, y: i64, z: i64, sx: i64, sy: i64, sz: i64, tx: f32, ty: f32, tz: f32, dx: f32, dy: f32, dz: f32, t: f32, far: f32 }
+
+priv fn one_way(from: f32, dir: f32) -> (i64, i64, f32, f32) {
+    let cell = std.f32.floor(from)
+    if dir > 0.0000001 { (cell.to_i64(), 1, (cell + 1.0 - from) / dir, 1.0 / dir) } else { if dir < -0.0000001 { (cell.to_i64(), -1, (cell - from) / dir, -1.0 / dir) } else { (cell.to_i64(), 0, 1.0e30, 1.0e30) } }
+}
+
+priv fn Cells.walk(g: Cells, from: math.Vec3, dir: math.Vec3, far: f32) -> Walk {
+    let p = from.sub(g.lo).scale(1.0 / g.size)
+    let (x, sx, tx, dx) = one_way(p.x, dir.x)
+    let (y, sy, ty, dy) = one_way(p.y, dir.y)
+    let (z, sz, tz, dz) = one_way(p.z, dir.z)
+    Walk { x: x, y: y, z: z, sx: sx, sy: sy, sz: sz, tx: tx, ty: ty, tz: tz, dx: dx, dy: dy, dz: dz, t: 0.0, far: far / g.size }
+}
+
+/// The cell the walk stands in, NONE outside the box. Then one step on.
+priv fn Walk.step(mut w: Walk, g: Cells) -> u64 {
+    let inside = w.x >= 0 && w.y >= 0 && w.z >= 0 && w.x < g.nx.to_i64() && w.y < g.ny.to_i64() && w.z < g.nz.to_i64()
+    let c = if inside { g.cell(w.x.to_u64(), w.y.to_u64(), w.z.to_u64()) } else { NONE }
+    if w.tx <= w.ty && w.tx <= w.tz {
+        w.t = w.tx
+        w.x += w.sx
+        w.tx += w.dx
+    } else {
+        if w.ty <= w.tz {
+            w.t = w.ty
+            w.y += w.sy
+            w.ty += w.dy
+        } else {
+            w.t = w.tz
+            w.z += w.sz
+            w.tz += w.dz
+        }
+    }
+    c
+}
+
+/// Where a line meets a triangle: how far along, and the shares of the second and third corner. Below zero: it misses.
+priv fn meets(h: Heavy, t: u64, from: math.Vec3, dir: math.Vec3) -> (f32, f32, f32, bool) {
+    let a = h.corner(t, 0)
+    let ab = h.corner(t, 1).sub(a)
+    let ac = h.corner(t, 2).sub(a)
+    let n = ab.cross(ac)
+    let det = -dir.dot(n)
+    if std.f32.abs(det) < 1.0e-20 { return (-1.0, 0.0, 0.0, false) }
+    let k = 1.0 / det
+    let ao = from.sub(a)
+    let q = ao.cross(dir)
+    let u = ac.dot(q) * k
+    let v = -ab.dot(q) * k
+    if u < -0.0005 || v < -0.0005 || u + v > 1.001 { return (-1.0, 0.0, 0.0, false) }
+    (ao.dot(n) * k, u, v, det > 0.0)
+}
+
+/// What the heavy model shows at a spot of the thin one.
+@derive(Copy)
+pub struct Seen { pub on: bool = false, pub laid: bool = false, pub away: f32 = 0.0, pub up: math.Vec3 = math.Vec3.Z, pub colour: math.Vec3 = math.Vec3.ZERO, pub stuff: math.Vec2 = math.Vec2.new(0.9, 0.0) }
+
+/// Looks along `up` through the spot, `reach` to both sides. The nearest surface that faces the same way
+/// is the one meant. What is laid on it counts from outside: its topmost layer hides what lies under it.
+pub fn Cells.seen(g: Cells, h: Heavy, p: math.Vec3, up: math.Vec3, reach: f32) -> Seen {
+    let from = p.add(up.scale(reach))
+    let dir = up.neg()
+    let w = g.walk(from, dir, reach * 2.0)
+    let near: f32 = 1.0e30
+    let top: f32 = 1.0e30
+    let own = NONE
+    let laid = NONE
+    let (ou, ov, lu, lv) = (0.0f32, 0.0f32, 0.0f32, 0.0f32)
+    while w.t <= w.far {
+        let c = w.step(g)
+        if c == NONE { continue }
+        for i in g.first[c]..g.first[c + 1] {
+            let t = g.list[i.to_u64()].to_u64()
+            let (d, u, v, front) = meets(h, t, from, dir)
+            if d < 0.0 || d > reach * 2.0 || !front { continue }
+            if h.laid[t] {
+                if d < top {
+                    top = d
+                    laid = t
+                    lu = u
+                    lv = v
+                }
+            } else {
+                if std.f32.abs(d - reach) < std.f32.abs(near - reach) {
+                    near = d
+                    own = t
+                    ou = u
+                    ov = v
+                }
+            }
+        }
+    }
+    if own == NONE && laid == NONE { return Seen {} }
+    let on_top = laid != NONE && (own == NONE || top < near)
+    let t = if on_top { laid } else { own }
+    let u = if on_top { lu } else { ou }
+    let v = if on_top { lv } else { ov }
+    let a = h.tri[t * 3].to_u64()
+    let b = h.tri[t * 3 + 1].to_u64()
+    let c = h.tri[t * 3 + 2].to_u64()
+    let k = 1.0 - u - v
+    Seen {
+        on: true
+        laid: on_top
+        away: reach - (if on_top { top } else { near })
+        up: h.up[a].scale(k).add(h.up[b].scale(u)).add(h.up[c].scale(v)).normalize_or_zero()
+        colour: h.colour[a].scale(k).add(h.colour[b].scale(u)).add(h.colour[c].scale(v))
+        stuff: h.stuff[t]
+    }
+}
+
+/// Does anything stand in the way within `far`?
+pub fn Cells.blocked(g: Cells, h: Heavy, from: math.Vec3, dir: math.Vec3, far: f32) -> bool {
+    let w = g.walk(from, dir, far)
+    while w.t <= w.far {
+        let c = w.step(g)
+        if c == NONE { continue }
+        for i in g.first[c]..g.first[c + 1] {
+            let (d, _u, _v, _front) = meets(h, g.list[i.to_u64()].to_u64(), from, dir)
+            if d > 0.0 && d < far { return true }
+        }
+    }
+    false
+}
+
+/// How far it is through the body, from a spot on its skin inwards along `dir`, to where that comes out again; `far` if it doesn't within that.
+pub fn Cells.through(g: Cells, h: Heavy, from: math.Vec3, dir: math.Vec3, far: f32) -> f32 {
+    let w = g.walk(from, dir, far)
+    let least = far
+    while w.t <= w.far && w.t * g.size <= least {
+        let c = w.step(g)
+        if c == NONE { continue }
+        for i in g.first[c]..g.first[c + 1] {
+            let (d, _u, _v, front) = meets(h, g.list[i.to_u64()].to_u64(), from, dir)
+            if d > 0.0 && d < least && !front { least = d }
+        }
+    }
+    least
+}
+
+/// How much open sky a spot sees, 0 to 1, from `rays` looks spread evenly over the half ball above it.
+pub fn Cells.sky(g: Cells, h: Heavy, p: math.Vec3, up: math.Vec3, far: f32, rays: u64) -> f32 {
+    let side = (if std.f32.abs(up.y) < 0.9 { math.Vec3.Y } else { math.Vec3.X }).cross(up).normalize_or_zero()
+    let over = up.cross(side)
+    let from = p.add(up.scale(far * 0.02))
+    let free: u64 = 0
+    for i in 0..rays {
+        let s = (i.to_f32() + 0.5) / rays.to_f32()
+        let turn = i.to_f32() * 2.3999632
+        let r = std.f32.sqrt(s)
+        let dir = side.scale(r * std.f32.cos(turn)).add(over.scale(r * std.f32.sin(turn))).add(up.scale(std.f32.sqrt(1.0 - s)))
+        if !g.blocked(h, from, dir, far) { free += 1 }
+    }
+    free.to_f32() / rays.to_f32()
+}

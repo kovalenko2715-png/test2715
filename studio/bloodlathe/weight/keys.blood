@@ -1,0 +1,60 @@
+/// Key poses as smooth curves. Between two keys a value never goes past either of them, so a hold stays a hold (Fritsch and Carlson's curves).
+namespace weight
+
+/// One row of values for each key. round: how long one round takes; 0 for a move that doesn't close on itself.
+pub struct Keys { times: Vec<f64>, rows: Vec<Vec<f64>>, speeds: Vec<Vec<f64>>, round: f64 }
+
+/// The times rise. In a round the first key follows the last one, `round` after its own time.
+pub fn Keys.new(move times: Vec<f64>, move rows: Vec<Vec<f64>>, round: f64) -> Keys fails { std.Malformed } {
+    let n = times.len()
+    if n < 2 || rows.len() != n { fail std.Malformed { at: n } }
+    let wide = rows[0].len()
+    for i in 0..n {
+        if rows[i].len() != wide { fail std.Malformed { at: i } }
+        if i > 0 && times[i] <= times[i - 1] { fail std.Malformed { at: i } }
+    }
+    if round != 0.0 && times[n - 1] - times[0] >= round { fail std.Malformed { at: n } }
+    let gaps = if round > 0.0 { n } else { n - 1 }
+    let long: Vec<f64> = [if i + 1 < n { times[i + 1] - times[i] } else { times[0] + round - times[i] } for i in 0..gaps]
+    let speeds: Vec<Vec<f64>> = [Vec.filled(wide, 0.0) for _i in 0..n]
+    for j in 0..wide {
+        let slope: Vec<f64> = [(rows[(i + 1) % n][j] - rows[i][j]) / long[i] for i in 0..gaps]
+        for i in 0..n {
+            if round == 0.0 && n == 2 { speeds[i][j] = slope[0]; continue }
+            if round == 0.0 && i == 0 { speeds[i][j] = end_speed(long[0], long[1], slope[0], slope[1]); continue }
+            if round == 0.0 && i == n - 1 { speeds[i][j] = end_speed(long[n - 2], long[n - 3], slope[n - 2], slope[n - 3]); continue }
+            let k = (i + gaps - 1) % gaps
+            if slope[k] * slope[i] <= 0.0 { continue }
+            let ratio = long[i] / (long[k] + long[i])
+            speeds[i][j] = 3.0 / ((1.0 + ratio) / slope[k] + (2.0 - ratio) / slope[i])
+        }
+    }
+    Keys { times, rows, speeds, round }
+}
+
+priv fn end_speed(h: f64, next: f64, slope: f64, after: f64) -> f64 {
+    let speed = slope + h / (h + next) * (slope - after)
+    if speed * slope <= 0.0 { return 0.0 }
+    if after * slope < 0.0 && speed.abs() > 3.0 * slope.abs() { return 3.0 * slope }
+    speed
+}
+
+/// The row of values at a moment. Before the first and after the last key a move that isn't a round stands still.
+pub fn Keys.at(k: Keys, seconds: f64) -> Vec<f64> {
+    let n = k.times.len()
+    let t = seconds
+    if k.round > 0.0 {
+        t = k.times[0] + std.f64.rem_euclid(t - k.times[0], k.round)
+    } else {
+        t = t.max(k.times[0]).min(k.times[n - 1])
+    }
+    let i = 0u64
+    let last = if k.round > 0.0 { n - 1 } else { n - 2 }
+    while i < last && t > k.times[i + 1] { i += 1 }
+    let next = (i + 1) % n
+    let long = if i + 1 < n { k.times[i + 1] - k.times[i] } else { k.times[0] + k.round - k.times[i] }
+    let u = (t - k.times[i]) / long
+    let v = 1.0 - u
+    let blend = u * u * (1.0 + 2.0 * v)
+    [k.rows[i][j] * (1.0 - blend) + k.rows[next][j] * blend + v * u * long * (v * k.speeds[i][j] - u * k.speeds[next][j]) for j in 0..k.rows[0].len()]
+}

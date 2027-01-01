@@ -1,0 +1,13 @@
+/// explode: cuts a finished creature into the pieces it comes apart into, each closed with raw flesh.
+Package {
+    name: "explode"
+    version: "0.1.0"
+    entry: "explode.main"
+    deps: [
+        Dep { name: "math", source: .Blood },
+        Dep { name: "image", source: .Blood },
+        Dep { name: "model", source: .Path { path: "../../../engine/model" }, caps: [.Fs] },
+        Dep { name: "thin", source: .Path { path: "../../../testing/sprites/thin" }, caps: [.Fs] },
+    ]
+    ffi: .Some { value: Ffi { symbols: [], macos: Link { c_sources: ["older_clang.c"] } } }
+}

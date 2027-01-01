@@ -1,0 +1,109 @@
+/// Tries a new creature: is it thrown down, tripped and held up as it should be, and does it stand up again? For a tool that has just made one, and for our own tests.
+///
+///     for t in moves.tumbles(m, book, moves.idle(m, book))? { if t.wrong(leg) is .Some(why) { } }
+namespace moves
+
+/// What happened to it. Lengths in metres, times in seconds.
+pub struct Tumble {
+    pub what: str
+    /// it has to end on the ground, or keep its feet
+    pub falls: bool
+    pub fell: bool
+    /// when it stood again; 0 if it never did
+    pub up: f32 = 0.0
+    /// how deep its skin went into the floor
+    pub sinks: f32 = 0.0
+    /// how high its lowest skin hung over the floor while it got up, on open ground
+    pub hovers: f32 = 0.0
+    /// how deep a joint went into what stood behind it
+    pub into: f32 = 0.0
+    /// the joint that went farthest past its limit, and by how many degrees
+    pub joint: str = ""
+    pub bends: f32 = 0.0
+    /// it stood up inside that
+    pub stuck: bool = false
+}
+/// What is wrong with that, for legs of this length.
+pub fn Tumble.wrong(t: Tumble, leg: f32) -> Option<str> {
+    if t.fell != t.falls { return .Some(if t.fell { "it falls where a step should catch it" } else { "it keeps its feet where it should fall" }) }
+    if t.up == 0.0 || t.up > 11.0 { return .Some("it doesn't stand up again") }
+    if t.sinks > 0.12 * leg { return .Some("its skin goes ${(t.sinks * 100.0).round()} cm into the floor") }
+    if t.hovers > 0.12 * leg { return .Some("it hangs ${(t.hovers * 100.0).round()} cm over the floor while it gets up") }
+    if t.into > 0.3 * leg { return .Some("it goes ${(t.into * 100.0).round()} cm into what is behind it") }
+    if t.bends > 25.0 { return .Some("its ${t.joint} bends ${t.bends.round()} degrees farther than one can") }
+    if t.stuck { return .Some("it stands up inside what is behind it") }
+    .None
+}
+
+/// The move it stands in: its own if it has one with "idle" in its name, or else a human's.
+pub fn idle(m: model.Model, book: Library) -> model.Move fails { Bad } {
+    for a in m.moves { if a.name.lower().contains("idle") { return a.clone() } }
+    book.all[book.find("Idle_Loop") ?? fail Bad { why: "no Idle_Loop among the human moves" }].act.clone()
+}
+
+/// Four hard blows, from every side, and a push that a step would catch: on open ground, before a log, before a crate as high as its knee and before a wall. All of them measured by its legs, so that they are the same for every size.
+pub fn tumbles(m: model.Model, book: Library, stands: model.Move) -> Vec<Tumble> fails { Bad } {
+    let f = Frame.of(m, Names {})?
+    let hide = Hide.of(m, f)
+    let (leg, size) = (f.leg, f.leg / RIG_LEG)
+    let all: Vec<Tumble> = []
+    for k in 0u64..8 {
+        let hard = k < 4
+        let round = k.to_f32() * std.f32.TAU / 4.0
+        let way = if hard { math.Vec3.new(std.f32.sin(round), 0.0, std.f32.cos(round)) } else { math.Vec3.Z.scale(-1.0) }
+        let half = if hard { math.Vec3.ZERO } else { [math.Vec3.ZERO, math.Vec3.new(1.5, 0.13, 0.13), math.Vec3.new(0.5, 0.25, 0.4), math.Vec3.new(2.0, 1.5, 0.2)][k - 4].scale(leg) }
+        let block = Block { at: math.Vec3.new(0.0, half.y, -0.3 * leg - half.z), half }
+        let w = Walker.new(f, Manner {})
+        let fall = Fall { stiff: 0.5, hide: .Some(hide.clone()) }
+        if k > 4 { fall.blocks.push(block) }
+        let t = Tumble { what: ["a blow from behind", "a blow from its right", "a blow from the front", "a blow from its left", "a push", "a push, a log behind it", "a push, a crate behind it", "a push, a wall behind it"][k].clone(), falls: hard || k == 5 || k == 6, fell: false }
+        if hard { fall.blow(mut w, way.scale(-0.35 * size).add(math.Vec3.new(0.0, 1.5 * size, 0.0)), way.scale(4.0 * size.sqrt())) }
+        else { fall.blow(mut w, math.Vec3.new(0.0, 1.4 * leg, 0.2 * leg), way.scale(1.1 * leg.sqrt())) }
+        for i in 0u64..720 {
+            if !fall.busy() { t.up = i.to_f32() / 60.0; break }
+            fall.step(mut w, 1.0 / 60.0) { _, _ => 0.0 }
+            let now = [b.rest for b in m.bones]
+            stands.pose(i.to_f32() / 60.0, mut now)
+            let _ = fall.pose(mut w, book, mut now)
+            t.fell = t.fell || fall.down()
+            if !fall.busy() { continue }
+            for b in f.beyond(now) { if b.degrees > t.bends { t.bends = b.degrees; t.joint = b.name.clone() } }
+            if i % 4 == 0 {
+                let y = low(m, now)
+                t.sinks = t.sinks.max(-y)
+                if k <= 4 && fall.rising() >= 0.0 { t.hovers = t.hovers.max(y) }
+            }
+            if k <= 4 { continue }
+            for b in [f.hips, f.chest, f.head, f.shin[0], f.shin[1], f.foot[0], f.foot[1], f.hand[0], f.hand[1]] {
+                if block.meets(w.world().transform_point3(f.joint(now, b).at)) is .Some((deep, _)) { t.into = t.into.max(deep) }
+            }
+        }
+        t.stuck = k > 4 && block.aside(w.at, 0.12 * leg).length() > 0.0
+        all.push(move t)
+    }
+    all
+}
+
+/// Its lowest skin in that pose.
+priv fn low(m: model.Model, now: Vec<model.Stand>) -> f32 {
+    let at: Vec<math.Mat4> = []
+    let skin: Vec<math.Mat4> = []
+    m.stand(now, mut at, mut skin)
+    let least = 1.0e9f32
+    for p in m.parts {
+        if !p.bends { continue }
+        let i = 0u64
+        while i < p.points.len() / model.POINT {
+            let k = i * model.POINT
+            let v = math.Vec3.new(std.f32.from_bits(std.bytes.load_u32_le(p.points, k)), std.f32.from_bits(std.bytes.load_u32_le(p.points, k + 4)), std.f32.from_bits(std.bytes.load_u32_le(p.points, k + 8)))
+            let y = 0.0f32
+            for h in 0u64..4 {
+                let much = p.points[k + 36 + h].to_f32() / 255.0
+                if much > 0.0 { y += much * skin[p.points[k + 32 + h].to_u64()].transform_point3(v).y }
+            }
+            least = least.min(y)
+            i += 3
+        }
+    }
+    least
+}

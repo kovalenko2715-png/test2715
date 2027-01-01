@@ -1,0 +1,90 @@
+/// arms give FIGURE.glb ARM.glb OUT.glb [hand=11] [broad=...] [cut=0.3] [skin=HAND.png] [claws=3.5]: takes a figure's own forearms and hands away and gives it ready-made ones, each in one piece from the sleeve to the fingertips. Never shape a hand yourself.
+///   FIGURE stands on the human skeleton already, with or without moves. ARM: studio/bloodlathe/parts/arms/man.glb or woman.glb.
+///   hand: from wrist to middle fingertip, in hundredths of the height; 11 for people. broad: thicker and wider than a person's, for goblins and ogres; left out, a bare thin arm gets a thin hand by itself. cut: 0 at the elbow, 1 at the wrist, where no sleeve ends; bare: the same, but only if no sleeve is found.
+///   For creatures: skin is the drawn sheet of its hand, whose scales, fur or warts are laid over the ready-made skin; claws, so many centimetres long, in the colour of the drawn ones (hide.blood). metal=1 for a machine: the piece comes from the back of the hand, not from the forearm.
+/// arms feet FIGURE.glb FOOT.glb OUT.glb [long=15] [broad=...]: the same for bare feet, from the shin to the toes. FOOT: studio/bloodlathe/parts/feet/man.glb or woman.glb. long: in hundredths of the height, else as long as they were drawn.
+/// arms lean IN.glb OUT.glb [tight]: the same figure in a smaller file: no picture twice, JPEG where it is smaller. tight: pressed harder, for a sheet of 4096 that is downloaded.
+/// arms weigh FILE.glb [triangles=33000] [kilobytes=6000] [graphics=50]: how heavy a finished figure is. Ends with 1 if it is over: a figure near by may have 33,000 triangles, 6 MB in the file and 50 MB in the graphics memory.
+/// arms foot BODY.glb OUT.glb [PAINT.png]: how the two feet were cut out of them.
+/// arms take BODY.gltf BODY.bin PAINT.png NORMAL.png ROUGH.png OUT.glb: how the two arms in the library were cut out of the Quaternius bodies.
+namespace arms
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { command()?; 0u8 } catch {
+            Wrong { why } => { std.sys.Stdio.eprintln(why); 1u8 },
+            model.Bad { why } => { std.sys.Stdio.eprintln(why); 1u8 },
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("can't read or write $path"); 1u8 },
+            _ => { std.sys.Stdio.eprintln("a picture or a number can't be read"); 1u8 },
+        }
+    }
+}
+priv fn command() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Wrong, model.Bad, image.Error, std.sys.IoError, std.Malformed, std.Overflow } {
+    let a = std.os.args()
+    if a.len() == 7 && a[0] == "take" {
+        let pictures = [image.decode(std.sys.Fs.read(a[k])?, image.Caps.default())? for k in 3u64..6]
+        let m = taken(std.sys.Fs.read_text(a[1])?, std.sys.Fs.read(a[2])?, pictures[0], pictures[1], pictures[2])?
+        std.sys.Stdio.write_out("${m.parts[0].count / 3} triangles\n")?
+        std.sys.Fs.write(a[6], m.write()?)?
+        return
+    }
+    if (a.len() == 3 || a.len() == 4) && a[0] == "foot" {
+        let other = if a.len() == 4 { Option.Some(image.decode(std.sys.Fs.read(a[3])?, image.Caps.default())?) } else { Option<image.Image>.None }
+        let m = foot_of(model.read(std.sys.Fs.read(a[1])?)?, other)?
+        std.sys.Stdio.write_out("${m.parts[0].count / 3} triangles\n")?
+        std.sys.Fs.write(a[2], m.write()?)?
+        return
+    }
+    if a.len() >= 4 && a[0] == "feet" {
+        let w = Tread {}
+        for i in 4..a.len() {
+            let said = a[i].split("=")
+            if said.len() != 2 { fail Wrong { why: "${a[i]}?" } }
+            let v = std.num.parse_f64(said[1])?.to_f32()
+            if said[0] == "long" { w.long = v / 100.0 } else if said[0] == "broad" { w.broad = .Some(v) } else { fail Wrong { why: "${a[i]}?" } }
+        }
+        let m = model.read(std.sys.Fs.read(a[1])?)?
+        let told = footed(mut m, model.read(std.sys.Fs.read(a[2])?)?, w)?
+        std.sys.Stdio.write_out(told.text)?
+        std.sys.Fs.write(a[3], m.write()?)?
+        return
+    }
+    if (a.len() == 3 || a.len() == 4 && a[3] == "tight") && a[0] == "lean" {
+        let m = model.read(std.sys.Fs.read(a[1])?)?
+        for line in lean(mut m, a.len() == 4)? { std.sys.Stdio.write_out("$line\n")? }
+        std.sys.Fs.write(a[2], m.write()?)?
+        return
+    }
+    if a.len() >= 2 && a[0] == "weigh" {
+        let most = [33000u64, 6000, 50]
+        for i in 2..a.len() {
+            let said = a[i].split("=")
+            let k = ["triangles", "kilobytes", "graphics"].find_index { n => n == said[0] } ?? fail Wrong { why: "${a[i]}?" }
+            if said.len() != 2 { fail Wrong { why: "${a[i]}?" } }
+            most[k] = std.num.parse_u64(said[1])?
+        }
+        let file = std.sys.Fs.read(a[1])?
+        let m = model.read(file)?
+        let has = heavy(m, file.len())?
+        let loose = 0u64
+        for p in m.worn { loose += p.count / 3 }
+        std.sys.Stdio.write_out("${has[0]} triangles, ${has[1]} kB, ${has[2]} MB in the graphics memory\n")?
+        // Said, not judged: what loose cloth costs is mostly the working out of its movement, and there is no limit measured for it yet.
+        if loose > 0 { std.sys.Stdio.write_out("and $loose triangles of loose cloth and hair on top\n")? }
+        if has[0] > most[0] || has[1] > most[1] || has[2] > most[2] { fail Wrong { why: "too heavy: at most ${most[0]} triangles, ${most[1]} kB and ${most[2]} MB" } }
+        return
+    }
+    if a.len() < 4 || a[0] != "give" { fail Wrong { why: "arms give FIGURE.glb ARM.glb OUT.glb [hand=11] [broad=...] [cut=0.3], or: arms lean IN.glb OUT.glb [tight], or: arms weigh FILE.glb" } }
+    let w = Wish {}
+    for i in 4..a.len() {
+        let said = a[i].split("=")
+        if said.len() != 2 { fail Wrong { why: "${a[i]}?" } }
+        if said[0] == "skin" { w.skin = .Some(image.decode(std.sys.Fs.read(said[1])?, image.Caps.default())?); continue }
+        let v = std.num.parse_f64(said[1])?.to_f32()
+        if said[0] == "hand" { w.hand = v / 100.0 } else if said[0] == "broad" { w.broad = .Some(v) } else if said[0] == "cut" { w.cut = .Some(v) } else if said[0] == "bare" { w.bare = .Some(v) } else if said[0] == "metal" { w.metal = v > 0.0 } else if said[0] == "claws" { w.claws = v / 100.0 } else { fail Wrong { why: "${a[i]}?" } }
+    }
+    let m = model.read(std.sys.Fs.read(a[1])?)?
+    let told = given(mut m, model.read(std.sys.Fs.read(a[2])?)?, w)?
+    std.sys.Stdio.write_out(told.text)?
+    std.sys.Fs.write(a[3], m.write()?)?
+}

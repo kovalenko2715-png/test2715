@@ -1,0 +1,948 @@
+/// A body on any number of legs, on any ground. Nobody draws a gait: every foot decides for itself when to step, by a few rules taken from insects,
+/// and the feet on the ground push the body, never harder than legs and grip allow. So walking, turning, climbing, catching a shove, limping after a lost
+/// leg and dragging itself along are one and the same sum.
+///
+///     let b = limbs.spider(8).born(at, face, ground)
+///     b.wish = limbs.Wish { go: way.scale(2.0), face: 0.3 }        // where it wants to go, metres a second
+///     b.step(dt, ground)                                           // ground(x, z) is a height
+///     b.shape(k)                                                   // the joints of leg k, from hip to foot, for drawing
+///     b.cut(k); b.push(segment, at, how)
+namespace limbs
+
+pub const TICK: f32 = 1.0 / 240.0
+const DOWN: f32 = 9.81
+/// How steep a push a claw holds: sideways against straight down.
+const GRIP: f32 = 1.1
+
+fn v(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+fn flat(a: math.Vec3) -> math.Vec3 { v(a.x, 0.0, a.z) }
+fn soft(a: f32, b: f32, x: f32) -> f32 { let t = ((x - a) / (b - a)).max(0.0).min(1.0); t * t * (3.0 - 2.0 * t) }
+fn round(a: f32) -> math.Quat { math.Quat.from_rotation_y(a) }
+fn half_turn(a: f32) -> f32 { let b = a; while b > std.f32.PI { b -= 2.0 * std.f32.PI }; while b < -std.f32.PI { b += 2.0 * std.f32.PI }; b }
+
+/// What a foot does. Loose: the ground is out of its reach, or the body lies on its back.
+@derive(Copy, Eq)
+pub enum Does { Stands, Steps, Loose }
+
+pub struct Leg {
+    /// the segment it grows from, and where, seen from that segment's middle
+    pub on: u64
+    pub hip: math.Vec3
+    /// where its foot likes to stand, seen from the segment's middle; only x and z count
+    pub rest: math.Vec3
+    /// the lengths of its bones from the hip down, how it folds at each joint between them, and how thick it is at each joint
+    pub bones: Vec<f32>
+    pub folds: Vec<f32>
+    pub thick: Vec<f32>
+    /// the way its first joint points when it folds, seen from the segment: up for a spider, back or ahead for a beast
+    pub knee: math.Vec3
+    /// from the ground to the joint where the last bone ends: the height of a paw or hoof
+    pub sole: f32 = 0.0
+    /// from the ankle ahead to the ball of the foot, and how far the heel is up, in radians. 0: a foot that is a point. See stride.blood
+    pub ball: f32 = 0.0
+    pub pitch: f32 = 0.0
+    pub does: Does = .Stands
+    pub cut: bool = false
+    pub foot: math.Vec3 = math.Vec3.ZERO
+    /// newtons it pushes the body with, now
+    pub load: math.Vec3 = math.Vec3.ZERO
+    /// where the foot likes to stand now: other legs being gone shifts it
+    pub home: math.Vec3 = math.Vec3.ZERO
+    /// how badly it wants to step: above 1 it does as soon as the others let it
+    pub wants: f32 = 0.0
+    /// seconds since it came down or left the ground
+    pub since: f32 = 1.0
+    from: math.Vec3 = math.Vec3.ZERO
+    pub to: math.Vec3 = math.Vec3.ZERO
+    takes: f32 = 0.3
+    aimed: u64 = 0
+    /// up at its foot
+    under: math.Vec3 = math.Vec3.Y
+    long: f32 = 1.0
+    near: Vec<u64> = []
+}
+@derive(Copy)
+pub struct Segment {
+    pub at: math.Vec3 = math.Vec3.ZERO
+    pub turn: math.Quat = math.Quat.IDENTITY
+    pub speed: math.Vec3 = math.Vec3.ZERO
+    pub spin: math.Vec3 = math.Vec3.ZERO
+    pub kilos: f32
+    /// half as wide, high and long as the egg that meets the ground
+    pub half: math.Vec3
+    /// where it hangs on the one before it, seen from its own middle, and where that is, seen from the one before
+    pub pin: math.Vec3 = math.Vec3.ZERO
+    pub pin_before: math.Vec3 = math.Vec3.ZERO
+    /// what weighs on it from outside: necks, a rider. Newtons, and newton metres about its middle. Emptied in every `step`.
+    pub bears: math.Vec3 = math.Vec3.ZERO
+    pub bears_turn: math.Vec3 = math.Vec3.ZERO
+    /// does its belly touch the ground?
+    pub lies: bool = false
+    ease: math.Vec3 = math.Vec3.ZERO
+    /// the ground under it as it feels it: how high, and which way is up
+    floor: f32 = 0.0
+    up: math.Vec3 = math.Vec3.Y
+    /// how much of the whole weight its own legs carry
+    share: f32 = 0.0
+    /// newton seconds its wings still owe it: a beat gives in gusts, the body wants it even
+    owes: math.Vec3 = math.Vec3.ZERO
+    lifts: math.Vec3 = math.Vec3.ZERO
+    wanted: math.Vec3 = math.Vec3.ZERO
+    twisted: math.Vec3 = math.Vec3.ZERO
+    turned: math.Vec3 = math.Vec3.ZERO
+    turn_owes: math.Vec3 = math.Vec3.ZERO
+}
+/// high: metres over the ground, for who has wings. 0 walks
+@derive(Copy)
+pub struct Wish { pub go: math.Vec3 = math.Vec3.ZERO, pub face: f32 = 0.0, pub crouch: f32 = 0.0, pub high: f32 = 0.0 }
+
+/// Something that happened: a foot that came down, a leg that came off, a body that hit the ground, a wing that was clipped.
+@derive(Copy, Eq)
+pub enum What { Tread, Cut, Thud, Clip }
+@derive(Copy)
+pub struct News { pub what: What, pub at: math.Vec3, pub hard: f32 }
+
+pub struct Beast {
+    pub segments: Vec<Segment>
+    pub legs: Vec<Leg>
+    /// how high its middle stands above the ground
+    pub stand: f32
+    /// how far a foot may be from where it likes to stand, in metres
+    pub reach: f32
+    /// how high feet are lifted, and how long a step takes when nobody hurries
+    pub lift: f32
+    pub swing: f32
+    /// the most each leg carries, as a share of the whole weight
+    pub strong: f32
+    pub fastest: f32
+    pub wish: Wish = Wish {}
+    pub news: Vec<News> = []
+    /// legs that came off, still falling: their joints now and a tick ago, thickness, and which leg it was
+    pub shed: Vec<Shed> = []
+    /// the balance cheat: how much of its weight, on a lever as long as it is high, holds it upright beyond what the feet can do. 0: nothing but its feet
+    pub steady: f32 = 0.35
+    /// seconds it is still stunned
+    pub dazed: f32 = 0.0
+    pub seconds: f32 = 0.0
+    /// where the body leans so that a foot can lift, and how much it does
+    pub leans: math.Vec3 = math.Vec3.ZERO
+    leaning: f32 = 0.0
+    /// 1 goes as fast as it wants, less waits for its feet
+    waits: f32 = 1.0
+    /// seconds a foot has wanted to lift and nobody could spare it: the longer, the more it dares
+    stuck: f32 = 0.0
+    owed: f32 = 0.0
+    /// wings, if it has any, what it does with them, and since when. See wings.blood
+    pub wings: Vec<Wing> = []
+    pub scraps: Vec<Scrap> = []
+    pub air: Air = .Walks
+    pub aloft: f32 = 1.0
+    /// how fast it flies when it hurries, metres a second, and how far it lies down then
+    pub airspeed: f32 = 9.0
+    pub leans_in: f32 = 0.25
+    /// how far its legs hang down in flight: 1 straight, 0 drawn up
+    pub hangs: f32 = 0.6
+    /// how a two-legged one keeps time: stride.blood
+    pub stride: Stride = Stride {}
+    /// it has tried and can't fly any more
+    pub spent: bool = false
+    grounded: f32 = 0.0
+    phase: f32 = 0.0
+    ticks: u64 = 0
+}
+pub struct Shed { pub leg: u64, pub at: Vec<math.Vec3>, was: Vec<math.Vec3>, pub age: f32 = 0.0 }
+
+pub fn Segment.out(s: Segment, p: math.Vec3) -> math.Vec3 { s.at.add(s.turn.mul_vec3(p)) }
+fn Segment.sees(s: Segment, p: math.Vec3) -> math.Vec3 { s.turn.conjugate().mul_vec3(p.sub(s.at)) }
+/// How fast a spot of it goes.
+pub fn Segment.goes(s: Segment, p: math.Vec3) -> math.Vec3 { s.speed.add(s.spin.cross(p.sub(s.at))) }
+/// What a turning push does to its spin.
+fn Segment.gives(s: Segment, turning: math.Vec3) -> math.Vec3 { s.turn.mul_vec3(s.turn.conjugate().mul_vec3(turning).mul(s.ease)) }
+fn Segment.takes(mut s: Segment, at: math.Vec3, push: math.Vec3) {
+    s.speed = s.speed.add(push.scale(1.0 / s.kilos))
+    s.spin = s.spin.add(s.gives(at.sub(s.at).cross(push)))
+}
+/// Which way it looks, about y.
+pub fn Segment.face(s: Segment) -> f32 { let a = s.turn.mul_vec3(math.Vec3.Z); std.f32.atan2(a.x, a.z) }
+/// How easily a spot gives way in a direction.
+fn Segment.yields(s: Segment, at: math.Vec3, n: math.Vec3) -> f32 { let arm = at.sub(s.at); 1.0 / s.kilos + s.gives(arm.cross(n)).cross(arm).dot(n) }
+
+pub fn Beast.kilos(b: Beast) -> f32 { let all = 0.0f32; for s in b.segments { all += s.kilos }; all }
+pub fn Beast.middle(b: Beast) -> math.Vec3 {
+    let sum = math.Vec3.ZERO
+    for s in b.segments { sum = sum.add(s.at.scale(s.kilos)) }
+    sum.scale(1.0 / b.kilos())
+}
+/// Legs it still has.
+pub fn Beast.has(b: Beast) -> u64 { let n = 0u64; for l in b.legs { if !l.cut { n += 1 } }; n }
+pub fn Beast.standing(b: Beast) -> u64 { let n = 0u64; for l in b.legs { if !l.cut && l.does == .Stands { n += 1 } }; n }
+
+fn Segment.stood(mut s: Segment, here: math.Vec3, floor: f32, stand: f32, turn: math.Quat) {
+    s.at = v(here.x, floor + stand, here.z)
+    s.turn = turn
+    s.speed = math.Vec3.ZERO
+    s.spin = math.Vec3.ZERO
+    s.floor = floor
+    let q = s.half.mul(s.half).scale(1.3)
+    s.ease = v(5.0 / (s.kilos * (q.y + q.z)), 5.0 / (s.kilos * (q.x + q.z)), 5.0 / (s.kilos * (q.x + q.y)))
+}
+/// Puts it on the ground, on all its feet.
+pub fn Beast.put(mut b: Beast, at: math.Vec3, face: f32, ground: (f32, f32) -> f32) {
+    let turn = round(face)
+    for k in 0..b.segments.len() {
+        let here = if k == 0 { at } else { b.segments[k - 1].out(b.segments[k].pin_before).sub(turn.mul_vec3(b.segments[k].pin)) }
+        let floor = ground(here.x, here.z)
+        b.segments[k].stood(here, floor, b.stand, turn)
+    }
+    for l in mut b.legs {
+        let s: view Segment = b.segments[l.on]
+        l.long = 0.0
+        for d in l.bones { l.long += d }
+        l.home = l.rest
+        let p = s.out(l.rest)
+        l.foot = v(p.x, ground(p.x, p.z), p.z)
+        l.does = .Stands
+        l.cut = false
+        l.pitch = 0.0
+        l.since = 1.0
+        l.load = math.Vec3.ZERO
+    }
+    b.wish = Wish { face }
+    b.shed.clear()
+    b.news.clear()
+    for w in mut b.wings { w.left = 1.0; w.works = 0.0; w.fold = 1.0; w.wants = math.Vec3.ZERO }
+    b.scraps.clear()
+    b.air = .Walks
+    b.stride = Stride {}
+    b.spent = false
+    b.aloft = 1.0
+    b.dazed = 0.0
+    b.stuck = 0.0
+    b.waits = 1.0
+    b.leaning = 0.0
+    b.settle()
+}
+
+/// After a leg is gone, or at the start: who stands beside whom, who carries what, and where the feet that are left had better stand.
+fn Beast.settle(mut b: Beast) {
+    let many = b.legs.len()
+    let has = b.has()
+    // who is beside whom: across on the same segment, and the next one ahead and behind on the same side
+    for i in 0..many {
+        let near: Vec<u64> = []
+        if !b.legs[i].cut {
+            let me = b.whole(i)
+            let side = me.x >= 0.0
+            let (ahead, behind, across) = (i, i, i)
+            let (da, db, dc) = (1.0e9f32, 1.0e9f32, 1.0e9f32)
+            for j in 0..many {
+                if j == i || b.legs[j].cut { continue }
+                let o = b.whole(j)
+                let d = o.sub(me)
+                if (o.x >= 0.0) == side && o.x.abs() > 0.01 {
+                    if d.z > 0.0 && d.z < da { da = d.z; ahead = j }
+                    if d.z <= 0.0 && -d.z < db { db = -d.z; behind = j }
+                } else if d.z.abs() * 2.0 + d.x.abs() < dc { dc = d.z.abs() * 2.0 + d.x.abs(); across = j }
+            }
+            for j in [ahead, behind, across] { if j != i && !near.contains(j) { near.push(j) } }
+        }
+        b.legs[i].near = move near
+    }
+    for s in mut b.segments { s.share = 0.0 }
+    if has == 0 { return }
+    // whose legs carry the weight of each segment: its own, or the nearest that has some
+    for k in 0..b.segments.len() {
+        let (best, far) = (0u64, 1.0e9f32)
+        let two = 1u64
+        let other = 0u64
+        for j in 0..b.segments.len() {
+            let owns = false
+            for l in b.legs { if l.on == j && !l.cut { owns = true } }
+            if !owns { continue }
+            let d = (j.to_f32() - k.to_f32()).abs()
+            if d < far { far = d; best = j; two = 1 } else if d == far { two = 2; other = j }
+        }
+        b.segments[best].share += b.segments[k].kilos / two.to_f32()
+        if two == 2 { b.segments[other].share += b.segments[k].kilos / 2.0 }
+    }
+    // tarantulas that lose legs spread the others into the gap, at once (pmc.ncbi.nlm.nih.gov/articles/PMC12211592): neighbours push each other round, each held to its own place
+    for k in 0..b.segments.len() {
+        let mine: Vec<u64> = [i for i in 0..many if b.legs[i].on == k && !b.legs[i].cut]
+        let had: Vec<u64> = [i for i in 0..many if b.legs[i].on == k]
+        for i in mine { b.legs[i].home = b.legs[i].rest }
+        if mine.len() == had.len() || had.len() < 3 { continue }
+        let own = [std.f32.atan2(b.legs[i].rest.x, b.legs[i].rest.z) for i in mine]
+        let now = own.clone()
+        for _k in 0u64..60 {
+            for i in 0..mine.len() {
+                let push = (own[i] - now[i]) * 0.05
+                for j in 0..mine.len() {
+                    if i == j { continue }
+                    let d = half_turn(now[i] - now[j])
+                    let near = (1.0 - d.abs() / 1.6).max(0.0)
+                    push += (if d >= 0.0 { near } else { -near }) * 0.06
+                }
+                now[i] = (now[i] + push).max(own[i] - 0.6).min(own[i] + 0.6)
+            }
+        }
+        // and the body leans over the feet that are left
+        let sum = math.Vec3.ZERO
+        for i in 0..mine.len() {
+            let r = flat(b.legs[mine[i]].rest).length()
+            let (s, c) = std.f32.sin_cos(now[i])
+            b.legs[mine[i]].home = v(s * r, 0.0, c * r)
+            sum = sum.add(b.legs[mine[i]].home)
+        }
+        let off = sum.scale(0.8 / std.num.max(mine.len(), 1).to_f32())
+        let most = b.reach * 0.8
+        if off.length() > most { off = off.normalize_or_zero().scale(most) }
+        for i in mine { b.legs[i].home = b.legs[i].home.sub(off) }
+    }
+}
+/// Where a leg's place at rest is, seen from the first segment when all is straight.
+fn Beast.whole(b: Beast, i: u64) -> math.Vec3 {
+    let p = b.legs[i].rest
+    let k = b.legs[i].on
+    while k > 0 { p = p.sub(b.segments[k].pin).add(b.segments[k].pin_before); k -= 1 }
+    p
+}
+
+/// Kilo metres a second at a spot, as from a shove, a boulder or a blast.
+pub fn Beast.push(mut b: Beast, k: u64, at: math.Vec3, how: math.Vec3) {
+    b.segments[k].takes(at, how)
+    let hard = how.length() / b.kilos()
+    if hard > 3.0 { b.dazed = b.dazed.max((hard * 0.12).min(1.2)) }
+}
+/// Takes a leg off at the hip. It falls by itself, the others learn at once that it is gone.
+pub fn Beast.cut(mut b: Beast, k: u64) {
+    if k >= b.legs.len() || b.legs[k].cut { return }
+    let at = b.shape(k)
+    let s = b.segments[b.legs[k].on]
+    let away = flat(at[at.len() - 1].sub(s.at)).normalize_or_zero()
+    let was = [p.sub(s.goes(p).add(away.scale(1.2)).add(v(0.0, 1.6, 0.0)).scale(TICK)) for p in at]
+    b.news.push(News { what: .Cut, at: at[0], hard: b.legs[k].thick[0] })
+    b.shed.push(Shed { leg: k, at: move at, was: move was })
+    b.legs[k].cut = true
+    b.legs[k].load = math.Vec3.ZERO
+    b.settle()
+}
+pub fn Beast.heal(mut b: Beast) {
+    for l in mut b.legs { if l.cut { l.cut = false; l.does = .Loose; l.since = 0.0; l.foot = b.segments[l.on].out(l.hip) } }
+    for w in mut b.wings { w.left = 1.0 }
+    b.spent = false
+    b.scraps.clear()
+    b.shed.clear()
+    b.settle()
+}
+
+/// Tears a chain apart before segment k. What hung behind is handed back as a creature of its own, with its legs, its speed and its wish: it walks on without a head.
+/// `legs` says which leg of the whole each of its legs was.
+pub fn Beast.split(mut b: Beast, k: u64) -> Option<(Beast, Vec<u64>)> {
+    if k == 0 || k >= b.segments.len() { return .None }
+    let which: Vec<u64> = []
+    let (front, back): (Vec<Leg>, Vec<Leg>) = ([], [])
+    let (stay, go): (Vec<Shed>, Vec<Shed>) = ([], [])
+    let new: Vec<u64> = []
+    for i in 0..b.legs.len() {
+        let l = b.legs[i].clone()
+        if l.on >= k { l.on -= k; new.push(back.len()); back.push(move l); which.push(i) } else { new.push(front.len()); front.push(move l) }
+    }
+    for d in b.shed { let q = d.clone(); q.leg = new[d.leg]; if b.legs[d.leg].on >= k { go.push(move q) } else { stay.push(move q) } }
+    let rest = b.clone()
+    rest.legs = move back
+    rest.segments = [b.segments[i] for i in k..b.segments.len()]
+    rest.shed = move go
+    rest.news.clear()
+    b.legs = move front
+    b.segments = [b.segments[i] for i in 0..k]
+    b.shed = move stay
+    let s = rest.segments[0]
+    b.news.push(News { what: .Cut, at: s.out(s.pin), hard: s.half.y })
+    // both ends jerk apart
+    let way = s.turn.mul_vec3(math.Vec3.Z)
+    rest.segments[0].speed = s.speed.sub(way.scale(1.5)).add(v(0.0, 1.0, 0.0))
+    b.segments[k - 1].speed = b.segments[k - 1].speed.add(way.scale(1.0))
+    b.settle()
+    rest.settle()
+    .Some((move rest, move which))
+}
+
+pub fn Beast.step(mut b: Beast, seconds: f32, ground: (f32, f32) -> f32) {
+    b.owed = (b.owed + seconds).min(TICK * 16.0)
+    while b.owed >= TICK { b.owed -= TICK; b.tick(ground) }
+    for s in mut b.segments { s.bears = math.Vec3.ZERO; s.bears_turn = math.Vec3.ZERO }
+}
+
+/// Which way the ground there looks.
+fn normal(x: f32, z: f32, e: f32, ground: (f32, f32) -> f32) -> math.Vec3 { v(ground(x - e, z) - ground(x + e, z), 2.0 * e, ground(x, z - e) - ground(x, z + e)).normalize_or_zero() }
+
+fn Beast.tick(mut b: Beast, ground: (f32, f32) -> f32) {
+    b.seconds += TICK
+    b.dazed = (b.dazed - TICK).max(0.0)
+    b.feel(ground)
+    b.flap(ground)
+    b.keeps_time()
+    b.tread(ground)
+    b.carry()
+    b.hold()
+    b.fall(ground)
+    b.flutter(ground)
+}
+
+/// The ground under each segment, a little late, so that one stone doesn't tip the whole body.
+fn Beast.feel(mut b: Beast, ground: (f32, f32) -> f32) {
+    let ease = 1.0 - std.f32.exp(-9.0 * TICK)
+    let stand = b.stand
+    for s in mut b.segments {
+        let turn = round(s.face())
+        let (w, l) = (s.half.x + stand * 0.5, s.half.z + stand * 0.4)
+        // a little ahead of itself: it sees where it goes
+        let at = s.at.add(flat(s.speed).scale(0.12))
+        let h: [f32; 4] = [0.0; 4]
+        for (i, p) in [(0u64, v(w, 0.0, 0.0)), (1u64, v(-w, 0.0, 0.0)), (2u64, v(0.0, 0.0, l)), (3u64, v(0.0, 0.0, -l))] { let q = at.add(turn.mul_vec3(p)); h[i] = ground(q.x, q.z) }
+        let under = ground(at.x, at.z)
+        let mean = (h[0] + h[1] + h[2] + h[3]) * 0.2 + under * 0.2
+        let up = turn.mul_vec3(v((h[1] - h[0]) / (2.0 * w), 1.0, (h[3] - h[2]) / (2.0 * l))).normalize_or_zero()
+        s.floor += (mean.max(under - stand * 0.3) - s.floor) * ease
+        s.up = s.up.lerp(up, ease).normalize_or_zero()
+    }
+}
+
+/// How far a leg can still stand from its hip.
+fn Leg.stretch(l: Leg, s: Segment, foot: math.Vec3) -> f32 { s.out(l.hip).distance(l.ankle(s.turn, foot)) / l.long }
+
+/// The rules by which feet step.
+///  1 A foot doesn't lift while the one beside it, ahead, behind or across, is in the air (Cruse's first rule).
+///  2 One that has just come down makes its neighbours want to go (his second).
+///  3 The farther a foot is from where it would like to stand, the more it wants to go, and the most eager goes first (his third).
+///  4 It lifts only if the others still hold the body, the more loosely the faster it runs.
+///  5 A foot that is about to lose the ground goes anyway: that is a stumble, and what saves it.
+fn Beast.tread(mut b: Beast, ground: (f32, f32) -> f32) {
+    let many = b.legs.len()
+    let has = b.has()
+    if has == 0 { return }
+    let middle = b.middle()
+    let drift = math.Vec3.ZERO
+    for s in b.segments { drift = drift.add(s.speed.scale(s.kilos)) }
+    drift = flat(drift.scale(1.0 / b.kilos()))
+    let go = (if b.strides() && b.air == .Walks { b.stride.pace } else { flat(b.wish.go) }).scale(b.waits * b.able())
+    let up = 0u64
+    for k in 0..many {
+        if b.legs[k].cut { continue }
+        b.legs[k].since += TICK
+        let on = b.legs[k].on
+        let s = b.segments[on]
+        if b.floats() {
+            // drawn up under the body and a little behind, each swaying by itself
+            let t = b.seconds * 2.6 + k.to_f32() * 1.7
+            let l: view Leg = b.legs[k]
+            let hangs = l.hip.add(l.rest.sub(v(l.hip.x, 0.0, l.hip.z)).scale(b.hangs * 0.5)).add(v(0.0, -b.stand * b.hangs, -b.stand * 0.25)).add(v(0.03 * std.f32.sin(t), 0.04 * std.f32.cos(t * 1.3), 0.03 * std.f32.cos(t)).scale(l.long))
+            b.legs[k].does = .Loose
+            b.legs[k].load = math.Vec3.ZERO
+            b.legs[k].foot = b.legs[k].foot.lerp(s.out(hangs), 1.0 - std.f32.exp(-7.0 * TICK)).add(s.speed.scale(TICK))
+            up += 1
+            continue
+        }
+        // a person sets the foot where he will be looking by then
+        let turn = round(s.face() + (if b.strides() { s.spin.y * 0.25 } else { 0.0 }))
+        let upright = s.turn.mul_vec3(math.Vec3.Y).y
+        let goes = flat(s.goes(s.out(b.legs[k].home)))
+        // at full reach before and behind, a foot stays down that long
+        let pace = goes.length()
+        let stays = (2.0 * b.reach / pace.max(0.01)).min(0.5)
+        // where it wants to go counts half: a body that is pushed sees where it will be, one that means to go sees it too
+        let lead = goes.scale(stays * 0.5)
+        if lead.length() > b.reach { lead = lead.normalize_or_zero().scale(b.reach) }
+        let marches = b.strides() && b.stride.goes > 0.1
+        if marches { lead = b.strides_to(goes) }
+        // what isn't meant has to be caught farther out
+        let slip = goes.sub(go).scale((b.stand / DOWN).sqrt() * 0.5)
+        if slip.length() > b.reach * 0.8 { slip = slip.normalize_or_zero().scale(b.reach * 0.8) }
+        let home = flat(s.at).add(turn.mul_vec3(flat(b.legs[k].home)))
+        let goal = home.add(lead).add(slip)
+        let hurry = (pace / b.fastest).min(1.0)
+        match b.legs[k].does {
+            .Loose => {
+                up += 1
+                // legs in the air curl and grope
+                let t = b.seconds * 7.0 + k.to_f32() * 1.9
+                let grope = b.legs[k].hip.add(b.legs[k].rest.scale(0.55)).add(v(0.10 * std.f32.sin(t), 0.12 * std.f32.cos(t * 1.3) - 0.35, 0.10 * std.f32.cos(t)).scale(b.legs[k].long))
+                b.legs[k].foot = b.legs[k].foot.lerp(s.out(grope), 1.0 - std.f32.exp(-9.0 * TICK))
+                b.legs[k].load = math.Vec3.ZERO
+                let g = ground(goal.x, goal.z)
+                if upright > 0.15 && b.dazed <= 0.0 && b.legs[k].stretch(s, v(goal.x, g, goal.z)) < 0.95 { b.lifts(k, goal, hurry, ground) }
+            }
+            .Steps => {
+                up += 1
+                b.swings(k, s, goal, ground)
+            }
+            .Stands => {
+                let l: view Leg = b.legs[k]
+                let off = flat(l.foot).sub(home).sub(lead).sub(slip)
+                let far = l.stretch(s, l.foot)
+                // standing still it corrects itself early, on the way it uses all of its reach
+                let still = if many == 2 { 1.1f32 } else { 0.45 }
+                // who has just stopped brings his feet together
+                if b.strides() && b.stride.rests > 0.0 && b.stride.rests < 1.6 && !marches { still = 0.42 }
+                let allowed = b.reach * (still + (1.8 - still) * soft(0.05, 0.5, hurry))
+                let wants = off.length() / allowed
+                // in a stride a foot is meant to fall far behind
+                if marches { wants *= 0.4 }
+                let taut = if marches { 1.05f32 } else if many == 2 { 1.0 } else { 0.96 }
+                if far > taut { wants = wants.max(1.0 + (far - taut) * 20.0) }
+                let excited = false
+                for n in l.near { if b.legs[n].does == .Stands && b.legs[n].since < 0.10 { excited = true } }
+                if excited { wants *= 1.2 }
+                b.legs[k].wants = wants
+                if far > 1.10 || upright < 0.1 { b.legs[k].does = .Loose; b.legs[k].since = 0.0; b.legs[k].load = math.Vec3.ZERO }
+            }
+        }
+    }
+    if b.strides() { b.marches(ground); up = 0; for l in b.legs { if !l.cut && l.does != .Stands { up += 1 } } }
+    // the most eager first
+    let most = if has >= 4 { has / 2 } else { 1u64 }
+    let done = [false for _ in 0..many]
+    let pending = many
+    let late = 0.0f32
+    for l in b.legs { if !l.cut && l.does == .Stands { late = late.max(l.wants) } }
+    while up < most {
+        let (best, eager) = (many, 1.0f32)
+        for k in 0..many {
+            let l: view Leg = b.legs[k]
+            if done[k] || l.cut || l.does != .Stands || l.wants <= eager { continue }
+            best = k
+            eager = l.wants
+        }
+        if best == many { break }
+        done[best] = true
+        let l: view Leg = b.legs[best]
+        let s = b.segments[l.on]
+        let hurry = (flat(s.speed).length() / b.fastest).min(1.0)
+        // with few legs a hasty step is a fall: only a foot that is torn from the ground goes then
+        let must = l.since > 0.05 && (if has > 5 || hurry > 0.5 { eager > 2.1 } else { l.stretch(s, l.foot) > 1.03 })
+        let beside = false
+        for n in l.near { if b.legs[n].does == .Steps { beside = true } }
+        if beside && !(must && has > 3) { continue }
+        if !must && l.since < 0.04 { continue }
+        if has > 2 && !must && !b.held(best, middle.add(drift.scale(0.08)), hurry) { if pending == many { pending = best }; continue }
+        let goes = flat(s.goes(s.out(l.home)))
+        let lead = goes.scale((2.0 * b.reach / goes.length().max(0.01)).min(0.5) * 0.5)
+        let goal = flat(s.at).add(round(s.face()).mul_vec3(flat(l.home))).add(lead)
+        b.lifts(best, goal, hurry, ground)
+        // it lost the time and takes it up again from this step
+        if b.strides() { b.stride.phase = part(b.stride.stands - 0.5 * best.to_f32()) }
+        up += 1
+    }
+    b.stuck = if pending < many { b.stuck + TICK } else { (b.stuck - TICK * 4.0).max(0.0) }
+    // the body waits for feet that are late
+    b.waits += ((1.0 - (if has > 5 { 0.75f32 } else { 1.0 }) * (if has <= 2 { 0.0f32 } else { soft(1.3, 2.2, late) })) - b.waits) * (1.0 - std.f32.exp(-10.0 * TICK))
+    // few legs: before one lifts, the weight goes over the others, and stays there until it is down
+    let sum = math.Vec3.ZERO
+    let n = 0u64
+    for k in 0..many { if !b.legs[k].cut && b.legs[k].does == .Stands && k != pending { sum = sum.add(flat(b.legs[k].foot)); n += 1 } }
+    let goal = if has > 3 && has <= 6 && n > 0 && (pending < many || up > 0) { 1.0f32 } else { 0.0 }
+    if goal > 0.0 { b.leans = sum.scale(1.0 / n.to_f32()) }
+    b.leaning += (goal - b.leaning) * (1.0 - std.f32.exp(-12.0 * TICK))
+}
+/// How much of its speed is left with the legs that are.
+pub fn Beast.able(b: Beast) -> f32 { let u = b.has().to_f32() / std.num.max(b.legs.len(), 1).to_f32(); if u >= 1.0 { 1.0 } else { 0.15 + 0.8 * u } }
+/// Would the others hold the body without this foot? They do if they stand all round it.
+fn Beast.held(b: Beast, without: u64, at: math.Vec3, hurry: f32) -> bool {
+    let ways: Vec<f32> = []
+    for k in 0..b.legs.len() {
+        let l: view Leg = b.legs[k]
+        if k == without || l.cut || l.does != .Stands { continue }
+        ways.push(std.f32.atan2(l.foot.x - at.x, l.foot.z - at.z))
+    }
+    if ways.len() < 2 { return false }
+    let widest = 0.0f32
+    for a in ways {
+        let next = 2.0 * std.f32.PI
+        for c in ways { let d = c - a; if d <= 0.00001 { d += 2.0 * std.f32.PI }; next = next.min(d) }
+        widest = widest.max(next)
+    }
+    widest < std.f32.PI * ((if b.has() == 3 { 1.3f32 } else if ways.len() == 2 { 1.14 } else { 1.08 }) + 0.45 * soft(0.25, 0.8, hurry) + (b.stuck * 0.8).min(0.6))
+}
+fn Beast.lifts(mut b: Beast, k: u64, goal: math.Vec3, hurry: f32, ground: (f32, f32) -> f32) {
+    let to = b.foothold(k, goal, ground)
+    b.legs[k].leaves(to, b.swing * (1.0 - 0.5 * hurry) * (if b.has() <= 3 { 0.7f32 } else { 1.0 }), b.segments[b.legs[k].on].turn)
+}
+fn Leg.leaves(mut l: Leg, to: math.Vec3, takes: f32, turn: math.Quat) {
+    // off the toes: the ankle is up already
+    l.from = l.ankle(turn, l.foot).sub(v(0.0, l.sole, 0.0))
+    l.to = to
+    l.takes = takes
+    l.does = .Steps
+    l.since = 0.0
+    l.aimed = 0
+    l.load = math.Vec3.ZERO
+}
+/// The foot in the air: over what lies between, down where it now has to be.
+fn Beast.swings(mut b: Beast, k: u64, s: Segment, goal: math.Vec3, ground: (f32, f32) -> f32) {
+    let t = b.legs[k].since / b.legs[k].takes
+    // looks again twice on the way: the body may have been pushed since
+    if (b.legs[k].aimed == 0 && t > 0.3) || (b.legs[k].aimed == 1 && t > 0.6) {
+        b.legs[k].aimed += 1
+        // where the hip will be when it lands
+        b.legs[k].to = b.foothold(k, goal.add(flat(s.speed).scale(b.legs[k].takes * (1.0 - t))), ground)
+    }
+    if b.strides() && b.stride.goes > 0.1 { b.legs[k].strides_over(t, b.stand / 1.15, ground) } else { b.legs[k].flies(t, b.lift, ground) }
+    if t < 1.0 { return }
+    let to = b.legs[k].to
+    let far = b.legs[k].stretch(s, to)
+    b.legs[k].foot = v(to.x, ground(to.x, to.z), to.z)
+    b.legs[k].since = 0.0
+    b.legs[k].does = if far > 1.05 { .Loose } else { .Stands }
+    b.legs[k].under = normal(to.x, to.z, b.reach * 0.2, ground)
+    if far <= 1.05 { b.news.push(News { what: .Tread, at: b.legs[k].foot, hard: b.kilos() / b.legs.len().to_f32() }) }
+}
+fn Leg.flies(mut l: Leg, t: f32, lift: f32, ground: (f32, f32) -> f32) {
+    let p = l.from.lerp(l.to, soft(0.0, 1.0, t))
+    let high = std.f32.sin(std.f32.PI * t.min(1.0))
+    p.y = (p.y + lift * high).max(ground(p.x, p.z) + lift * 0.5 * high)
+    // aims that change on the way don't make it jump
+    l.foot = l.foot.lerp(p, if t >= 1.0 { 1.0 } else { 0.35 })
+}
+/// Feels round the spot it would like for one that is level, no edge, not under another foot, and in reach.
+fn Beast.foothold(b: Beast, k: u64, wished: math.Vec3, ground: (f32, f32) -> f32) -> math.Vec3 {
+    let goal = wished
+    let l: view Leg = b.legs[k]
+    let s: view Segment = b.segments[l.on]
+    let hip = s.out(l.hip)
+    // who walks in time knows where his hip will be by then
+    if l.ball > 0.0 && l.does == .Steps { hip = hip.add(flat(s.speed).scale((l.takes - l.since).max(0.0))); if b.strides() { hip.y = s.floor + b.stand + l.hip.y - b.rides(); goal = b.in_reach(k, hip, goal, ground) } }
+    let e = b.reach * 0.16
+    let best = goal
+    let least = 1.0e9f32
+    for i in 0u64..13 {
+        let ring = if i == 0 { 0.0f32 } else if i < 7 { 0.32 } else { 0.64 }
+        let (sn, cs) = std.f32.sin_cos(i.to_f32() * 1.0472 + (if i > 6 { 0.52f32 } else { 0.0 }))
+        let p = goal.add(v(sn * ring * b.reach, 0.0, cs * ring * b.reach))
+        let h = ground(p.x, p.z)
+        let rough = 0.0f32
+        for (x, z) in [(e, 0.0f32), (-e, 0.0f32), (0.0f32, e), (0.0f32, -e)] { rough = rough.max((ground(p.x + x, p.z + z) - h).abs()) }
+        let cost = ring * ring * 1.6 + (rough / e) * 0.9 + (h - s.floor).abs() / b.stand * 0.5
+        let far = hip.distance(v(p.x, h + l.sole, p.z)) / l.long
+        let most = if l.ball > 0.0 { 1.02f32 } else { 0.93 }
+        if far > most { cost += (far - most) * 30.0 }
+        for j in 0..b.legs.len() { if j != k && !b.legs[j].cut && b.legs[j].does == .Stands { let d = flat(b.legs[j].foot).distance(flat(p)) / (b.reach * 0.35); if d < 1.0 { cost += (1.0 - d) * 3.0 } } }
+        if cost < least { least = cost; best = v(p.x, h, p.z) }
+    }
+    best
+}
+
+/// The feet push the body where it wants to be: as high, as level and as fast as it means to. All feet share it as evenly as it goes, and none can pull,
+/// slide past its grip or push harder than it is strong. What they can't do, isn't done, and the body sinks, tips or falls.
+fn Beast.carry(mut b: Beast) {
+    let all = b.kilos()
+    let whole = all * DOWN
+    let dazed = if b.dazed > 0.0 { 0.15f32 } else { 1.0 }
+    // segments whose feet are all in the air hang on the others
+    let borne = 0.0f32
+    for k in 0..b.segments.len() { for l in b.legs { if l.on == k && !l.cut && l.does == .Stands { borne += b.segments[k].share.max(b.segments[k].kilos); break } } }
+    let more = (all / borne.max(0.001)).max(1.0).min(2.0)
+    for k in 0..b.segments.len() {
+        let mine: Vec<u64> = [i for i in 0..b.legs.len() if b.legs[i].on == k && !b.legs[i].cut && b.legs[i].does == .Stands]
+        if mine.is_empty() { continue }
+        let s = b.segments[k]
+        let bears = s.share.max(s.kilos) * more
+        // where it wants to look: the first where it is told, the others after the one before
+        let face = if k == 0 { b.wish.face } else {
+            let d = b.segments[k - 1].at.sub(s.at)
+            std.f32.atan2(d.x, d.z)
+        }
+        let turn_left = half_turn(face - s.face()).max(-0.7).min(0.7)
+        let up = s.up.lerp(math.Vec3.Y, 0.35).normalize_or_zero()
+        let much = b.waits * b.able()
+        let go = if k == 0 { (if b.strides() && b.air == .Walks { b.stride.pace } else { flat(b.wish.go) }).scale(much) } else {
+            // every segment goes where the one before it was heading, at the same speed
+            let d = flat(b.segments[k - 1].at.sub(s.at)).normalize_or_zero()
+            d.scale(flat(b.wish.go).length() * much)
+        }
+        // on one leg or two nobody of this kind stands: it lies on its belly and pulls itself along
+        let drags = b.has() <= 2 && b.legs.len() > 2
+        // level again, by turning the way up onto the way it should be
+        let is = s.turn.mul_vec3(math.Vec3.Y)
+        let tips = is.cross(up)
+        let high = s.floor + (if drags { s.half.y * 0.9 } else { b.stand * (1.0 - 0.45 * b.wish.crouch) }) - s.at.y
+        // the hips rise over the leg they stand on
+        let (bob, bobs) = if b.strides() { b.bobs() } else { (0.0f32, 0.0f32) }
+        high += bob
+        // and never higher than a leg on the ground lets them
+        if b.strides() { let most = b.tallest(); if most < s.at.y + high { high = most - s.at.y; bobs = bobs.min(0.0) } }
+        let squats = if b.air == .Squats { 0.3f32 * soft(0.0, 0.25, b.aloft) } else { 0.0 }
+        let want_y = ((high - b.stand * squats) * 60.0 - (s.speed.y - bobs) * 13.0).max(-6.0).min(14.0)
+        // the leap
+        if b.air == .Flies { want_y = ((4.2 * b.stand.sqrt() - s.speed.y) * 25.0).max(0.0).min(32.0) }
+        let hurry = (flat(s.speed).length() / b.fastest).min(1.0)
+        let lean = b.leans.sub(flat(s.at)).scale(3.5)
+        let quick = b.reach * 2.2
+        if lean.length() > quick { lean = lean.normalize_or_zero().scale(quick) }
+        if b.segments.len() == 1 { go = go.add(lean.scale(b.leaning * (1.0 - 0.8 * soft(0.3, 0.9, hurry)))) }
+        let want = go.sub(flat(s.speed)).scale(6.0)
+        if want.length() > 7.0 { want = want.normalize_or_zero().scale(7.0) }
+        // along the slope, not into it
+        let force = v(want.x, want_y + DOWN, want.z).scale(bears).sub(s.bears)
+        let twist = tips.scale(90.0).add(up.scale(turn_left * 28.0)).sub(s.spin.scale(15.0))
+        // newton metres: what that spin takes from this body
+        let own = s.turn.conjugate().mul_vec3(twist)
+        let turning = s.turn.mul_vec3(v(own.x / s.ease.x, own.y / s.ease.y, own.z / s.ease.z)).sub(s.bears_turn).scale(if drags { 0.1 } else { 1.0 })
+        // In a long body two feet side by side can't keep a segment level, but the back can, as long as feet stand on both sides of it near by.
+        let (left, right) = (false, false)
+        if b.segments.len() > 1 { for l in b.legs { if !l.cut && l.does == .Stands && (l.on.to_f32() - k.to_f32()).abs() <= 2.0 { if l.hip.x > 0.0 { left = true } else { right = true } } } }
+        let propped = left && right
+        let wide = 0.01f32
+        for i in mine { wide = wide.max(b.legs[i].foot.sub(s.at).length()) }
+        let can = [0.0f32 for _ in mine]
+        let arms = [math.Vec3.ZERO for _ in mine]
+        let fixed = [false for _ in mine]
+        for q in 0..mine.len() {
+            let l: view Leg = b.legs[mine[q]]
+            // straight legs can't push, and one that has just come down takes its load over a moment
+            can[q] = b.strong * whole * dazed * (1.0 - soft(0.97, 1.05, l.stretch(s, l.foot))) * soft(-0.02, 0.06, l.since)
+            arms[q] = l.foot.sub(s.at).scale(1.0 / wide)
+            b.legs[mine[q]].load = math.Vec3.ZERO
+        }
+        // The least pushes that give the body what it wants. Whoever is asked for more than it can gives what it can, and the others are asked again.
+        for _k in 0u64..5 {
+            let missing = force
+            let missing_turn = turning.scale(1.0 / wide)
+            for q in 0..mine.len() { if fixed[q] { let f = b.legs[mine[q]].load; missing = missing.sub(f); missing_turn = missing_turn.sub(arms[q].cross(f)) } }
+            let sum = Six.new()
+            for q in 0..mine.len() { if !fixed[q] { sum.adds(arms[q]) } }
+            let free = 0.0f32
+            for f in fixed { if !f { free += 1.0 } }
+            if free < 0.5 { break }
+            let (pull, wring) = if propped || b.legs.len() == 2 { (missing.scale(1.0 / free), math.Vec3.ZERO) } else { sum.solves(missing, missing_turn) }
+            let again = false
+            for q in 0..mine.len() {
+                if fixed[q] { continue }
+                let i = mine[q]
+                let f = pull.add(wring.cross(arms[q]))
+                let n = b.legs[i].under
+                let press = f.dot(n).max(0.0).min(can[q])
+                let side = f.sub(n.scale(f.dot(n)))
+                let most = GRIP * press
+                if side.length() > most { side = side.normalize_or_zero().scale(most) }
+                let gives = n.scale(press).add(side)
+                if gives.sub(f).length() > 0.02 * whole { fixed[q] = true; again = true }
+                b.legs[i].load = gives
+            }
+            if !again { break }
+        }
+        let tips_it = b.tips_it()
+        for q in 0..mine.len() {
+            let load = b.legs[mine[q]].load
+            b.segments[k].speed = b.segments[k].speed.add(load.scale(TICK / s.kilos))
+            if !propped { b.segments[k].spin = b.segments[k].spin.add(s.gives(arms[q].scale(wide).cross(load)).scale(TICK * tips_it)) }
+        }
+        // on two legs a flat sole does what more feet do for others: its weight can sit at heel, toe or edge, and it can wring the ground, on half a foot's length
+        if b.legs.len() == 2 {
+            let holds = 0.0f32
+            let lacks = turning
+            for q in 0..mine.len() {
+                let load = b.legs[mine[q]].load
+                holds += load.y.max(0.0) * (if mine.len() > 1 { 0.18f32 } else { 0.11 }) * b.stand
+                lacks = lacks.sub(arms[q].scale(wide).cross(load).scale(tips_it))
+            }
+            if lacks.length() > holds { lacks = lacks.normalize_or_zero().scale(holds) }
+            b.segments[k].spin = b.segments[k].spin.add(s.gives(lacks.scale(TICK)))
+        }
+        let help = if propped { twist } else { tips.scale(90.0).sub(s.spin.sub(up.scale(s.spin.dot(up))).scale(15.0)) }
+        if !propped {
+            // as an angular push of so much weight on so long a lever
+            let most = b.steady * (if b.has() == 3 { 7.0f32 } else if b.has() <= 5 && b.has() > 1 { 3.0 } else { 1.0 }) * dazed * bears * DOWN * b.stand * ((s.ease.x + s.ease.z) * 0.5) * soft(0.1, 0.6, is.y)
+            if help.length() > most { help = help.normalize_or_zero().scale(most) }
+        }
+        b.segments[k].spin = b.segments[k].spin.add(help.scale(TICK * (if propped { 1.0 } else { soft(0.0, 0.02, 1.0 - is.dot(up)) })))
+    }
+    // on its side or back it heaves itself round, by as much as its own weight and no more
+    for k in 0..b.segments.len() {
+        let s = b.segments[k]
+        let is = s.turn.mul_vec3(math.Vec3.Y)
+        if is.y > 0.55 || b.dazed > 0.0 || b.has() == 0 || !s.lies { continue }
+        let axis = is.cross(math.Vec3.Y)
+        if axis.length() < 0.15 { axis = s.turn.mul_vec3(math.Vec3.Z) }
+        let heave = s.kilos * DOWN * b.stand * 1.6 * (0.6 + 0.4 * std.f32.sin(b.seconds * 9.0))
+        let spin = s.spin.add(s.gives(axis.normalize_or_zero().scale(heave * TICK)))
+        b.segments[k].spin = spin.scale(1.0 - 2.5 * TICK)
+        b.segments[k].speed.y += DOWN * 0.35 * TICK
+    }
+}
+
+/// Six sums in six unknowns: which push and which turn at the middle, passed on to the feet, add up to what the body wants. A row each for force and turning.
+struct Six { a: [[f32; 7]; 6] }
+fn Six.new() -> Six { let s = Six { a: [[0.0f32; 7]; 6] }; for i in 0u64..6 { s.a[i][i] = if i < 3 { 0.03 } else { 0.01 } }; s }
+/// One more foot, at this arm from the middle.
+fn Six.adds(mut s: Six, r: math.Vec3) { s.weighs(r, 1.0) }
+/// The same for one that takes so much more or less of it than the others.
+fn Six.weighs(mut s: Six, r: math.Vec3, much: f32) {
+    // f = p + w x r, and it turns the body by r x f = r x p + (r.r) w - r (r.w)
+    let c = [[0.0f32, r.z, -r.y], [-r.z, 0.0f32, r.x], [r.y, -r.x, 0.0f32]]
+    let d = [r.x, r.y, r.z]
+    let rr = r.dot(r)
+    for i in 0u64..3 {
+        s.a[i][i] += much
+        for j in 0u64..3 {
+            s.a[i][j + 3] += c[i][j] * much
+            s.a[j + 3][i] += c[i][j] * much
+            s.a[i + 3][j + 3] += ((if i == j { rr } else { 0.0 }) - d[i] * d[j]) * much
+        }
+    }
+}
+fn Six.solves(s: Six, force: math.Vec3, turning: math.Vec3) -> (math.Vec3, math.Vec3) {
+    let a = s.a
+    for (i, x) in [(0u64, force.x), (1u64, force.y), (2u64, force.z), (3u64, turning.x), (4u64, turning.y), (5u64, turning.z)] { a[i][6] = x }
+    for i in 0u64..6 {
+        let one = 1.0 / a[i][i].max(0.000001)
+        for j in i + 1..6 {
+            let m = a[j][i] * one
+            for n in i..7 { a[j][n] -= m * a[i][n] }
+        }
+    }
+    let x = [0.0f32; 6]
+    for back in 0u64..6 {
+        let i = 5 - back
+        let t = a[i][6]
+        for j in i + 1..6 { t -= a[i][j] * x[j] }
+        x[i] = t / a[i][i].max(0.000001)
+    }
+    (v(x[0], x[1], x[2]), v(x[3], x[4], x[5]))
+}
+
+/// Segments hang together, and the back bends only so far.
+fn Beast.hold(mut b: Beast) {
+    for _k in 0u64..6 {
+        for k in 1..b.segments.len() {
+            let (a, c) = (b.segments[k - 1], b.segments[k])
+            let (pa, pc) = (a.out(c.pin_before), c.out(c.pin))
+            let off = pc.sub(pa)
+            let rate = c.goes(pc).sub(a.goes(pa)).add(off.scale(0.12 / TICK))
+            let far = rate.length()
+            if far > 0.00001 {
+                let n = rate.scale(1.0 / far)
+                let push = n.scale(far / (a.yields(pa, n) + c.yields(pc, n)))
+                b.segments[k - 1].takes(pa, push)
+                b.segments[k].takes(pc, push.scale(-1.0))
+            }
+        }
+    }
+    for k in 1..b.segments.len() {
+        let (a, c) = (b.segments[k - 1], b.segments[k])
+        let d = c.turn.mul(a.turn.conjugate())
+        if d.w < 0.0 { d = math.Quat.from_xyzw(-d.x, -d.y, -d.z, -d.w) }
+        let bent = v(d.x, d.y, d.z).scale(2.0)
+        // firm against rolling, less so up and down, loose from side to side until it is bent by a third of a turn
+        let stiff = 160.0 * soft(0.5, 1.0, bent.length())
+        let own = a.turn.conjugate().mul_vec3(bent)
+        let rate = a.turn.conjugate().mul_vec3(c.spin.sub(a.spin))
+        let pull = a.turn.mul_vec3(v(own.x * (500.0 + stiff) + rate.x * 25.0, own.y * (12.0 + stiff) + rate.y * 7.0, own.z * 1500.0 + rate.z * 50.0)).scale(TICK * 0.5)
+        b.segments[k - 1].spin = b.segments[k - 1].spin.add(pull)
+        b.segments[k].spin = b.segments[k].spin.sub(pull)
+    }
+}
+
+/// Weight, and the ground under belly, back and flanks.
+fn Beast.fall(mut b: Beast, ground: (f32, f32) -> f32) {
+    let crawls = b.standing() > 0
+    let thud = 0.0f32
+    let where = math.Vec3.ZERO
+    for s in mut b.segments {
+        s.speed = s.speed.add(math.Vec3.Y.scale(-DOWN * TICK)).add(s.bears.scale(TICK / s.kilos))
+        s.spin = s.spin.add(s.gives(s.bears_turn).scale(TICK))
+        s.lies = false
+        for i in 0u64..14 {
+            let w = if i < 6 { [math.Vec3.X, math.Vec3.X.scale(-1.0), math.Vec3.Y, math.Vec3.Y.scale(-1.0), math.Vec3.Z, math.Vec3.Z.scale(-1.0)][i] } else { v(if i % 2 == 0 { 0.577f32 } else { -0.577 }, if (i / 2) % 2 == 0 { 0.577f32 } else { -0.577 }, if i < 10 { 0.577f32 } else { -0.577 }) }
+            let p = s.out(w.mul(s.half))
+            let deep = ground(p.x, p.z) - p.y
+            if deep <= 0.0 { continue }
+            s.lies = true
+            let n = normal(p.x, p.z, s.half.y * 0.3, ground)
+            let goes = s.goes(p)
+            let into = goes.dot(n)
+            if -into > thud { thud = -into; where = p }
+            let push = ((deep * n.y - 0.01).max(0.0) * 14.0).min(2.5) - into
+            if push <= 0.0 { continue }
+            push /= s.yields(p, n)
+            s.takes(p, n.scale(push))
+            let slide = goes.sub(n.scale(into))
+            let fast = slide.length()
+            if fast > 0.001 {
+                let t = slide.scale(1.0 / fast)
+                // feet that pull help the belly over the ground
+                let drag = (fast / s.yields(p, t)).min(push * (if crawls { 0.25 } else { 0.7 }))
+                s.takes(p, t.scale(-drag))
+            }
+        }
+        s.spin = s.spin.scale(1.0 - 0.4 * TICK)
+        let fast = s.spin.length()
+        if fast > 14.0 { s.spin = s.spin.scale(14.0 / fast); fast = 14.0 }
+        s.at = s.at.add(s.speed.scale(TICK))
+        if fast > 0.00001 { s.turn = math.Quat.from_axis_angle(s.spin.scale(1.0 / fast), fast * TICK).mul(s.turn).normalize_or_identity() }
+    }
+    if thud > 1.2 { b.news.push(News { what: .Thud, at: where, hard: thud }) }
+    // what came off: rods that fall and lie
+    for d in mut b.shed {
+        d.age += TICK
+        if d.age > 6.0 { continue }
+        let bones: view Vec<f32> = b.legs[d.leg].bones
+        let thick: view Vec<f32> = b.legs[d.leg].thick
+        for i in 0..d.at.len() {
+            let p = d.at[i]
+            let q = p.add(p.sub(d.was[i]).scale(0.999)).sub(v(0.0, DOWN * TICK * TICK, 0.0))
+            let g = ground(q.x, q.z) + thick[i] * 0.8
+            if q.y < g { q.y = g; q.x = p.x + (q.x - p.x) * 0.5; q.z = p.z + (q.z - p.z) * 0.5 }
+            d.was[i] = p
+            d.at[i] = q
+        }
+        for _k in 0u64..4 {
+            for i in 0..bones.len() {
+                let way = d.at[i + 1].sub(d.at[i])
+                let go = way.normalize_or_zero().scale((way.length() - bones[i]) * 0.5)
+                d.at[i] = d.at[i].add(go)
+                d.at[i + 1] = d.at[i + 1].sub(go)
+            }
+        }
+    }
+}
+
+/// The joints of a leg from hip to foot. One number says how far it is folded, so the same foot always gives the same leg: nothing can snap from one shape to another.
+pub fn Beast.shape(b: Beast, k: u64) -> Vec<math.Vec3> {
+    let l: view Leg = b.legs[k]
+    let s: view Segment = b.segments[l.on]
+    folded(s.out(l.hip), l.ankle(s.turn, l.foot), l.bones, l.folds, s.turn.mul_vec3(l.knee))
+}
+/// bones and folds: a leg's own; folds[i] is the angle between bone i and the next when it is folded all the way. knee: the way the first joint goes.
+pub fn folded(hip: math.Vec3, foot: math.Vec3, bones: Vec<f32>, folds: Vec<f32>, knee: math.Vec3) -> Vec<math.Vec3> {
+    let way = foot.sub(hip)
+    let far = way.length().max(0.001)
+    let ahead = way.scale(1.0 / far)
+    let side = knee.sub(ahead.scale(knee.dot(ahead)))
+    side = if side.length() > 0.001 { side.normalize_or_zero() } else { ahead.cross(math.Vec3.X).normalize_or_zero() }
+    let (low, high) = (0.0f32, 1.0f32)
+    for _k in 0u64..16 { let mid = (low + high) * 0.5; if ends(bones, folds, mid).0.hypot(ends(bones, folds, mid).1) > far { low = mid } else { high = mid } }
+    let fold = (low + high) * 0.5
+    let (ex, ey) = ends(bones, folds, fold)
+    // laid flat it ends at (ex, ey); turned so that this lies on the way to the foot
+    let tilt = -std.f32.atan2(ey, ex)
+    let out: Vec<math.Vec3> = [hip]
+    let a = tilt
+    let p = hip
+    for i in 0..bones.len() {
+        let (sn, cs) = std.f32.sin_cos(a)
+        p = p.add(ahead.scale(cs * bones[i])).add(side.scale(sn * bones[i]))
+        out.push(p)
+        if i < folds.len() { a -= folds[i] * fold }
+    }
+    out
+}
+fn ends(bones: Vec<f32>, folds: Vec<f32>, fold: f32) -> (f32, f32) {
+    let (x, y, a) = (0.0f32, 0.0f32, 0.0f32)
+    for i in 0..bones.len() {
+        let (sn, cs) = std.f32.sin_cos(a)
+        x += cs * bones[i]
+        y += sn * bones[i]
+        if i < folds.len() { a -= folds[i] * fold }
+    }
+    (x, y)
+}

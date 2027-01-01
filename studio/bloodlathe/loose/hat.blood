@@ -1,0 +1,122 @@
+/// A hat, cap or helmet that measures itself: its outline from the first of the eight sides on its sheet, its size and place from the skull under it.
+/// In gear.json: {"name": "hat", "kind": "hat", "on": "Head", "paint": {"picture": "source/hat.png"}}. It becomes a ring, turned once round, with its paint from the same drawing.
+namespace loose
+
+/// So far the crown stays off the skin, metres, and so thick is the hat.
+priv const AIR: f32 = 0.006
+priv const THICK: f32 = 0.006
+
+/// Half its width at every row of dots, from its top down. mid: its middle in the picture, top: its first row.
+struct Shape { half: Vec<f32>, mid: f32, top: u64 }
+
+/// The outline in the sheet's upper left cell. The backdrop is what the cell's corner shows.
+fn outline(p: image.Image) -> Shape fails { Wrong } {
+    let (w, h, wide) = (p.w.to_u64() / 4, p.h.to_u64() / 2, p.w.to_u64())
+    let at = (4 * wide + 4) * 4
+    let back = [p.pixels[at].to_f32(), p.pixels[at + 1].to_f32(), p.pixels[at + 2].to_f32()]
+    let rows: Vec<(f32, f32)> = []
+    let top = 0u64
+    let (left, right) = (1.0e9f32, 0.0f32)
+    for y in 0..h {
+        let (l, r, many) = (w, 0u64, 0u64)
+        for x in 0..w {
+            let far = 0.0f32
+            for c in 0u64..3 { let d = p.pixels[(y * wide + x) * 4 + c].to_f32() - back[c]; far += d * d }
+            if far > 70.0 * 70.0 { l = std.num.min(l, x); r = std.num.max(r, x); many += 1 }
+        }
+        // a straw that stands out is no row yet
+        if many < w / 60 { if rows.len() > h / 20 { break }; rows.clear(); continue }
+        if rows.is_empty() { top = y }
+        rows.push((l.to_f32(), r.to_f32() + 1.0))
+        left = left.min(l.to_f32())
+        right = right.max(r.to_f32() + 1.0)
+    }
+    if rows.len() < 12 { fail Wrong { why: "the hat's sheet shows nothing in its first cell" } }
+    let mid = (left + right) * 0.5
+    Shape { half: [(b - a) * 0.5 for (a, b) in rows], mid, top }
+}
+
+/// The row where the brim begins: from there on it gets wide at once. Without a brim, the last one.
+fn Shape.brim(s: Shape) -> u64 {
+    let n = s.half.len()
+    let step = std.num.max(n / 14, 1)
+    let widest = 0.0f32
+    for x in s.half { widest = widest.max(x) }
+    for y in n / 4..n - step { if s.half[y + step] - s.half[y] > widest * 0.12 && s.half[y] < widest * 0.8 { return y } }
+    n - 1
+}
+
+/// The ring it is, on this skin.
+fn hatted(p: Told, picture: image.Image, skin: [math.Vec3]) -> Told fails { Wrong } {
+    let s = outline(picture)?
+    let brim = s.brim()
+    let brimmed = brim + 1 < s.half.len()
+    let top = -1.0e9f32
+    for q in skin { top = top.max(q.y) }
+    // the skull: what lies in the upper 13 centimetres of a man of 1.75 m, without anything as wide as ears or shoulders
+    let tall = top / 1.75
+    let sits = top - 0.055 * tall
+    let (low, high) = (math.Vec3.splat(1.0e9), math.Vec3.splat(-1.0e9))
+    for q in skin { if (q.y - sits).abs() < 0.012 * tall { low = low.min(q); high = high.max(q) } }
+    if high.x <= low.x { fail Wrong { why: "no skull under the hat" } }
+    let (across, deep) = ((high.x - low.x) * 0.5 + AIR + THICK, (high.z - low.z) * 0.5 + AIR + THICK)
+    let mid = v3((high.x + low.x) * 0.5, sits, (high.z + low.z) * 0.5)
+    // the crown fits the skull at the rim. Where the skull still looks out higher up, the hat gets up to a fifth wider, and only then taller than drawn
+    let foot = s.half[brim]
+    let (metre, up) = (0.0f32, 0.0f32)
+    for wider in 0u64..7 {
+        if wider > 0 { across = across * 1.03; deep = deep * 1.03 }
+        metre = (across + deep) * 0.5 / foot
+        up = metre
+        for q in skin {
+            if q.y < sits + 0.005 { continue }
+            let r = std.f32.hypot((q.x - mid.x) / across, (q.z - mid.z) / deep) * foot
+            // the row at which the crown is that wide, plus its thickness
+            let y = 0u64
+            while y < brim && s.half[y] < r + (AIR + THICK) / metre { y += 1 }
+            let room = (brim - y).to_f32()
+            if room > 0.0 { up = up.max((q.y - sits + AIR + THICK) / room) }
+        }
+        if up < metre * 1.05 { break }
+    }
+    up = up.min(metre * 1.6)
+    let least = across.min(deep)
+    let outer: Vec<Vec<f32>> = []
+    let many = 14u64
+    for k in 0..many + 1 {
+        // closer together at the top, where it bends most
+        let t = k.to_f32() / many.to_f32()
+        let y = (t * t * brim.to_f32()).to_u64()
+        let r = if k == 0 { 0.0f32 } else { s.half[y] / foot }
+        outer.push([(r * least - least).max(-least * 0.985), (brim - y).to_f32() * up])
+    }
+    let form: Vec<Vec<f32>> = []
+    for q in outer { form.push(q.clone()) }
+    let widest = foot
+    for x in s.half { widest = widest.max(x) }
+    if brimmed {
+        let far = (widest - foot) * metre
+        let falls = far * 0.09
+        for t in [0.35f32, 0.7, 1.0] { form.push([far * t, -falls * t * t]) }
+        for t in [1.0f32, 0.7, 0.35] { form.push([far * t, -falls * t * t - THICK]) }
+    }
+    for k in 0..outer.len() {
+        let q = outer[outer.len() - 1 - k].clone()
+        form.push([(q[0] - THICK).max(-least * 0.985), if k == 0 { -THICK } else { q[1] - THICK }])
+    }
+    let r = p.clone()
+    r.kind = "ring"
+    r.at = [mid.x, mid.y, mid.z]
+    r.across = across
+    r.deep = deep
+    if brimmed && r.tip == 0.0 { r.tip = -8.0 }
+    r.form = move form
+    // its paint: the crown's middle, down to the rim
+    let sum = math.Vec3.ZERO
+    for y in s.top..s.top + brim { sum = sum.add(light_at(picture, s.mid, y.to_f32())) }
+    let c = sum.scale(1.0 / std.num.max(brim, 1).to_f32())
+    r.paint.colour = [c.x, c.y, c.z]
+    r.paint.box = [s.mid - foot * 0.55, s.top.to_f32() + brim.to_f32() * 0.04, foot * 1.1, s.half.len().to_f32() * 0.9]
+    r.paint.round = if p.paint.round == 2.0 { 8.0 } else { p.paint.round }
+    r
+}

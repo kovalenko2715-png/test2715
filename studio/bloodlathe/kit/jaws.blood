@@ -1,0 +1,162 @@
+/// A jaw for an animal that stands on borrowed bones: none of the free skeletons has one. Its mouth is drawn open, so the skin says where the jaw ends; from there it gets a bone, teeth, and in every move an angle: shut, panting, or wide and snapping.
+namespace kit
+
+/// What the finished head looks like from its left side, as a sheet `mouth_of` can read: the third cell of the upper row, everything but skin blue.
+priv const SIDE: u64 = 512
+priv fn profile(faces: Vec<[math.Vec3; 3]>, lo: math.Vec3, hi: math.Vec3) -> image.Image {
+    let w = SIDE * 4
+    let p = image.Image { w: w.to_u32(), h: (SIDE * 2).to_u32(), pixels: [] }
+    for _i in 0..w * SIDE * 2 { for v in [31u8, 63, 208, 255] { p.pixels.push(v) } }
+    // a little air round it
+    let grow = (SIDE - 24).to_f32() / (hi.z - lo.z).max(hi.y - lo.y)
+    for f in faces {
+        let q: [(f32, f32); 3] = [(12.0 + (hi.z - f[0].z) * grow, 12.0 + (hi.y - f[0].y) * grow), (12.0 + (hi.z - f[1].z) * grow, 12.0 + (hi.y - f[1].y) * grow), (12.0 + (hi.z - f[2].z) * grow, 12.0 + (hi.y - f[2].y) * grow)]
+        let (x0, x1) = (q[0].0.min(q[1].0).min(q[2].0).floor(), q[0].0.max(q[1].0).max(q[2].0).ceil())
+        let (y0, y1) = (q[0].1.min(q[1].1).min(q[2].1).floor(), q[0].1.max(q[1].1).max(q[2].1).ceil())
+        for y in y0.to_u64()..=y1.to_u64() { for x in x0.to_u64()..=x1.to_u64() {
+            let (u, v) = (x.to_f32(), y.to_f32())
+            let (left, right) = (false, false)
+            for i in 0u64..3 {
+                let (a, b) = (q[i], q[(i + 1) % 3])
+                let d = (b.0 - a.0) * (v - a.1) - (b.1 - a.1) * (u - a.0)
+                // half a dot over the edge, or a thin triangle leaves holes
+                let slack = 0.5 * std.f32.hypot(b.0 - a.0, b.1 - a.1)
+                if d < -slack { left = true }
+                if d > slack { right = true }
+            }
+            if left && right { continue }
+            let o = (y * w + SIDE * 2 + x) * 4
+            for v in 0u64..3 { p.pixels[o + v] = 90 }
+        } }
+    }
+    p
+}
+
+/// How wide the mouth stands at a moment: 0 shut, 1 as wide as it goes. hit: when the bite lands.
+pub fn gaping(name: str, t: f32, seconds: f32, hit: f32) -> f32 {
+    let n = name.lower()
+    let round = 0.5 - 0.5 * std.f32.cos(t / seconds.max(0.01) * std.f32.TAU)
+    if n.contains("attack") || n.contains("bite") { return shapes.ramp((hit - 0.5).max(0.0), (hit - 0.1).max(0.05), t) * (1.0 - shapes.ramp(hit - 0.03, hit + 0.06, t)) }
+    if n.contains("eating") { let chews = (seconds * 2.0).round().max(1.0); return 0.32 * (0.5 - 0.5 * std.f32.cos(t / seconds * std.f32.TAU * chews)) }
+    if n.contains("death") { return 0.55 * shapes.ramp(0.0, 0.35, t) * (1.0 - 0.6 * shapes.ramp(seconds * 0.6, seconds, t)) }
+    if n.contains("hit") { return 0.6 * shapes.ramp(0.0, 0.08, t) * (1.0 - shapes.ramp(seconds * 0.4, seconds * 0.9, t)) }
+    if n.contains("gallop") || n.contains("run") { return 0.26 + 0.08 * round }
+    if n.contains("jump") { return 0.24 * round }
+    if n.contains("swim") { return 0.10 + 0.05 * round }
+    0.03 + 0.05 * round
+}
+
+/// Cuts the jaw of a body free. Says how far its mouth stands open as drawn, in radians.
+pub fn jawed(mut m: model.Model) -> f32 fails { image.Error, model.Bad } {
+    let head = m.bone("Head") ?? m.bone("Face") ?? fail model.Bad { why: "it has no bone called Head" }
+    if m.bone("Jaw") is .Some(_) { fail model.Bad { why: "it has a jaw already" } }
+    // the skull's own skin: what hangs on the head more than on anything else
+    let faces: Vec<[math.Vec3; 3]> = []
+    let skull: Vec<math.Vec3> = []
+    let (lo, hi) = (math.Vec3.splat(1.0e9), math.Vec3.splat(-1.0e9))
+    for p in m.parts {
+        if !p.bends || p.name.starts_with("eye") { continue }
+        let mine: Vec<bool> = []
+        for i in 0..p.points.len() / model.POINT {
+            let on = part_on(p, i, head) > 0.5
+            mine.push(on)
+            if on { let a = at_of(p, i, 0); skull.push(a); lo = lo.min(a); hi = hi.max(a) }
+        }
+        for t in 0..p.count / 3 {
+            let c = [std.bytes.load_u32_le(p.order, t * 12 + k * 4).to_u64() for k in 0u64..3]
+            if mine[c[0]] && mine[c[1]] && mine[c[2]] { faces.push([at_of(p, c[0], 0), at_of(p, c[1], 0), at_of(p, c[2], 0)]) }
+        }
+    }
+    if faces.len() < 20 { fail model.Bad { why: "no skin hangs on its head" } }
+    let mouth = mouth_of(profile(faces, lo, hi), lo, hi)?
+    // the bone: it lies as the body does, so that a turn round x opens it
+    let (at, bent): (Vec<math.Mat4>, Vec<math.Mat4>) = ([], [])
+    m.stand([b.rest for b in m.bones], mut at, mut bent)
+    let turned = math.Quat.IDENTITY
+    let up: Option<u64> = .Some(head)
+    while up is .Some(u) { turned = m.bones[u].rest.turn.mul(turned); up = m.bones[u].up }
+    let back = turned.normalize_or_identity().conjugate()
+    let rest = model.Stand { turn: back, at: back.mul_vec3(mouth.hinge.sub(at[head].transform_point3(math.Vec3.ZERO))) }
+    let jaw = m.bones.len()
+    if jaw > 255 { fail model.Bad { why: "no room for one more bone" } }
+    m.bones.push(model.Bone { name: "Jaw", up: .Some(head), rest, undo: math.Mat4.from_translation(mouth.hinge.scale(-1.0)) })
+    let necks: Vec<u64> = [i for i in 0..jaw if m.bones[i].name.starts_with("Neck")]
+    for p in mut m.parts {
+        if !p.bends || p.name.starts_with("eye") { continue }
+        for i in 0..p.points.len() / model.POINT {
+            let a = at_of(p, i, 0)
+            // a chin hangs near the throat, but it is bone: ahead of the corner of the mouth nothing hangs on the neck
+            let hard = shapes.ramp(mouth.from - 0.5 * (mouth.to - mouth.from), mouth.from, a.z)
+            if hard > 0.0 { for k in necks { lent(mut p, i, k, head, hard) } }
+            lent(mut p, i, head, jaw, mouth.jaw(a))
+        }
+    }
+    // teeth
+    let smooth = ivory(mut m)?
+    let bite = Skin.new()
+    for t in mouth.teeth(skull) { tooth(mut bite, { q => q }, { q => q }, t.at, t.down, t.long, t.long * 0.2, [(if t.top { head } else { jaw }, 1.0)]) }
+    m.parts.push(Skin.part(move bite, "Teeth", smooth))
+    let snout = math.Vec3.new(0.0, mouth.hinge.y, mouth.to)
+    for k in 0..m.moves.len() {
+        let frames = std.num.max((m.moves[k].seconds * 30.0).round().to_u64(), 1)
+        let strikes = m.moves[k].name.lower().contains("attack") || m.moves[k].name.lower().contains("bite")
+        let hit = m.moves[k].hit
+        if strikes && hit < 0.0 {
+            // it lands where the snout is farthest ahead
+            let far = -1.0e9f32
+            let (now, at, skin): (Vec<model.Stand>, Vec<math.Mat4>, Vec<math.Mat4>) = ([], [], [])
+            for f in 0..frames {
+                let t = m.moves[k].seconds * f.to_f32() / frames.to_f32()
+                m.pose(k, t, mut now)
+                m.stand(now, mut at, mut skin)
+                let z = skin[head].transform_point3(snout).z
+                if z > far { far = z; hit = t }
+            }
+            m.moves[k].hit = hit
+        }
+        let track = model.Track { bone: jaw, turns: [], places: [], times: [] }
+        for f in 0..=frames {
+            let t = m.moves[k].seconds * f.to_f32() / frames.to_f32()
+            track.times.push(t)
+            track.turns.push(back.mul(math.Quat.from_rotation_x(shapes.mix(-0.86, 0.35, gaping(m.moves[k].name, t, m.moves[k].seconds, hit)) * mouth.wide)).normalize_or_identity())
+        }
+        m.moves[k].tracks.push(move track)
+    }
+    if m.attack is .Some(a) {
+        let told = a.clone()
+        for s in mut told.parts { if s.to == m.bones[head].name { s.jaw = "Jaw"; s.gape = (WIDEST - mouth.wide).max(0.35).min(0.9) } }
+        m.attack = .Some(move told)
+    }
+    mouth.wide
+}
+
+/// How much of point i hangs on a bone.
+priv fn part_on(p: model.Part, i: u64, bone: u64) -> f32 {
+    let sum = 0.0f32
+    for k in 0u64..4 { if p.points[i * model.POINT + 32 + k].to_u64() == bone { sum += p.points[i * model.POINT + 36 + k].to_f32() / 255.0 } }
+    sum
+}
+/// Hands `much` of what point i has on one bone to another. A point that hangs on four already gives the least of them up.
+priv fn lent(mut p: model.Part, i: u64, from: u64, to: u64, much: f32) {
+    let o = i * model.POINT
+    let slot: Option<u64> = .None
+    for k in 0u64..4 { if p.points[o + 32 + k].to_u64() == from && p.points[o + 36 + k] > 0 { slot = .Some(k) } }
+    let .Some(s) = slot else { return }
+    // the one it goes to may hold it already
+    for k in 0u64..4 { if k != s && p.points[o + 32 + k].to_u64() == to && p.points[o + 36 + k] > 0 {
+        let goes = (p.points[o + 36 + s].to_f32() * much).round().to_u32()
+        p.points[o + 36 + s] = (p.points[o + 36 + s].to_u32() - goes).to_u8()
+        p.points[o + 36 + k] = (p.points[o + 36 + k].to_u32() + goes).to_u8()
+        return
+    } }
+    let all = p.points[o + 36 + s].to_u32()
+    let goes = (all.to_f32() * much).round().to_u32()
+    if goes == 0 { return }
+    if goes >= all { p.points[o + 32 + s] = to.to_u8(); return }
+    let least = if s == 0 { 1u64 } else { 0 }
+    for k in 0u64..4 { if k != s && p.points[o + 36 + k] < p.points[o + 36 + least] { least = k } }
+    let left = p.points[o + 36 + least].to_u32()
+    p.points[o + 32 + least] = to.to_u8()
+    p.points[o + 36 + least] = goes.to_u8()
+    p.points[o + 36 + s] = (all - goes + left).to_u8()
+}

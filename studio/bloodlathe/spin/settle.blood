@@ -1,0 +1,341 @@
+/// The one body settles until its skin looks the way all pictures say, while the outlines hold it in place.
+/// The number at each cube has to grow in the direction the skin looks: that is one large set of simple sums, solved on
+/// large cubes first, then on small ones. No side has a depth of its own, so two sides that disagree meet in the middle.
+namespace spin
+
+const NONE: u32 = 4294967295
+
+/// The cubes close to the skin, each with its six neighbours, the way the skin should look there, and how sure that is.
+priv struct Band { cell: Vec<u64>, by: Vec<[u32; 6]>, look: Vec<math.Vec3>, sure: Vec<f32>, tied: Vec<f32>, to: Vec<f32> }
+
+/// A spot that lies `deep` under the skin, because a drawing's outline says so.
+@derive(Copy)
+priv struct Touch { at: math.Vec3, deep: f32, much: f32 }
+
+/// The body with the way the skin looks worked in. Also says how well skin and pictures agree, before and after.
+/// use: the sides whose outlines hold the body, one for each of `views`. eyes: the sides that say how the skin looks. loose and aside: outlines, already widened, that the body mustn't leave either.
+pub fn shaped(rough: Solid, second: image.Image, drawn: Vec<View>, views: Vec<View>, use: Vec<u64>, eyes: Vec<u64>, loose: Vec<View>, aside: Vec<Cam>, every: Vec<Cam>, half: f32, size: f32, coarse: bool = false) -> (Solid, str, Vec<Vec<math.Vec3>>) needs { std.tasks.Tasks } {
+    let cams: Vec<Cam> = []
+    for k in use { cams.push(every[k]) }
+    let gaze: Vec<Cam> = []
+    for k in eyes { gaze.push(every[k]) }
+    let hi = rough.spot(rough.nx - 2, rough.ny - 2, rough.nz - 2)
+    let text = ""
+    // what the colours mean is learnt once, from the round first body. Learnt again later, the rule would only copy the body's own faults
+    let first = shapes.mesh_of(rough, rough.lo, hi, rough.step * 2.0).without_crumbs(0.002)
+    let (looks, fit) = slants_of(second, drawn, shots(first, first.ups(), every, drawn[0].w, drawn[0].h), size)
+    let mine: Vec<Vec<math.Vec3>> = []
+    let all: f32 = 0.0
+    for k in eyes {
+        let own = looks[k].clone()
+        // the form round an eye comes from the side that owns it
+        for i in 0..drawn[k].quiet.len() { if drawn[k].quiet[i] { own[i] = math.Vec3.ZERO } }
+        mine.push(move own)
+        all += fit[k]
+    }
+    text.push("the colours explain ${tenths(all / eyes.len().to_f32() * 100.0)} % of the first body's form\n")
+    let fine = slim(views, size)
+    let s = rough.clone()
+    s.measured()
+    for big in [4.0f32, 2.0, 1.0] {
+        // the finest cubes take most of the time and change little
+        if coarse && big < 1.5 { break }
+        let step = rough.step * big
+        let bound = room_of(views, cams, rough.lo, hi, step)
+        if loose.len() > 0 {
+            let room = room_of(loose, aside, rough.lo, hi, step)
+            room.spared(drawn, every, size * 16.0)
+            bound.within(room)
+        }
+        bound.with(gaps(bound, bound, views, cams, half, 6.0, 3.0, 0.35))
+        let was = s.recut_as(bound)
+        let now = was.clone()
+        let turns: u64 = if big > 3.0 { 16 } else if big > 1.5 { 6 } else { 3 }
+        for turn in 0..turns {
+            // a claw or a toe that got lost comes back; the next rounds smooth it in
+            if big < 3.0 && turn % 2 == 0 && turn + 1 < turns { now.with(gaps(now, bound, fine, cams, half, -0.3, 3.0, step)) }
+            // what is thinner than a large cube isn't on the large cubes; the finer body still shows where it is
+            let m = shapes.mesh_of(now, rough.lo, hi, std.f32.min(step, rough.step * 2.0)).without_crumbs(0.002)
+            let ups = m.ups()
+            let seen = shots(m, ups, gaze, views[0].w, views[0].h)
+            if turn == 0 {
+                text.push("cubes of ${tenths(step)}: skin and pictures ${tenths(astray(seen, mine))} degrees apart\n")
+            }
+            let touch = touches(now, bound, views, cams, half)
+            now = settled(now, bound, if big > 3.0 { 1.0 } else if big > 1.5 { 0.6 } else { 0.4 }, mine, seen, touch, gaze)
+        }
+        // only the change goes on to the smaller cubes: what is too fine for the large ones stays
+        let slab = s.nx * s.ny
+        let old = s.v.clone()
+        std.tasks.par_for_chunks_mut(mut s.v.view_of_mut(), slab, { (k: u64, mut out: [f32]) -> () =>
+            for o in 0..out.len() {
+                let p = rough.spot(o % rough.nx, o / rough.nx, k)
+                let a = was.at(p)
+                let b = now.at(p)
+                if a >= FAR || b >= FAR { continue }
+                let change = old[k * slab + o] + b - a
+                // where the skin moved far, nothing fine is left to keep
+                out[o] = if big > 1.5 { shapes.mix(change, b, shapes.ramp(step * 0.5, step * 1.5, std.f32.abs(b - a))) } else { b }
+            }
+        })
+        s.measured()
+    }
+    let m = shapes.mesh_of(s, rough.lo, hi, rough.step * 1.5).without_crumbs(0.002)
+    text.push("in the end ${tenths(astray(shots(m, m.ups(), gaze, views[0].w, views[0].h), mine))} degrees apart\n")
+    (move s, move text, move mine)
+}
+
+/// The drawings with only their slim parts, such as claws, toes and ears: whatever is close to something thick is taken out.
+priv fn slim(views: Vec<View>, size: f32) -> Vec<View> {
+    let out: Vec<View> = []
+    for v in views {
+        let core: Vec<f32> = Vec.with_capacity(v.d.len())
+        for d in v.d { core.push(if d < -6.0 * size { 1.0 } else { 0.0 }) }
+        let away = distances(core, v.w, v.h)
+        let t = v.clone()
+        for i in 0..t.d.len() { if away[i] < 9.0 * size { t.d[i] = 0.0 } }
+        out.push(move t)
+    }
+    out
+}
+
+pub fn tenths(x: f32) -> str { "${(x * 10.0 + 0.5).to_i64().to_f64() / 10.0}" }
+
+/// The middle angle, in degrees, between the way the body looks and the way the pictures say, over all dots both have.
+priv fn astray(seen: Vec<Shot>, looks: Vec<Vec<math.Vec3>>) -> f32 {
+    let many: Vec<u64> = Vec.filled(181, 0)
+    let all: u64 = 0
+    for k in 0..seen.len() {
+        for i in 0..seen[k].near.len() {
+            if seen[k].near[i] <= EMPTY || looks[k][i].z <= 0.0 { continue }
+            let c = std.f32.min(std.f32.max(seen[k].face[i].normalize_or_zero().dot(looks[k][i]), -1.0), 1.0)
+            many[(std.f32.acos(c) / DEGREE).to_u64()] += 1
+            all += 1
+        }
+    }
+    let sum: u64 = 0
+    for a in 0..181 {
+        sum += many[a]
+        if sum * 2 >= all { return a.to_f32() + 0.5 }
+    }
+    0.0
+}
+
+/// The same body on the cubes of another block.
+priv fn Solid.recut_as(s: Solid, like: Solid) -> Solid needs { std.tasks.Tasks } {
+    let t = like.clone()
+    std.tasks.par_for_chunks_mut(mut t.v.view_of_mut(), like.nx * like.ny, { (k: u64, mut out: [f32]) -> () =>
+        for o in 0..out.len() { out[o] = std.f32.max(s.at(like.spot(o % like.nx, o / like.nx, k)), like.v[k * like.nx * like.ny + o]) }
+    })
+    t
+}
+
+/// Along every line of sight close to an outline the body comes exactly as near to it as the drawing says.
+priv fn touches(s: Solid, bound: Solid, views: Vec<View>, cams: Vec<Cam>, half: f32) -> Vec<Touch> needs { std.tasks.Tasks } {
+    let own: Vec<Vec<Touch>> = []
+    for _v in views { own.push([]) }
+    std.tasks.par_for_chunks_mut(mut own.view_of_mut(), 1, { (k: u64, mut out: [Vec<Touch>]) -> () =>
+        let v: view View = views[k]
+        for i in 0..v.d.len() {
+            if v.d[i] > -0.3 || v.d[i] < -1.0 - s.step { continue }
+            let least = FAR
+            let tight = FAR
+            let spot = math.Vec3.ZERO
+            let near = -half
+            while near < half {
+                let p = cams[k].back((i % v.w).to_f32(), (i / v.w).to_f32(), near)
+                let a = s.at(p)
+                let b = bound.at(p)
+                tight = std.f32.min(tight, b)
+                if a < least {
+                    least = a
+                    spot = p
+                }
+                near += std.f32.max(s.step * 0.5, std.f32.min(a - least, b - tight))
+            }
+            if tight >= 0.5 || least >= s.step * 5.0 { continue }
+            let deep = std.f32.max(v.d[i] / cams[k].s, tight)
+            // a flat back touches the outline along a stretch, not at one spot: all of it shares the pull
+            let from = out[0].len()
+            near = -half
+            while near < half {
+                let p = cams[k].back((i % v.w).to_f32(), (i / v.w).to_f32(), near)
+                let over = s.at(p) - least
+                if over < s.step * 0.6 { out[0].push(Touch { at: p, deep: deep + over, much: 1.0 }) }
+                near += std.f32.max(s.step * 0.5, over - s.step)
+            }
+            let many = (out[0].len() - from).to_f32()
+            for t in from..out[0].len() { out[0][t].much = 1.0 / many }
+        }
+    })
+    let all: Vec<Touch> = []
+    for o in own { for t in o { all.push(t) } }
+    all
+}
+
+/// One round: asks the pictures how the skin near each cube should look, then solves for the body that looks so.
+priv fn settled(s: Solid, bound: Solid, hold: f32, looks: Vec<Vec<math.Vec3>>, seen: Vec<Shot>, touch: Vec<Touch>, cams: Vec<Cam>) -> Solid needs { std.tasks.Tasks } {
+    let wide = s.step * 4.0
+    let slab = s.nx * s.ny
+    let slot: Vec<u32> = Vec.filled(s.v.len(), NONE)
+    let b = Band { cell: [], by: [], look: [], sure: [], tied: [], to: [] }
+    for o in 0..s.v.len() {
+        let x = o % s.nx
+        let y = o / s.nx % s.ny
+        let z = o / slab
+        if std.f32.abs(s.v[o]) >= wide || x == 0 || y == 0 || z == 0 || x + 1 >= s.nx || y + 1 >= s.ny || z + 1 >= s.nz { continue }
+        slot[o] = b.cell.len().to_u32()
+        b.cell.push(o)
+    }
+    let n = b.cell.len()
+    for o in b.cell { b.by.push([slot[o - 1], slot[o + 1], slot[o - s.nx], slot[o + s.nx], slot[o - slab], slot[o + slab]]) }
+    let asked: Vec<(math.Vec3, f32)> = Vec.filled(n, (math.Vec3.ZERO, 0.0))
+    std.tasks.par_for_chunks_mut(mut asked.view_of_mut(), 4096, { (c: u64, mut out: [(math.Vec3, f32)]) -> () =>
+        for e in 0..out.len() {
+            let o = b.cell[c * 4096 + e]
+            out[e] = asked_at(s, o, looks, seen, cams)
+        }
+    })
+    for i in 0..n {
+        let a = asked[i]
+        b.look.push(a.0)
+        b.sure.push(a.1)
+        b.tied.push(0.0)
+        b.to.push(0.0)
+    }
+    for t in touch {
+        let q = t.at.sub(s.lo).scale(1.0 / s.step)
+        if q.x < 1.0 || q.y < 1.0 || q.z < 1.0 { continue }
+        let i = (q.x + 0.5).to_u64()
+        let j = (q.y + 0.5).to_u64()
+        let k = (q.z + 0.5).to_u64()
+        if i >= s.nx || j >= s.ny || k >= s.nz { continue }
+        let a = slot[(k * s.ny + j) * s.nx + i]
+        if a == NONE { continue }
+        let e = a.to_u64()
+        b.tied[e] += hold * t.much
+        b.to[e] += hold * t.much * (t.deep + b.look[e].dot(s.spot(i, j, k).sub(t.at)))
+    }
+    let v: Vec<f32> = Vec.with_capacity(n)
+    for o in b.cell { v.push(s.v[o]) }
+    let before = v.clone()
+    // each cube listens to its neighbours; the swing of the last rounds carries on, which gets far changes through quickly
+    for turn in 0..40 {
+        let next: Vec<f32> = Vec.filled(n, 0.0)
+        let swing: f32 = if turn < 2 { 0.0 } else { 0.9 }
+        std.tasks.par_for_chunks_mut(mut next.view_of_mut(), 8192, { (c: u64, mut out: [f32]) -> () =>
+            for e in 0..out.len() {
+                let i = c * 8192 + e
+                let sum = b.tied[i] + 0.002
+                let all = b.to[i] + 0.002 * s.v[b.cell[i]]
+                let look = b.look[i]
+                for d in 0..6 {
+                    let a = b.by[i][d]
+                    if a == NONE { continue }
+                    let j = a.to_u64()
+                    let w = (b.sure[i] + b.sure[j]) * 0.5
+                    let l = look.add(b.look[j])
+                    let along = if d < 2 { l.x } else if d < 4 { l.y } else { l.z }
+                    sum += w
+                    all += w * (v[j] + (if d % 2 == 0 { along } else { -along }) * 0.5 * s.step)
+                }
+                let x = v[i] + (all / sum - v[i]) * 0.9 + swing * (v[i] - before[i])
+                out[e] = std.f32.max(x, bound.v[b.cell[i]])
+            }
+        })
+        before = move v
+        v = move next
+    }
+    let t = s.clone()
+    // no more than one cube a round: a skin that jumps leaves loose sheets behind
+    for i in 0..n {
+        let o = b.cell[i]
+        t.v[o] = std.f32.min(std.f32.max(v[i], s.v[o] - s.step), s.v[o] + s.step)
+    }
+    t.measured()
+    for o in 0..t.v.len() { t.v[o] = std.f32.max(t.v[o], bound.v[o]) }
+    t
+}
+
+/// How the skin near this cube should look, and how sure that is. Only sides that see this skin are asked.
+priv fn asked_at(s: Solid, o: u64, looks: Vec<Vec<math.Vec3>>, seen: Vec<Shot>, cams: Vec<Cam>) -> (math.Vec3, f32) {
+    let slab = s.nx * s.ny
+    let g = math.Vec3.new(s.v[o + 1] - s.v[o - 1], s.v[o + s.nx] - s.v[o - s.nx], s.v[o + slab] - s.v[o - slab]).normalize_or_zero()
+    // the spot of skin this cube belongs to
+    let p = s.spot(o % s.nx, o / s.nx % s.ny, o / slab).sub(g.scale(s.v[o]))
+    // on a thin part, such as a finger, the far side is too close: only sides that look at it squarely count
+    let thick = shapes.ramp(s.step, s.step * 2.5, -s.at(p.sub(g.scale(s.step * 3.0))))
+    // who owns the spot goes by the skin at large, not by the slope of a nostril
+    let r = std.f32.max(s.step, s.ny.to_f32() * s.step / 35.0)
+    let broad = math.Vec3.new(s.at(p.add(math.Vec3.X.scale(r))) - s.at(p.sub(math.Vec3.X.scale(r))), s.at(p.add(math.Vec3.Y.scale(r))) - s.at(p.sub(math.Vec3.Y.scale(r))), s.at(p.add(math.Vec3.Z.scale(r))) - s.at(p.sub(math.Vec3.Z.scale(r)))).normalize_or_zero()
+    let asked: Vec<(math.Vec3, f32, f32)> = []
+    let best: f32 = 0.0001
+    for k in 0..cams.len() {
+        let (sn, cs) = std.f32.sin_cos(cams[k].yaw)
+        let face = sn * g.x + cs * g.z
+        if face < -0.35 { continue }
+        let q = cams[k].see(p)
+        let w = seen[k].w
+        if q.x < 1.0 || q.y < 1.0 || q.x > w.to_f32() - 2.0 || q.y > seen[k].h.to_f32() - 2.0 { continue }
+        let i = (q.y + 0.5).to_u64() * w + (q.x + 0.5).to_u64()
+        let n = looks[k][i]
+        if n.z <= 0.0 { continue }
+        let front = seen[k].near[i]
+        if front > EMPTY && front - q.z > s.step * 2.0 + 2.0 { continue }
+        let much = n.z * n.z * n.z * shapes.ramp(-0.1 - 0.25 * thick, 0.35 - 0.2 * thick, face)
+        let claim = std.f32.max(sn * broad.x + cs * broad.z, 0.05) * rank(cams[k])
+        if much > 0.02 { best = std.f32.max(best, claim) }
+        asked.push((math.Vec3.new(n.x * cs + n.z * sn, n.y, n.z * cs - n.x * sn), much, claim))
+    }
+    let sum = g.scale(0.03)
+    let many: f32 = 0.03
+    for (way, much, claim) in asked {
+        many += much
+        sum = sum.add(way.scale(much * std.f32.pow(std.f32.min(claim / best, 1.0), 12.0 * thick)))
+    }
+    (sum.normalize_or_zero(), std.f32.min(many, 1.0))
+}
+
+/// Makes the numbers true distances again, starting from the cubes next to the skin.
+priv fn Solid.measured(mut s: Solid) {
+    let slab = s.nx * s.ny
+    let far = s.step * 8.0
+    let old = s.v.clone()
+    let kept: Vec<bool> = Vec.filled(old.len(), false)
+    for o in 0..old.len() {
+        if std.f32.abs(old[o]) < s.step * 1.8 { kept[o] = true } else { s.v[o] = far }
+        if kept[o] { s.v[o] = std.f32.abs(old[o]) }
+    }
+    for way in 0..8u64 {
+        for c in 0..s.nz {
+            let z = if way & 1 == 0 { c } else { s.nz - 1 - c }
+            for b in 0..s.ny {
+                let y = if way & 2 == 0 { b } else { s.ny - 1 - b }
+                for a in 0..s.nx {
+                    let x = if way & 4 == 0 { a } else { s.nx - 1 - a }
+                    let o = z * slab + y * s.nx + x
+                    if kept[o] { continue }
+                    let i = std.f32.min(if x > 0 { s.v[o - 1] } else { far }, if x + 1 < s.nx { s.v[o + 1] } else { far })
+                    let j = std.f32.min(if y > 0 { s.v[o - s.nx] } else { far }, if y + 1 < s.ny { s.v[o + s.nx] } else { far })
+                    let k = std.f32.min(if z > 0 { s.v[o - slab] } else { far }, if z + 1 < s.nz { s.v[o + slab] } else { far })
+                    let lo = std.f32.min(i, std.f32.min(j, k))
+                    if lo >= far { continue }
+                    let hi = std.f32.max(i, std.f32.max(j, k))
+                    let mid = i + j + k - lo - hi
+                    let d = lo + s.step
+                    if d > mid {
+                        let e = 2.0 * s.step * s.step - (lo - mid) * (lo - mid)
+                        d = (lo + mid + std.f32.sqrt(std.f32.max(e, 0.0))) * 0.5
+                        if d > hi {
+                            let sum = lo + mid + hi
+                            let f = sum * sum - 3.0 * (lo * lo + mid * mid + hi * hi - s.step * s.step)
+                            d = (sum + std.f32.sqrt(std.f32.max(f, 0.0))) / 3.0
+                        }
+                    }
+                    s.v[o] = std.f32.min(s.v[o], d)
+                }
+            }
+        }
+    }
+    for o in 0..old.len() { if old[o] < 0.0 { s.v[o] = -s.v[o] } }
+}

@@ -1,0 +1,77 @@
+#!/usr/bin/perl
+# Independent builds, tests and renders run in parallel across worktrees.
+#   tools/turn COMMAND ...            run with the studio environment
+#   tools/turn --merge COMMAND ...    one merge at a time, alongside ordinary jobs
+#   tools/turn --alone COMMAND ...    exclusive timing
+#   tools/turn --minutes 60 COMMAND   override the 30 minute timeout (10 for --small)
+#   tools/turn                        list active and waiting commands
+# --first and --now remain valid in existing scripts. Ordinary jobs have no queue.
+use strict; use warnings; use Fcntl qw(:DEFAULT :flock); use Cwd; use File::Temp qw(tempfile);
+my ($merge, $alone, $small, $minutes) = (0, 0, 0, 0);
+while (@ARGV && $ARGV[0] =~ /^--(merge|alone|small|first|now|minutes)$/) {
+  my $option = shift;
+  $merge = 1 if $option eq '--merge';
+  $alone = 1 if $option eq '--alone';
+  $small = 1 if $option eq '--small';
+  if ($option eq '--minutes') {
+    $minutes = shift // 0;
+    $minutes =~ /^[1-9]\d*$/ or die "--minutes wants a number\n";
+  }
+}
+die "leave out --merge and --small for an exclusive timing\n" if $alone && ($merge || $small);
+$minutes ||= $small ? 10 : 30;
+my $dir = $ENV{BLOOD_TURN_DIR} || (-d '/private/tmp' ? '/private/tmp/blood-turn' : '/tmp/blood-turn');
+mkdir $dir unless -d $dir;
+# another user of this computer made it: then one of one's own
+if (!$ENV{BLOOD_TURN_DIR} && !-w $dir) { $dir .= "-$<"; mkdir $dir unless -d $dir }
+opendir(my $jobs, $dir) or die "$dir: $!\n";
+my $active = 0;
+for my $file (sort grep { /^job-/ } readdir $jobs) {
+  open(my $h, '<', "$dir/$file") or next;
+  next unless -s $h;
+  if (flock($h, LOCK_EX | LOCK_NB)) { unlink "$dir/$file"; next }
+  $active++;
+  print scalar readline($h) unless @ARGV;
+}
+closedir $jobs;
+if (!@ARGV) { print "free\n" unless $active; exit }
+
+# Native programs need SDL3 and wgpu, which Git doesn't hold (setup.sh fetches them). A fresh worktree takes the main folder's copy.
+if ((my $top = `git rev-parse --show-toplevel 2>/dev/null`) =~ s/\n//) {
+  my $main = `git rev-parse --path-format=absolute --git-common-dir 2>/dev/null`; $main =~ s{/\.git\n?$}{}; my $h = 'engine/host';
+  if (-d "$top/$h") {
+    # Two first launches in the same checkout must finish the copy before either builds.
+    open(my $setup, '<', "$top/$h/package.blood") or die "$!\n";
+    flock($setup, LOCK_EX) or die "lock host setup: $!\n";
+    for my $d ('include', 'lib') { system('cp', '-Rc', "$main/$h/$d", "$top/$h/") if !-e "$top/$h/$d" && -d "$main/$h/$d" }
+    print STDERR "SDL3 and wgpu are missing, native programs will not build: run ./setup.sh once in $main\n" unless -d "$top/$h/include/SDL3" && -d "$top/$h/lib/mac";
+    $ENV{DYLD_FALLBACK_LIBRARY_PATH} //= "$top/$h/lib/mac";
+  }
+}
+if ($ENV{BLOOD_TURN}) { exec { $ARGV[0] } @ARGV; die "$ARGV[0]: $!\n" }
+# Keep the locks through exec. The OS releases them when the command exits.
+$^F = 1000;
+my ($job) = tempfile('job-XXXXXXXX', DIR => $dir);
+fcntl($job, F_SETFD, 0) or die "keep job status across exec: $!\n";
+flock($job, LOCK_EX) or die "$!\n";
+my $me = getcwd() . ': ' . join(' ', @ARGV);
+$me =~ s/\s+/ /g;
+sub status {
+  sysseek($job, 0, 0);
+  syswrite($job, "$_[0] " . substr($me, 0, 160) . "\n");
+}
+sub take {
+  my ($name, $mode) = @_;
+  sysopen(my $lock, "$dir/$name", O_RDWR | O_CREAT, 0666) or die "$dir/$name: $!\n";
+  flock($lock, $mode) or die "lock $name: $!\n";
+  return $lock;
+}
+status('waits:');
+my $jobs_lock = take('jobs', $alone ? LOCK_EX : LOCK_SH);
+my $merge_lock = $merge ? take('merge', LOCK_EX) : undef;
+my $place = $alone ? 'alone' : $merge ? 'merge' : 'build';
+status("$place:");
+$ENV{BLOOD_TURN} = $place;
+setpriority(0, 0, $small ? 15 : 10) unless $merge;
+alarm($minutes * 60);
+exec { $ARGV[0] } @ARGV; die "$ARGV[0]: $!\n";

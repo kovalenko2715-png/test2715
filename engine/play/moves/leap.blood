@@ -1,0 +1,157 @@
+/// Off the ground and back: jumps, falls and rolls. The feet know where they are at every moment, so a walk goes on from wherever they land.
+namespace moves
+
+/// Up they go, at this many metres a second. 0 lets them fall. What speed they had they keep.
+pub fn Walker.leap(mut w: Walker, rise: f32) {
+    w.flies = true
+    w.rolls = -1.0
+    w.climbs = -1.0
+    w.rise = rise
+    w.aloft = 0.0
+    w.still = false
+    // straightened by the push
+    if rise > 0.0 { w.give.fast -= rise * 0.35 }
+}
+/// How fast they rise, in metres a second; falling is below 0.
+pub fn Walker.rise(w: Walker) -> f32 { if w.flies { w.rise } else { 0.0 } }
+/// Over the shoulder and up again, `far` metres that way in so many seconds.
+pub fn Walker.roll(mut w: Walker, way: math.Vec3, far: f32, takes: f32) {
+    let d = level(way).normalize_or_zero()
+    w.rolls = 0.0
+    w.roll_takes = takes.max(0.2)
+    w.roll_way = d.scale(far / w.roll_takes)
+    w.still = false
+}
+
+/// Ground too high to step on is a wall: what goes into it stops, what goes along it slides.
+pub fn Walker.stopped(mut w: Walker, ground: (f32, f32) -> f32, dt: f32) {
+    let leg = w.frame.leg
+    let most = w.at.y + 0.52 * leg
+    let round = 0.32 * leg
+    let on = w.at.add(w.speed.scale(dt))
+    if w.speed.x != 0.0 && ground(on.x + w.speed.x.signum() * round, w.at.z) > most { w.speed.x = 0.0 }
+    if w.speed.z != 0.0 && ground(w.at.x, on.z + w.speed.z.signum() * round) > most { w.speed.z = 0.0 }
+}
+
+/// Straight up from the ground here, as steep as a foot can follow.
+priv fn steep(at: math.Vec3, ground: (f32, f32) -> f32) -> math.Vec3 {
+    let e = 0.09f32
+    let x = (ground(at.x + e, at.z) - ground(at.x - e, at.z)) / (2.0 * e)
+    let z = (ground(at.x, at.z + e) - ground(at.x, at.z - e)) / (2.0 * e)
+    let far = (x * x + z * z).sqrt()
+    let k = if far > 0.8 { 0.8 / far } else { 1.0 }
+    math.Vec3.new(-x * k, 1.0, -z * k).normalize_or_zero()
+}
+
+/// Brings a foot that hangs in the air towards a place in the body's own space.
+pub fn Walker.reach(mut w: Walker, i: u64, to: math.Vec3, tip: f32, quick: f32, dt: f32, ground: (f32, f32) -> f32) {
+    let f = w.feet[i]
+    let near = 1.0 - std.f32.exp(-quick * dt)
+    // it travels with the body, and moves within it
+    let here = turned(-w.face).mul_vec3(f.ankle.add(w.speed.scale(dt)).sub(w.at))
+    let ankle = w.at.add(turned(w.face).mul_vec3(here.lerp(to, near)))
+    let least = ground(ankle.x, ankle.z) + w.frame.at[w.frame.foot[i]].y
+    if w.flies { ankle.y = ankle.y.max(least) }
+    w.feet[i].speed = ankle.sub(f.ankle).scale(1.0 / dt)
+    w.feet[i].ankle = ankle
+    w.feet[i].up = true
+    w.feet[i].trod = false
+    w.feet[i].tip = f.tip + (tip - f.tip) * near
+    w.feet[i].face = f.face + wrap(w.face + w.out(i) - f.face) * near
+    w.feet[i].tilt = f.tilt.lerp(math.Vec3.Y, near).normalize_or_zero()
+}
+
+pub fn Walker.fly(mut w: Walker, wish: Wish, dt: f32, ground: (f32, f32) -> f32) {
+    let was = w.speed
+    w.aloft += dt
+    // in the air they can only nudge their way
+    let change = level(wish.go).sub(w.speed)
+    let most = 5.0 * dt
+    if level(wish.go).length() > 0.05 { w.speed = w.speed.add(if change.length() > most { change.scale(most / change.length()) } else { change }) }
+    w.rise -= PULL * 1.25 * dt
+    w.stopped(ground, dt)
+    w.at = w.at.add(w.speed.scale(dt)).add(math.Vec3.new(0.0, w.rise * dt, 0.0))
+    w.face = w.turning.to(w.turning.is + wrap(wish.face - w.turning.is), w.manner.turns * 0.5, dt)
+    let _ = w.glance.to(wrap(wish.face - w.face).max(-1.1).min(1.1) * w.manner.looks, 16.0, dt)
+    let leg = w.frame.leg
+    let below = ground(w.at.x, w.at.z)
+    // which leg leads: the one that was swinging forward
+    let leads = if w.round < 0.5 { 1u64 } else { 0u64 }
+    let runs = soft(1.0, 4.0, level(w.speed).length())
+    // tucked at the top, reaching for the ground while there is still a moment left
+    let left = (w.at.y - below).max(0.0) / (-w.rise).max(0.4)
+    w.left = left
+    let reaches = if w.rise < 0.0 { 1.0 - soft(0.14, 0.46, left) } else { 0.0f32 }
+    for i in 0u64..2 {
+        let side = if i == 0 { 1.0f32 } else { -1.0f32 }
+        let first = i == leads
+        let ankle = w.frame.at[w.frame.foot[i]].y
+        let tuck = math.Vec3.new(side * 0.11 * leg, ankle + mix(if first { 0.20 } else { 0.13 }, if first { 0.42 } else { 0.34 }, runs) * leg, mix(if first { 0.16 } else { -0.06 }, if first { 0.36 } else { -0.50 }, runs) * leg)
+        let down = math.Vec3.new(side * 0.13 * leg, ankle + 0.02 * leg, mix(if first { 0.08 } else { -0.08 }, if first { 0.30 } else { -0.16 }, runs) * leg)
+        // the push: for a moment the feet stay behind on the ground
+        let quick = mix(3.0, 13.0, soft(0.03, 0.14, w.aloft)) + 6.0 * reaches
+        w.reach(i, tuck.lerp(down, reaches), mix(-0.75, 0.05, reaches), quick, dt, ground)
+    }
+    w.settle(was, w.gait(), dt)
+    if w.rise <= 0.0 && w.at.y <= below {
+        w.give.fast += (-w.rise).min(9.0) * 0.95 * leg
+        w.at.y = below
+        w.flies = false
+        w.ground = Spring { is: below }
+        w.landed = 0.0
+        w.lands(leads, ground)
+    }
+}
+
+pub fn Walker.tumble(mut w: Walker, u: f32, dt: f32, ground: (f32, f32) -> f32) {
+    let was = w.speed
+    // off fast, slower as they come up
+    let next = (u + dt / w.roll_takes).min(1.0)
+    w.speed = w.roll_way.scale(1.3 - 0.3 * (u + next))
+    w.stopped(ground, dt)
+    w.at = w.at.add(w.speed.scale((next - u) * w.roll_takes))
+    w.at.y = w.ground.to(ground(w.at.x, w.at.z), 20.0, dt)
+    let face = std.f32.atan2(w.roll_way.x, w.roll_way.z)
+    w.face = w.turning.to(w.turning.is + wrap(face - w.turning.is), 26.0, dt)
+    let _ = w.glance.to(0.0, 16.0, dt)
+    let leg = w.frame.leg
+    let hip = w.frame.at[w.frame.hips].y
+    let rises = soft(0.62, 0.95, u)
+    for i in 0u64..2 {
+        let side = if i == 0 { 1.0f32 } else { -1.0f32 }
+        // not both alike: one shin leads
+        let folded = math.Vec3.new(side * 0.12 * leg, hip - (if i == 0 { 0.36f32 } else { 0.44 }) * leg, (if i == 0 { 0.30f32 } else { 0.20 }) * leg)
+        let stands = math.Vec3.new(side * 0.12 * leg, w.frame.at[w.frame.foot[i]].y, (if i == 0 { 0.26f32 } else { -0.20 }) * leg)
+        w.reach(i, folded.lerp(stands, rises), mix(-0.6, 0.0, rises), 20.0, dt, ground)
+    }
+    w.settle(was, w.gait(), dt)
+    w.rolls = next
+    if next >= 1.0 {
+        w.rolls = -1.0
+        w.give.fast += 0.8 * leg
+        w.lands(0, ground)
+    }
+}
+
+/// Down again: the leading foot stands, and a walk goes on from there.
+pub fn Walker.lands(mut w: Walker, leads: u64, ground: (f32, f32) -> f32) {
+    let g = w.gait()
+    let goes = level(w.speed).length() > 0.6
+    for i in 0u64..2 {
+        let f = w.feet[i]
+        let at = math.Vec3.new(f.ankle.x, ground(f.ankle.x, f.ankle.z), f.ankle.z)
+        let down = i == leads || !goes
+        w.feet[i] = Foot { at, up: !down, trod: down, due: false, s: if down { 0.0 } else { 0.35 }, from: f.ankle, from_speed: f.speed, from_face: f.face, from_tip: f.tip, takes: (1.0 - g.stands) * g.round, tilt: if down { steep(at, ground) } else { f.tilt }, ..f }
+    }
+    w.still = !goes
+    w.round = if leads == 0 { 0.0 } else { 0.5 }
+}
+
+/// How far they are curled up, how far turned over, and how firmly they lie on the ground.
+pub fn Walker.curl(w: Walker) -> (f32, f32, f32) {
+    let u = w.rolls
+    if u < 0.0 { return (0.0, 0.0, 0.0) }
+    // over a little before they are up, so the chest comes up last
+    let v = (u / 0.88).min(1.0)
+    (soft(0.0, 0.24, u) * (1.0 - soft(0.62, 1.0, u)), std.f32.TAU * mix(v, soft(0.0, 1.0, v), 0.6), soft(0.0, 0.26, u) * (1.0 - soft(0.84, 1.0, u)))
+}

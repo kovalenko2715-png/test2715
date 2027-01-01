@@ -1,0 +1,132 @@
+/// A ride told in one JSON file: how the mount moves, what the rider weighs, what he can't do. Out comes a move for the model.
+namespace weight
+
+@derive(std.Json)
+pub struct Wave { pub times: f64, pub from: f64, pub size: f64 }
+/// A rattle on one channel. row: which of the ride's `waves` it follows.
+@derive(std.Json)
+pub struct Rattle { pub channel: u64, pub row: u64, pub size: f64 }
+@derive(std.Json)
+pub struct Hung { pub at: Vec<str>, pub mass: f64, pub spring: f64, pub grip: f64, pub damp: f64, pub borne: f64 }
+/// One rule in words: rod, reach, leg, keep, aside or outside. Lengths of `near` and `far` count in lengths of `limb`, for reach and leg.
+@derive(std.Json)
+pub struct Told { pub what: str, pub a: u64, pub b: u64 = 0, pub to: Vec<str> = [], pub limb: Vec<str> = [], pub near: f64 = 0.0, pub far: f64 = 0.0, pub low: Vec<f64> = [], pub high: Vec<f64> = [] }
+
+/// keys: one row for each key, evenly spread over the round: x, y, z in metres, pitch, yaw, roll in degrees, and how rough it runs.
+/// haul: how strongly he pulls himself back, 0 to 1, and when that fades out and in again, in seconds.
+@derive(std.Json)
+pub struct Ride {
+    pub name: str
+    pub seconds: f64
+    pub mount: str
+    pub rate: f64
+    pub every: u64
+    pub laps: u64
+    pub keys: Vec<Vec<f64>>
+    pub waves: Vec<Vec<Wave>>
+    pub rattles: Vec<Rattle>
+    pub fall: f64
+    pub seat: Vec<f64>
+    pub haul: Vec<f64>
+    pub weights: Vec<Hung>
+    pub rules: Vec<Told>
+    pub names: Names
+    pub give: Give
+}
+
+/// The mount's turn and place.
+pub fn Ride.mount_at(r: Ride, keys: Keys, t: f64) -> (sinew.M, sinew.V) {
+    let row = keys.at(t)
+    for k in r.rattles {
+        let sum = 0.0
+        for w in r.waves[k.row] { sum += w.size * std.f64.sin(w.times * std.f64.TAU * t / r.seconds + w.from) }
+        row[k.channel] += k.size * row[6] * sum
+    }
+    (turned(row[3], row[4], row[5]), sinew.v(row[0], row[1], row[2]))
+}
+
+/// Joints as the ride needs them: counted from the mount's joint, which stands unturned at rest.
+pub fn skeleton(m: model.Model, mount: str) -> Skeleton fails { Unknown } {
+    let now: Vec<model.Stand> = [b.rest for b in m.bones]
+    let at: Vec<math.Mat4> = []
+    let skin: Vec<math.Mat4> = []
+    m.stand(now, mut at, mut skin)
+    let k = m.bone(mount) ?? fail Unknown { name: mount.clone() }
+    let from = at[k].transform_point3(math.Vec3.ZERO)
+    Skeleton { joints: [Joint { name: m.bones[i].name.clone(), up: m.bones[i].up, at: wide(at[i].transform_point3(math.Vec3.ZERO).sub(from)) } for i in 0..m.bones.len()] }
+}
+
+pub fn Ride.tied(r: Ride, s: Skeleton) -> Tied fails { Unknown } {
+    let weights: Vec<Weight> = []
+    for w in r.weights { weights.push(Weight { home: s.middle(w.at)?, mass: w.mass, spring: w.spring, grip: w.grip, damp: w.damp, borne: w.borne }) }
+    let rules: Vec<Rule> = []
+    for t in r.rules {
+        let home = weights[t.a].home
+        let long = if t.limb.is_empty() { 1.0 } else { s.long(t.limb)? }
+        rules.push(match t.what {
+            "rod" => Rule.Rod { a: t.a, b: t.b },
+            "reach" => Rule.Reach { a: t.a, to: s.middle(t.to)?, near: t.near * long, far: t.far * long },
+            "leg" => Rule.Leg { a: t.a, from: t.b, hip: s.middle(t.to)?.sub(weights[t.b].home), near: t.near * long, far: t.far * long },
+            "keep" => Rule.Keep { a: t.a, low: home.add(sinew.v(t.low[0], t.low[1], t.low[2])), high: home.add(sinew.v(t.high[0], t.high[1], t.high[2])) },
+            "aside" => Rule.Aside { a: t.a, side: if home.x >= 0.0 { 1.0 } else { -1.0 }, near: t.near, more: t.far, low: t.low[0], high: t.high[0], with: t.b, with_low: t.low[1], with_high: t.high[1] },
+            "outside" => Rule.Outside { a: t.a, height: t.near, radius: t.far },
+            _ => fail Unknown { name: t.what.clone() },
+        })
+    }
+    Tied { weights, rules, fall: r.fall, seat: [r.seat[0], r.seat[1]] }
+}
+
+/// The finished move, and how far apart its last two rounds were, in metres.
+pub fn Ride.made(r: Ride, m: model.Model) -> (model.Move, f64) fails { Unknown, std.Malformed } {
+    let s = skeleton(m, r.mount)?
+    let n = r.keys.len()
+    let keys = Keys.new([i.to_f64() * r.seconds / n.to_f64() for i in 0..n], r.keys.clone(), r.seconds)?
+    let path = r.tied(s)?.run(r.seconds, r.rate, r.laps, { t => r.mount_at(keys, t) }) { t =>
+        r.haul[0] * (1.0 - fade(t, r.haul[1], r.haul[2])).max(fade(t, r.haul[3], r.haul[4]))
+    }
+    let step = path.step * r.every.to_f64()
+    let count = path.at.len() / r.every
+    let mounts: Vec<(sinew.M, sinew.V)> = [r.mount_at(keys, i.to_f64() * step) for i in 0..count]
+    let body = s.follow(r.names, r.give, [path.at[i * r.every].clone() for i in 0..count], mounts, step)?
+    let mount = m.bone(r.mount) ?? 0
+    body.push(Bent { joint: mount, turns: [t.0 for t in mounts], places: [t.1 for t in mounts] })
+
+    // from turns away from rest to each bone's own turn under the bone it hangs from
+    let rest: Vec<sinew.M> = []
+    for b in m.bones {
+        let own = turn_of(b.rest.turn)
+        rest.push(match b.up { .Some(u) => rest[u].mul(own), .None => own })
+    }
+    let times: Vec<f32> = [(i.to_f64() * step).to_f32() for i in 0..count + 1]
+    let tracks: Vec<model.Track> = []
+    for b in body {
+        let up = m.bones[b.joint].up
+        let over: Option<u64> = .None
+        if up is .Some(u) { over = body.find_index { x => x.joint == u && x.joint != mount } }
+        let above = match up { .Some(u) => rest[u], .None => sinew.STILL }
+        let turns: Vec<math.Quat> = []
+        for i in 0..count + 1 {
+            let k = i % count
+            let under = match over { .Some(o) => body[o].turns[k], .None => sinew.STILL }
+            let q = quat(undone(under.mul(above)).mul(b.turns[k]).mul(rest[b.joint]))
+            // the short way round between two keys
+            if i > 0 && q.dot(turns[i - 1]) < 0.0 { q = q.neg() }
+            turns.push(q)
+        }
+        tracks.push(model.Track { bone: b.joint, turns, places: [], times: times.clone() })
+    }
+    for b in body {
+        // only the mount and the hips travel; everything else hangs from them
+        if b.joint != mount && s.joints[b.joint].name != r.names.trunk[0] { continue }
+        let up = m.bones[b.joint].up
+        let above = match up { .Some(u) => rest[u], .None => sinew.STILL }
+        let from = if b.joint == mount { sinew.V {} } else { s.joints[b.joint].at }
+        let places: Vec<math.Vec3> = []
+        for i in 0..count + 1 {
+            let d = undone(above).of(b.places[i % count].sub(from))
+            places.push(m.bones[b.joint].rest.at.add(math.Vec3.new(d.x.to_f32(), d.y.to_f32(), d.z.to_f32())))
+        }
+        tracks.push(model.Track { bone: b.joint, turns: [], places, times: times.clone() })
+    }
+    (model.Move { name: r.name.clone(), seconds: r.seconds.to_f32(), loops: true, hit: 0.0, tracks }, path.gap)
+}

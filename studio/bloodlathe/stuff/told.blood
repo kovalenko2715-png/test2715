@@ -1,0 +1,171 @@
+/// What somebody who saw the picture says it is made of, and what each stuff is like.
+namespace stuff
+
+pub struct Wrong { pub why: str }
+
+/// materials.json: everything it is made of, one entry for each that looks different.
+@derive(std.Json)
+pub struct Told { pub materials: Vec<Entry> }
+
+/// made_of: one of STUFFS. colour: as it is painted, #rrggbb. on: the places it is found at, see `place_of`, groups such as legs or arms, "all", or the name of a thing it carries: hat, pack, tool.
+/// shine: dull, usual or shiny, for its kind.
+@derive(std.Json)
+pub struct Entry { pub name: str = "", pub made_of: str, pub colour: str, pub on: Vec<str> = ["all"], pub shine: str = "usual" }
+
+/// rough and metal as glTF has them. worn: how much rougher its dark spots are than its bright ones. skin: how much light goes into it and comes out beside, a person's 0.25; inside: how far each colour gets. raised: how much of what is painted on it, grain and seams and cracks, one also feels.
+pub struct Stuff { pub name: str, pub rough: f32, pub metal: f32, pub worn: f32, pub raised: f32 = 0.8, pub skin: f32 = 0.0, pub inside: [f32; 3] = [1.0, 0.4, 0.24] }
+
+pub fn stuffs() -> Vec<Stuff> {
+    [
+        Stuff { name: "skin", rough: 0.6, metal: 0.0, worn: 0.8, raised: 0.35, skin: 0.25 },
+        Stuff { name: "hide", rough: 0.62, metal: 0.0, worn: 0.8, raised: 1.0, skin: 0.1, inside: [1.0, 0.62, 0.36] },
+        Stuff { name: "scales", rough: 0.46, metal: 0.0, worn: 1.0, raised: 1.0, skin: 0.06, inside: [1.0, 0.7, 0.4] },
+        Stuff { name: "fur", rough: 0.82, metal: 0.0, worn: 0.4, raised: 0.8 },
+        Stuff { name: "hair", rough: 0.6, metal: 0.0, worn: 0.5, raised: 0.8 },
+        Stuff { name: "feathers", rough: 0.66, metal: 0.0, worn: 0.4, raised: 0.6 },
+        Stuff { name: "bone", rough: 0.48, metal: 0.0, worn: 0.8, raised: 0.8, skin: 0.1, inside: [1.0, 0.8, 0.55] },
+        Stuff { name: "bare metal", rough: 0.3, metal: 0.85, worn: 1.0, raised: 0.5 },
+        Stuff { name: "rusty metal", rough: 0.62, metal: 0.4, worn: 1.0, raised: 1.0 },
+        Stuff { name: "painted metal", rough: 0.36, metal: 0.0, worn: 1.0, raised: 0.5 },
+        Stuff { name: "cloth", rough: 0.9, metal: 0.0, worn: 0.2, raised: 0.9 },
+        Stuff { name: "silk", rough: 0.5, metal: 0.0, worn: 0.4, raised: 0.4 },
+        Stuff { name: "leather", rough: 0.58, metal: 0.0, worn: 1.0, raised: 0.8 },
+        Stuff { name: "wood", rough: 0.72, metal: 0.0, worn: 0.6, raised: 1.0 },
+        Stuff { name: "stone", rough: 0.86, metal: 0.0, worn: 0.4, raised: 1.2 },
+        Stuff { name: "plants", rough: 0.88, metal: 0.0, worn: 0.2, raised: 1.3 },
+        Stuff { name: "glass", rough: 0.1, metal: 0.0, worn: 0.2, raised: 0.0 },
+        Stuff { name: "wet", rough: 0.24, metal: 0.0, worn: 0.4, raised: 0.3 },
+    ]
+}
+
+pub fn stuff_of(e: Entry) -> Stuff fails { Wrong } {
+    let names: Vec<str> = []
+    for s in stuffs() {
+        if s.name == e.made_of {
+            let out = s.clone()
+            out.rough = match e.shine { "dull" => (s.rough * 1.3).min(0.95), "shiny" => s.rough * 0.82, _ => s.rough }
+            return out
+        }
+        names.push(s.name.clone())
+    }
+    fail Wrong { why: "made_of is ${std.text.join(names, ", ")}, and not \"${e.made_of}\"" }
+}
+
+/// A colour as the eye tells colours apart: light, red against green, yellow against blue. From red, green and blue as a picture holds them, 0 to 255.
+pub fn lab(r: f32, g: f32, b: f32) -> math.Vec3 {
+    let (r, g, b) = (light_of(r), light_of(g), light_of(b))
+    let x = root((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.9505)
+    let y = root(0.2126 * r + 0.7152 * g + 0.0722 * b)
+    let z = root((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.089)
+    math.Vec3.new(116.0 * y - 16.0, 500.0 * (x - y), 200.0 * (y - z))
+}
+priv fn light_of(v: f32) -> f32 { let x = v / 255.0; if x <= 0.04045 { x / 12.92 } else { std.f32.pow((x + 0.055) / 1.055, 2.4) } }
+priv fn root(x: f32) -> f32 { if x > 0.008856 { std.f32.pow(x, 1.0 / 3.0) } else { 7.787 * x + 16.0 / 116.0 } }
+
+pub fn colour_of(text: str) -> math.Vec3 fails { Wrong } {
+    let t = if text.starts_with("#") { text[1..].clone() } else { text.clone() }
+    if t.len() != 6 { fail Wrong { why: "a colour is #rrggbb, and not \"$text\"" } }
+    let v: Vec<f32> = []
+    for i in 0u64..3 { let (a, b) = (digit(t.byte(i * 2)), digit(t.byte(i * 2 + 1))); if a > 15 || b > 15 { fail Wrong { why: "a colour is #rrggbb, and not \"$text\"" } }; v.push((a * 16 + b).to_f32()) }
+    lab(v[0], v[1], v[2])
+}
+priv fn digit(b: u8) -> u64 { let c = b.to_u64(); if c >= 48 && c <= 57 { c - 48 } else if c >= 97 && c <= 102 { c - 87 } else if c >= 65 && c <= 70 { c - 55 } else { 99 } }
+
+/// Where on a body a bone is, by its name, as people, animals, beasts and crawlers have them. none: its name says nothing, as with a made-up one.
+pub fn place_of(bone: str) -> Option<str> {
+    let low: Vec<u8> = []
+    for i in 0..bone.len() { let b = bone.byte(i); low.push(if b >= 65 && b <= 90 { b + 32 } else { b }) }
+    let n = std.text.from_utf8_lossy(low)
+    // the order counts: an ear is in a forearm, and a fin in a finger
+    let all = [
+        ("frontshoulder", "chest"), ("backshoulder", "hips"), ("upperleg", "thighs"), ("lowerleg", "shins"), ("ffb", "feet"), ("ff.", "feet"), ("face", "head"),
+        ("lowerarm", "forearms"), ("forearm", "forearms"), ("upperarm", "upper arms"), ("clavicle", "upper arms"), ("shoulder", "upper arms"),
+        ("hand", "hands"), ("finger", "hands"), ("thumb", "hands"), ("index_", "hands"), ("middle_", "hands"), ("ring_", "hands"), ("pinky", "hands"), ("pincer", "hands"),
+        ("head", "head"), ("jaw", "head"), ("skull", "head"), ("mouth", "head"), ("tongue", "head"), ("horn", "head"), ("antler", "head"), ("ear", "head"), ("eye", "head"), ("neck", "neck"),
+        ("thigh", "thighs"), ("calf", "shins"), ("shin", "shins"), ("foot", "feet"), ("feet", "feet"), ("toe", "feet"), ("ball_", "feet"), ("hoof", "feet"), ("paw", "feet"), ("leg", "legs"),
+        ("tail", "tail"), ("wing", "wings"), ("fin", "fins"), ("flipper", "fins"), ("pelvis", "hips"), ("hip", "hips"), ("spine_01", "belly"), ("spine_02", "belly"), ("belly", "belly"), ("abdomen", "belly"), ("arm", "upper arms"),
+        ("spine", "chest"), ("chest", "chest"), ("rib", "chest"), ("torso", "chest"), ("body", "chest"), ("trunk", "chest"), ("back", "chest"),
+    ]
+    for (part, place) in all { if n.contains(part) { return .Some(place.clone()) } }
+    .None
+}
+
+/// The words an entry may use for a place on the body.
+pub const PLACES: [str; 18] = ["all", "head", "neck", "chest", "belly", "hips", "trunk", "arms", "upper arms", "forearms", "hands", "legs", "thighs", "shins", "feet", "tail", "wings", "fins"]
+
+/// Does a word of an entry mean this place?
+pub fn means(word: str, place: str) -> bool {
+    if word == "all" || word == place { return true }
+    match word {
+        "arms" => place == "upper arms" || place == "forearms",
+        "legs" => place == "thighs" || place == "shins",
+        "trunk" => place == "chest" || place == "belly" || place == "hips",
+        // whoever has only "legs" for bones has feet on them
+        "feet" | "thighs" | "shins" => place == "legs",
+        _ => false,
+    }
+}
+
+/// For each bone, whether an entry may be found there. A bone whose name says nothing goes by the one it hangs on.
+pub fn may_be(m: model.Model, e: Entry) -> Vec<bool> {
+    let out: Vec<bool> = []
+    for i in 0..m.bones.len() {
+        let place: Option<str> = .None
+        let at: Option<u64> = .Some(i)
+        while at is .Some(k) {
+            place = place_of(m.bones[k].name)
+            if place is .Some(_) { break }
+            at = m.bones[k].up
+        }
+        // what is only on a thing it carries is nowhere on the body
+        let yes = false
+        if place is .None { for w in e.on { for known in PLACES { if w == known { yes = true } } } }
+        if place is .Some(p) { for w in e.on { if means(w, p) { yes = true } } }
+        out.push(yes)
+    }
+    out
+}
+
+/// How far each point of a part is from where an entry may be found: 0 there, 1 away from it.
+/// The bones a point hangs on say it, or else the ones it lies close to: a stiff breastplate often hangs on the shoulders alone, and is still on the chest.
+pub fn away(m: model.Model, p: model.Part, may: Vec<Vec<bool>>, tall: f32) -> Vec<Vec<f32>> {
+    let (at, bent): (Vec<math.Mat4>, Vec<math.Mat4>) = ([], [])
+    m.stand([b.rest for b in m.bones], mut at, mut bent)
+    let from: Vec<(u64, math.Vec3, math.Vec3)> = []
+    for i in 0..m.bones.len() {
+        let here = at[i].transform_point3(math.Vec3.ZERO)
+        // the first bone often stands on the floor and has nothing of the body
+        let .Some(up) = m.bones[i].up else { continue }
+        let back = at[up].transform_point3(math.Vec3.ZERO)
+        // the last of a row goes on as the one before it: a head is over its bone
+        let last = true
+        for b in m.bones { if b.up == .Some(i) { last = false } }
+        from.push((i, here, if last { here.add(here.sub(back).normalize_or_zero().scale(here.sub(back).length().max(tall * 0.08).min(tall * 0.15))) } else { here }))
+        if m.bones[up].up is .Some(_) { from.push((up, back, here)) }
+    }
+    let out: Vec<Vec<f32>> = [[] for _e in may]
+    let far: Vec<f32> = Vec.filled(m.bones.len(), 0.0)
+    for i in 0..p.points.len() / model.POINT {
+        let q = spot(p, i)
+        for d in mut far { d = 1.0e9 }
+        let least = 1.0e9f32
+        for (k, a, b) in from {
+            let along = b.sub(a)
+            let t = (q.sub(a).dot(along) / along.dot(along).max(1.0e-9)).max(0.0).min(1.0)
+            let d = q.sub(a.add(along.scale(t))).length()
+            far[k] = far[k].min(d)
+            least = least.min(d)
+        }
+        for e in 0..may.len() {
+            let (hangs, close) = (0.0f32, 1.0e9f32)
+            for w in 0u64..4 { if may[e][p.points[i * model.POINT + 32 + w].to_u64()] { hangs += p.points[i * model.POINT + 36 + w].to_f32() / 255.0 } }
+            for k in 0..far.len() { if may[e][k] { close = close.min(far[k]) } }
+            // little by little: under an apron or a skirt the joints of the hips are often found too low or too high. Where two colours are alike, even a little decides
+            let near = least * 1.15 + tall * 0.005
+            let gone = near + tall * 0.05
+            let lies = ((gone - close) / (gone - near)).max(0.0).min(1.0)
+            out[e].push((1.0 - (hangs * 0.6).max(lies)).max(0.0))
+        }
+    }
+    out
+}

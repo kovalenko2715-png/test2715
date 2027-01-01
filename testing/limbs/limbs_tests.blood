@@ -1,0 +1,197 @@
+namespace limbs
+
+fn rubble(x: f32, z: f32) -> f32 { 0.10 * std.f32.sin(x * 2.3) * std.f32.sin(z * 1.9 + 0.6) + 0.05 * std.f32.sin(x * 5.1 + z * 3.7) }
+fn level(x: f32, z: f32) -> f32 { let _ = x + z; 0.0 }
+fn sure(ok: bool, what: str) { if !ok { dbg("$what") }; assert(ok) }
+struct Seen { far: f32, tipped: f32, lowest: f32, highest: f32, lay: u64, slid: f32, air: f32, news: u64 }
+/// Walks it ahead for so many seconds and looks at it in every tick.
+fn walked(mut b: Beast, go: f32, seconds: f32, ground: (f32, f32) -> f32) -> Seen {
+    let from = b.middle()
+    let r = Seen { far: 0.0, tipped: 0.0, lowest: 9.0, highest: 0.0, lay: 0, slid: 0.0, air: 0.0, news: 0 }
+    let ticks = (seconds / TICK).to_u64()
+    for _t in 0..ticks {
+        let was = [(l.foot, l.does == .Stands) for l in b.legs]
+        b.wish = Wish { go: v(0.0, 0.0, go), face: 0.0 }
+        b.step(TICK * 1.0001, ground)
+        for s in b.segments {
+            r.tipped = r.tipped.max(1.0 - s.turn.mul_vec3(math.Vec3.Y).y)
+            r.lowest = r.lowest.min(s.at.y - ground(s.at.x, s.at.z))
+            r.highest = r.highest.max(s.at.y - ground(s.at.x, s.at.z))
+            if s.lies { r.lay += 1 }
+        }
+        for k in 0..b.legs.len() { if was[k].1 && b.legs[k].does == .Stands && b.legs[k].since > 0.01 { r.slid = r.slid.max(b.legs[k].foot.distance(was[k].0)) } }
+        r.air += (b.has() - b.standing()).to_f32() / std.num.max(b.has(), 1).to_f32()
+    }
+    r.air /= ticks.to_f32()
+    r.far = b.middle().sub(from).z
+    r.news = b.news.len()
+    r
+}
+fn everybody() -> Vec<(str, Beast)> { [("spider", spider(8)), ("six", spider(6)), ("four", spider(4)), ("five", spider(5)), ("three", spider(3)), ("thirteen", spider(13)), ("centipede", centipede(10)), ("strider", strider()), ("hydra", hydra()), ("queen", queen(12, 0.6)), ("person", person(1.8, 80.0))] }
+
+test "stands still, on any legs" {
+    for (name, kind) in everybody() {
+        let b = kind.clone()
+        b.put(math.Vec3.ZERO, 0.0, { x, z => level(x, z) })
+        let r = walked(mut b, 0.0, 3.0) { x, z => level(x, z) }
+        sure(r.far.abs() < 0.03 && r.tipped < 0.01 && r.lay == 0 && r.news == 0, name)
+    }
+}
+test "walks where it is told, over rubble too, and its feet don't slide" {
+    for (name, kind) in everybody() {
+        // three short legs fall now and then; see the README
+        if name == "three" { continue }
+        for (fast, rough) in [(0.35f32, false), (0.9, false), (0.5, true)] {
+            let b = kind.clone()
+            b.put(math.Vec3.ZERO, 0.0, { x, z => if rough { rubble(x, z) } else { 0.0 } })
+            let go = b.fastest * fast
+            let r = walked(mut b, go, 4.0) { x, z => if rough { rubble(x, z) } else { 0.0 } }
+            sure(r.far > go * 4.0 * 0.25, "$name at ${(fast * 100.0).to_i64()} %: ${(r.far * 100.0).to_i64()} cm")
+            sure(r.slid < 0.001, "$name slides")
+            if b.legs.len() > 5 { sure(r.tipped < 0.02 && r.lay == 0, "$name tips") }
+        }
+    }
+}
+test "nobody pulls at the ground or pushes past its grip" {
+    for (name, kind) in everybody() {
+        let b = kind.clone()
+        b.put(math.Vec3.ZERO, 0.0, { x, z => rubble(x, z) })
+        for _t in 0u64..600 {
+            b.wish = Wish { go: v(0.0, 0.0, b.fastest * 0.6), face: 0.0 }
+            b.step(TICK * 1.0001, { x, z => rubble(x, z) })
+            for l in b.legs {
+                let press = l.load.dot(l.under)
+                sure(press >= -0.1 && l.load.sub(l.under.scale(press)).length() <= GRIP * press + 0.1 && (l.does == .Stands || l.load.length() == 0.0), name)
+            }
+        }
+    }
+}
+test "a leg is as long as its bones, and bends no other way for a small step" {
+    for (name, kind) in everybody() {
+        let l: view Leg = kind.legs[0]
+        let all = 0.0f32
+        for d in l.bones { all += d }
+        let was = folded(math.Vec3.ZERO, v(all * 0.35, -all * 0.3, 0.0), l.bones, l.folds, l.knee)
+        for k in 1u64..60 {
+            let foot = v(all * (0.35 + 0.008 * k.to_f32()), -all * 0.3, all * 0.003 * k.to_f32())
+            let at = folded(math.Vec3.ZERO, foot, l.bones, l.folds, l.knee)
+            for i in 0..l.bones.len() { sure((at[i].distance(at[i + 1]) - l.bones[i]).abs() < 0.001 * all, name) }
+            sure(at[at.len() - 1].distance(foot) < 0.01 * all, "$name misses its foot")
+            for i in 0..at.len() { sure(at[i].distance(was[i]) < 0.09 * all, "$name jumps") }
+            was = move at
+        }
+    }
+}
+
+/// Steers it for so many seconds.
+fn Beast.drives(mut b: Beast, go: math.Vec3, face: f32, seconds: f32) {
+    let ticks = (seconds / TICK).to_u64()
+    for _t in 0..ticks { b.wish = Wish { go, face }; b.step(TICK * 1.0001, { x, z => rubble(x, z) }) }
+}
+fn Beast.upright(b: Beast) -> f32 { let r = 1.0f32; for s in b.segments { r = r.min(s.turn.mul_vec3(math.Vec3.Y).y) }; r }
+
+test "turns, and gets up when it is knocked over" {
+    for (name, kind) in everybody() {
+        if name == "three" { continue }
+        let b = kind.clone()
+        b.put(math.Vec3.ZERO, 0.0, { x, z => rubble(x, z) })
+        b.drives(v(b.fastest * 0.6, 0.0, 0.0), 1.57, 3.0)
+        sure((b.segments[0].face() - 1.57).abs() < 0.15, "$name looks at ${b.segments[0].face()}")
+        for hard in [1.5f32, 3.0, 6.0] {
+            b.push(0, b.segments[0].at.add(v(0.0, 0.1, 0.0)), v(0.0, 0.2, 1.0).scale(hard * b.kilos()))
+            b.drives(math.Vec3.ZERO, 1.57, 5.0)
+            sure(b.upright() > 0.9, "$name lies after a shove of $hard")
+        }
+    }
+}
+test "goes on with the legs it has, slower with each it loses" {
+    let b = spider(8)
+    b.put(math.Vec3.ZERO, 0.0, { x, z => rubble(x, z) })
+    for (k, least) in [(1u64, 1.4f32), (4u64, 1.2), (7u64, 0.9), (2u64, 0.7)] {
+        b.cut(k)
+        let from = b.middle()
+        b.drives(v(0.0, 0.0, b.fastest * 0.6), 0.0, 4.0)
+        let fast = b.middle().sub(from).z / 4.0
+        sure(fast > least && b.upright() > 0.9, "${b.has()} legs: ${(fast * 100.0).to_i64()} cm/s")
+    }
+    sure(b.shed.len() == 4, "shed")
+    b.heal()
+    sure(b.has() == 8 && b.shed.is_empty(), "healed")
+    b.drives(math.Vec3.ZERO, 0.0, 2.0)
+    sure(b.standing() == 8 && b.upright() > 0.95, "stands again")
+}
+test "on two legs it drags itself, and doesn't hop" {
+    let b = hydra()
+    b.put(math.Vec3.ZERO, 0.0, { x, z => rubble(x, z) })
+    b.cut(1)
+    b.cut(0)
+    b.drives(v(0.0, 0.0, 1.2), 0.0, 2.0)
+    for _t in 0u64..12 { b.drives(v(0.0, 0.0, 1.2), 0.0, 0.25); sure(b.segments[0].speed.length() < 1.5 && b.segments[0].at.y < 0.9, "hops") }
+}
+/// The yard once round and further, for a minute: how far it comes and how often it falls.
+fn Beast.rounds(mut b: Beast, seconds: f32) -> (u64, u64, f32) {
+    b.put(math.Vec3.ZERO, 0.0, { x, z => land(x, z) })
+    let (stop, falls, down) = (0u64, 0u64, false)
+    let (face, far, was) = (0.0f32, 0.0f32, math.Vec3.ZERO)
+    let pictures = (seconds * 60.0).to_u64()
+    for _t in 0..pictures {
+        let to = v(ROUND[stop % 10][0], 0.0, ROUND[stop % 10][1]).sub(flat(b.middle()))
+        if to.length() < 1.6 { stop += 1 }
+        face += half_turn(std.f32.atan2(to.x, to.z) - face).max(-0.03).min(0.03)
+        b.wish = Wish { go: to.normalize_or_zero().scale(b.fastest * 0.55), face }
+        b.step(1.0 / 60.0, { x, z => land(x, z) })
+        far += flat(b.middle()).distance(was)
+        was = flat(b.middle())
+        let up = b.upright()
+        if up < 0.3 && !down { down = true; falls += 1 }
+        if up > 0.8 { down = false }
+    }
+    (stop, falls, far / seconds)
+}
+test "once round the yard" {
+    for (name, kind) in everybody() {
+        let b = kind.clone()
+        let (stops, falls, fast) = b.rounds(40.0)
+        dbg("$name: $stops places, $falls falls, ${(fast * 100.0).to_i64()} cm/s")
+        if b.legs.len() > 5 || name == "hydra" || name == "strider" { sure(falls == 0 && stops >= 3, "$name: $falls falls, $stops places") }
+    }
+}
+
+test "torn in two, both halves walk on" {
+    let b = queen(12, 0.6)
+    b.put(math.Vec3.ZERO, 0.0, { x, z => rubble(x, z) })
+    b.cut(20)
+    b.drives(v(0.0, 0.0, 1.2), 0.0, 1.0)
+    let .Some((rest, which)) = b.split(7) else { sure(false, "no split"); return }
+    sure(b.segments.len() == 7 && rest.segments.len() == 5 && b.legs.len() == 14 && rest.legs.len() == 10 && which[0] == 14, "wrong halves")
+    sure(b.shed.is_empty() && rest.shed.len() == 1 && rest.shed[0].leg == 6, "the lost leg went the wrong way")
+    let (one, two) = (b.middle(), rest.middle())
+    b.drives(v(0.0, 0.0, 1.2), 0.0, 4.0)
+    rest.drives(v(1.2, 0.0, 0.0), 1.57, 4.0)
+    sure(b.middle().sub(one).z > 2.0 && b.upright() > 0.9, "the front stands still")
+    sure(rest.middle().sub(two).x > 1.5 && rest.upright() > 0.9, "the back stands still")
+}
+
+test "a centipede of steel walks on while its legs are clipped off one by one" {
+    let b = queen(12, 0.8)
+    b.put(math.Vec3.ZERO, 0.0, { x, z => rubble(x, z) })
+    b.drives(v(0.0, 0.0, 1.2), 0.0, 1.0)
+    for k in [6u64, 9, 15, 2, 20, 13, 4, 17, 10, 23, 1, 12] {
+        let from = b.middle()
+        b.cut(k)
+        b.drives(v(0.0, 0.0, 1.2), 0.0, 1.5)
+        let fast = b.middle().sub(from).z / 1.5
+        dbg("${b.has()} legs: ${(fast * 100.0).to_i64()} cm/s, upright ${(b.upright() * 100.0).to_i64()} %")
+        sure(fast > 0.4 && b.upright() > 0.8, "with ${b.has()} legs it no longer walks")
+    }
+}
+test "on two legs it stands still after a walk, with both feet down" {
+    for (name, kind) in [("person", person(1.8, 80.0)), ("angel", angel())] {
+        let b = kind.clone()
+        b.put(math.Vec3.ZERO, 0.0, { x, z => rubble(x, z) })
+        let _ = walked(mut b, 1.5, 3.0) { x, z => rubble(x, z) }
+        let _ = walked(mut b, 0.0, 1.0) { x, z => rubble(x, z) }
+        let r = walked(mut b, 0.0, 3.0) { x, z => rubble(x, z) }
+        sure(r.far.abs() < 0.02 && r.air < 0.1, "$name marches: ${r.air} ${r.far}")
+    }
+}

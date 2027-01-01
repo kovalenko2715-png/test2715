@@ -1,0 +1,361 @@
+/// Head, hands and feet from their own, larger sheets take the place of the small ones on the body. The machine finds by itself where
+/// each belongs and how large it is there; at the cut the one form flows into the other.
+namespace spin
+
+/// Where a part sits. Its own right, up and front point along x, y and z of the body; its spot p lies at at + size * (x p.x + y p.y + z p.z).
+/// other: the part serves the body's right side, mirrored.
+@derive(Copy)
+pub struct Seat { pub at: math.Vec3, pub size: f32, pub x: math.Vec3, pub y: math.Vec3, pub z: math.Vec3, pub other: bool = false }
+
+/// From the body to the part's own sheet.
+pub fn Seat.own(s: Seat, p: math.Vec3) -> math.Vec3 {
+    let q = (if s.other { math.Vec3.new(-p.x, p.y, p.z) } else { p }).sub(s.at)
+    math.Vec3.new(q.dot(s.x), q.dot(s.y), q.dot(s.z)).scale(1.0 / s.size)
+}
+
+/// The same for the way a skin looks.
+pub fn Seat.own_way(s: Seat, n: math.Vec3) -> math.Vec3 {
+    let q = if s.other { math.Vec3.new(-n.x, n.y, n.z) } else { n }
+    math.Vec3.new(q.dot(s.x), q.dot(s.y), q.dot(s.z))
+}
+
+pub fn Seat.on(s: Seat, p: math.Vec3) -> math.Vec3 { s.at.add(s.x.scale(p.x).add(s.y.scale(p.y)).add(s.z.scale(p.z)).scale(s.size)) }
+
+/// The seat turned by a small angle round a spot of the body.
+priv fn Seat.turned(s: Seat, round: math.Vec3, axis: math.Vec3, by: f32) -> Seat {
+    let (sn, cs) = std.f32.sin_cos(by)
+    let t = s
+    t.x = spun(s.x, axis, sn, cs)
+    t.y = spun(s.y, axis, sn, cs)
+    t.z = spun(s.z, axis, sn, cs)
+    t.at = round.add(spun(s.at.sub(round), axis, sn, cs))
+    t
+}
+
+priv fn spun(v: math.Vec3, axis: math.Vec3, sn: f32, cs: f32) -> math.Vec3 { v.scale(cs).add(axis.cross(v).scale(sn)).add(axis.scale(axis.dot(v) * (1.0 - cs))) }
+
+/// What a part is decides where it is looked for and which of its ends was cut.
+@derive(Copy, Eq)
+pub enum Kind { Head, Hand, Foot }
+
+/// ahead: a head that sits in front of its body. Then nothing of the body goes but what lies close to the new head, however high.
+pub struct Limb { pub kind: Kind, pub made: Made, pub seat: Seat, pub ahead: bool = false }
+
+/// 0 at the cut, 1 at the far end: crown, fingertips, sole.
+priv fn toward(kind: Kind, high: f32, p: math.Vec3) -> f32 { if kind == Kind.Head { p.y / high } else { 1.0 - p.y / high } }
+
+/// Closer to the cut than this, the two needn't agree. A wrist tells how large the hand is, a neck flares as it likes.
+priv fn cut_of(kind: Kind) -> f32 { if kind == Kind.Hand { 0.04 } else { 0.2 } }
+
+/// How far the part reaches on the body.
+pub fn Limb.block(l: Limb) -> (math.Vec3, math.Vec3) {
+    let lo = math.Vec3.splat(1.0e9)
+    let hi = math.Vec3.splat(-1.0e9)
+    for k in 0..8u64 {
+        let p = l.seat.on(math.Vec3.new(if k & 1 == 0 { l.made.lo.x } else { l.made.hi.x }, if k & 2 == 0 { l.made.lo.y } else { l.made.hi.y }, if k & 4 == 0 { l.made.lo.z } else { l.made.hi.z }))
+        if l.seat.other { p.x = -p.x }
+        lo = lo.min(p)
+        hi = hi.max(p)
+    }
+    (lo, hi)
+}
+
+/// How much of the part's own sheet counts at this spot of the body: 0 on the body, 1 on the part.
+pub fn Limb.share(l: Limb, p: math.Vec3) -> f32 {
+    // a hand or foot counts on its own side only
+    if l.kind != Kind.Head && (p.x < 0.0) != l.seat.other { return 0.0 }
+    let q = l.seat.own(p)
+    let a = toward(l.kind, l.made.high, q)
+    let t = shapes.ramp(0.13, 0.3, a)
+    if t <= 0.0 { return 0.0 }
+    // to the sides it ends with its sheet's block. Further along it reaches wider, so that nothing is left of the small one
+    let side = std.f32.min(std.f32.min(q.x - l.made.lo.x, l.made.hi.x - q.x), std.f32.min(q.z - l.made.lo.z, l.made.hi.z - q.z))
+    let wide = l.made.hi.x - l.made.lo.x
+    if l.kind == Kind.Head {
+        // a hunch or a shoulder that stands higher than the cut belongs to the body: only what is close to the new head gives way
+        // where a head sits in front, all of its front half is its own: a mouth that is open here and shut on the body would else keep the old lips between its jaws
+        t = t * (1.0 - shapes.ramp(0.05, 0.14, l.made.solid.at(q) / l.made.high) * (if l.ahead { 1.0 - shapes.ramp(0.4, 0.5, (q.z - l.made.lo.z) / (l.made.hi.z - l.made.lo.z)) } else { 1.0 - shapes.ramp(0.6, 0.75, a) }))
+    }
+    t * shapes.ramp(0.0, wide * 0.1, side - 8.0 + wide * 0.4 * shapes.ramp(0.3, 0.45, a))
+}
+
+/// Horns and antlers are drawn a little larger or wider on the one sheet than on the other, and what the body has of them would stand beside the new ones: two pairs. So whatever of the body hangs on it by its old head alone goes.
+/// A horn that also touches the back stays. Says how many cubes went.
+pub fn Solid.shed(mut s: Solid, l: Limb) -> u64 {
+    let slab = s.nx * s.ny
+    let near = l.made.high * l.seat.size * 0.05
+    // 0 outside, 1 the body, 2 where the new head is or close to it
+    let kind: Vec<u8> = Vec.filled<u8>(s.v.len(), 0)
+    let new: Vec<f32> = Vec.filled<f32>(s.v.len(), FAR)
+    for o in 0..s.v.len() {
+        if s.v[o] >= 0.0 { continue }
+        new[o] = l.made.solid.at(l.seat.own(s.spot(o % s.nx, o / s.nx % s.ny, o / slab))) * l.seat.size
+        kind[o] = if new[o] < near { 2 } else { 1 }
+    }
+    // what hangs together without the head
+    let run: Vec<u32> = Vec.filled<u32>(s.v.len(), 0)
+    let sizes: Vec<u64> = [0]
+    let open: Vec<u64> = []
+    for o in 0..s.v.len() {
+        if kind[o] != 1 || run[o] > 0 { continue }
+        let n = sizes.len().to_u32()
+        let many = 0u64
+        run[o] = n
+        open.push(o)
+        while many < open.len() {
+            let p = open[many]
+            many += 1
+            for q in s.beside(p) { if kind[q] == 1 && run[q] == 0 { run[q] = n; open.push(q) } }
+        }
+        sizes.push(many)
+        open.clear()
+    }
+    let trunk = 0u64
+    for n in 1..sizes.len() { if sizes[n] > sizes[trunk] { trunk = n } }
+    if trunk == 0 { return 0 }
+    // the last bit up to the new head goes with what it is closer to
+    let ring: Vec<u64> = [o for o in 0..s.v.len() if run[o] > 0]
+    let i = 0u64
+    while i < ring.len() {
+        let p = ring[i]
+        i += 1
+        for q in s.beside(p) { if kind[q] == 2 && run[q] == 0 && new[q] > 0.0 { run[q] = run[p]; ring.push(q) } }
+    }
+    let gone = 0u64
+    for o in 0..s.v.len() { if run[o] > 0 && run[o].to_u64() != trunk { s.v[o] = s.step * 0.5 - s.v[o]; gone += 1 } }
+    gone
+}
+/// The cubes that share a face with this one.
+priv fn Solid.beside(s: Solid, o: u64) -> Vec<u64> {
+    let (i, j, k, slab) = (o % s.nx, o / s.nx % s.ny, o / (s.nx * s.ny), s.nx * s.ny)
+    let out: Vec<u64> = []
+    if i > 0 { out.push(o - 1) }
+    if i + 1 < s.nx { out.push(o + 1) }
+    if j > 0 { out.push(o - s.nx) }
+    if j + 1 < s.ny { out.push(o + s.nx) }
+    if k > 0 { out.push(o - slab) }
+    if k + 1 < s.nz { out.push(o + slab) }
+    out
+}
+
+pub struct Whole { pub body: Solid, pub limbs: Vec<Limb>, pub masts: Vec<Mast> = [] }
+
+impl shapes.Field for Whole {
+    fn dist(f: Self, p: math.Vec3) -> f32 {
+        let d = f.body.at(p)
+        for l in f.limbs {
+            let t = l.share(p)
+            if t > 0.0 {
+                let q = l.seat.own(p)
+                let new = shapes.mix(d, l.made.solid.at(q) * l.seat.size, t)
+                // where a head that sits in front ends, the neck goes on behind it: there the new one is added and nothing is taken away
+                if l.ahead { new = shapes.mix(std.f32.min(d, new), new, shapes.ramp(0.35, 0.55, (q.z - l.made.lo.z) / (l.made.hi.z - l.made.lo.z))) }
+                d = new
+            }
+        }
+        for r in f.masts { d = std.f32.min(d, r.dist(p)) }
+        d
+    }
+    fn form(f: Self, p: math.Vec3) -> f32 { f.dist(p) }
+    fn paint(_f: Self, _p: math.Vec3, _n: math.Vec3) -> shapes.Paint { shapes.Paint { c: math.Vec3.splat(0.5) } }
+}
+
+/// Spots spread over a solid's skin.
+priv fn spots(s: Solid, step: f32) -> Vec<math.Vec3> needs { std.tasks.Tasks } { shapes.mesh_of(s, s.lo, s.spot(s.nx - 2, s.ny - 2, s.nz - 2), step).without_crumbs(0.002).at }
+
+/// Finds where a part sits. Its skin has to lie on the body's skin, and the body's skin beyond the cut on the part's.
+/// Also says how far they lie apart in the middle, as a share of the part's height. other: on the body's right side.
+/// hand: how long a hand is from wrist to fingertip, as a share of the body's height. Without it (0) the best fit tells the size, and that comes out up to a fifth too small:
+/// the body's own fingers are so thin that some centimetres of their tips are lost, and the hand is fitted to what is left. With it only place and angle are looked for.
+/// reach: how far from the middle the drawn outline's fingertips are, so that the arms get back the length they were drawn with.
+pub fn seated(solid: Solid, tall: f32, part: Made, kind: Kind, other: bool, hand: f32 = 0.0, reach: f32 = 0.0, shown: Option<Seat> = .None) -> (Seat, f32) needs { std.tasks.Tasks } {
+    let body = if other { solid.mirrored() } else { solid.clone() }
+    let high = part.high
+    let mine: Vec<math.Vec3> = []
+    for p in spots(part.solid, high / 26.0) { if toward(kind, high, p) > cut_of(kind) { mine.push(p) } }
+    let theirs: Vec<math.Vec3> = []
+    for p in spots(body, tall / 110.0) { if kind == Kind.Head || p.x > 0.0 { theirs.push(p) } }
+    // which way the far end points on the body: up, out to the side, down
+    let far = if kind == Kind.Head { math.Vec3.new(0.0, 1.0, 0.0) } else if kind == Kind.Hand { math.Vec3.new(1.0, 0.0, 0.0) } else { math.Vec3.new(0.0, -1.0, 0.0) }
+    let end: f32 = -1.0e9
+    for p in theirs { end = std.f32.max(end, p.dot(far)) }
+    if kind == Kind.Hand && hand > 0.0 && reach > end { end = reach }
+    let mid = math.Vec3.ZERO
+    for p in mine { mid = mid.add(p) }
+    mid = mid.scale(1.0 / mine.len().to_f32())
+    // size and place are known from the pictures: only how far forward it sits is looked for
+    if shown is .Some(s) {
+        let (best, least) = (s, 1.0e9f32)
+        for i in 0u64..81 {
+            let t = s
+            t.at.z = (i.to_f32() - 40.0) / 40.0 * 0.5 * high * s.size
+            let off = amiss(body, part, kind, mine, theirs, t)
+            if off < least { least = off; best = t }
+        }
+        return (best, least)
+    }
+    let tries: Vec<Seat> = []
+    let known = kind == Kind.Hand && hand > 0.0
+    for i in 0..(if known { 1u64 } else { 20u64 }) {
+        let size = if known { tall * hand / wrist(part.solid, high) } else { tall / high * 0.07 * std.f32.exp(i.to_f32() * 0.08) }
+        let sum = math.Vec3.ZERO
+        let many: f32 = 0.0
+        for p in theirs {
+            if p.dot(far) > end - size * high * 0.8 {
+                sum = sum.add(p)
+                many += 1.0
+            }
+        }
+        let place = sum.scale(1.0 / std.f32.max(many, 1.0))
+        for flip in 0..2u64 {
+            let x = math.Vec3.new(1.0, 0.0, 0.0)
+            let y = math.Vec3.new(0.0, 1.0, 0.0)
+            let z = math.Vec3.new(0.0, 0.0, 1.0)
+            if kind == Kind.Hand {
+                // the drawn hand hangs, its back to the viewer; the body's reaches out with its back up. The second try is for a drawn right hand
+                y = math.Vec3.new(-1.0, 0.0, 0.0)
+                z = math.Vec3.new(0.0, 1.0, 0.0)
+                x = math.Vec3.new(0.0, 0.0, -1.0)
+            }
+            if flip == 1 {
+                if kind == Kind.Head { continue }
+                x = x.scale(-1.0)
+            }
+            let s = Seat { at: math.Vec3.ZERO, size: size, x: x, y: y, z: z }
+            // middles meet, and so do the far ends
+            s.at = place.sub(s.on(mid))
+            let tip: f32 = -1.0e9
+            for p in mine { tip = std.f32.max(tip, s.on(p).dot(far)) }
+            s.at = s.at.add(far.scale(end - tip))
+            tries.push(s)
+        }
+    }
+    let marks: Vec<(Seat, f32)> = []
+    for t in tries { marks.push((t, 0.0)) }
+    std.tasks.par_for_chunks_mut(mut marks.view_of_mut(), 1, { (i: u64, mut out: [(Seat, f32)]) -> () =>
+        out[0] = nudged(body, part, kind, mine, theirs, tries[i], mid, !known)
+    })
+    let best: u64 = 0
+    // a flat hand fits nearly as well upside down: what was ordered counts, unless the other way round fits far better
+    let least = marks[0].1
+    for i in 1..marks.len() {
+        let off = if kind != Kind.Head && i % 2 == 1 { marks[i].1 * 1.4 } else { marks[i].1 }
+        if off < least {
+            least = off
+            best = i
+        }
+    }
+    let (seat, off) = marks[best]
+    if known {
+        let tip: f32 = -1.0e9
+        for p in mine { tip = std.f32.max(tip, seat.on(p).dot(far)) }
+        seat.at = seat.at.add(far.scale(end - tip))
+    }
+    seat.other = other
+    (seat, off)
+}
+
+/// How far above the fingertips a drawn hand's wrist lies: where it begins to widen, a seventh wider than the forearm is at its narrowest.
+/// The narrowest spot itself may lie well up the forearm.
+pub fn wrist(s: Solid, tall: f32) -> f32 {
+    let wide: Vec<f32> = []
+    for j in 0..s.ny {
+        let many: f32 = 0.0
+        for i in 0..s.nx {
+            let full = false
+            for k in 0..s.nz { if s.v[(k * s.ny + j) * s.nx + i] < 0.0 { full = true } }
+            if full { many += 1.0 }
+        }
+        wide.push(many)
+    }
+    // the upper half, but not the rounded edge of the cut
+    let least = s.ny
+    for j in 0..s.ny {
+        let y = s.lo.y + j.to_f32() * s.step
+        if y < tall * 0.5 || y > tall * 0.97 { continue }
+        if least == s.ny || wide[j] < wide[least] { least = j }
+    }
+    if least == s.ny { return tall * 0.68 }
+    let j = least
+    while j > 0 && wide[j] < wide[least] * 1.15 { j -= 1 }
+    s.lo.y + j.to_f32() * s.step
+}
+
+/// The mean distance of these spots from the line down their middle.
+priv fn thick(at: Vec<math.Vec3>) -> f32 {
+    let mid = math.Vec3.ZERO
+    for p in at { mid = mid.add(p) }
+    mid = mid.scale(1.0 / at.len().to_f32())
+    let sum: f32 = 0.0
+    for p in at { sum += std.f32.hypot(p.x - mid.x, p.z - mid.z) }
+    sum / at.len().to_f32()
+}
+
+priv fn amiss(body: Solid, part: Made, kind: Kind, mine: Vec<math.Vec3>, theirs: Vec<math.Vec3>, s: Seat) -> f32 {
+    let cap = part.high * 0.08
+    let a: f32 = 0.0
+    for p in mine { a += std.f32.min(std.f32.abs(body.at(s.on(p))) / s.size, cap) }
+    let b: f32 = 0.0
+    let many: f32 = 0.0
+    for p in theirs {
+        let q = s.own(p)
+        if toward(kind, part.high, q) < cut_of(kind) { continue }
+        b += std.f32.min(std.f32.abs(part.solid.at(q)), cap)
+        many += 1.0
+    }
+    if many < 20.0 { return 1.0 }
+    let fit = (a / mine.len().to_f32() + b / many) * 0.5 / part.high
+    if kind != Kind.Hand { return fit }
+    // fingers never lie quite the same, but a wrist is as thick on the one as on the other: that tells the size
+    let here: Vec<math.Vec3> = []
+    for p in theirs {
+        let q = s.own(p)
+        let t = toward(kind, part.high, q)
+        if t > 0.02 && t < 0.16 { here.push(q) }
+    }
+    let own: Vec<math.Vec3> = []
+    for p in mine { if toward(kind, part.high, p) < 0.16 { own.push(p) } }
+    if here.len() < 6 || own.len() < 6 { return fit + 0.1 }
+    fit + 0.06 * std.f32.min(std.f32.abs(std.f32.ln(thick(here) / thick(own))), 1.5)
+}
+
+/// Walks downhill from a first guess: to all sides, larger, and turned, with ever smaller steps.
+priv fn nudged(body: Solid, part: Made, kind: Kind, mine: Vec<math.Vec3>, theirs: Vec<math.Vec3>, start: Seat, mid: math.Vec3, grows: bool) -> (Seat, f32) {
+    let s = start
+    let least = amiss(body, part, kind, mine, theirs, s)
+    let step: f32 = 0.12
+    let largest = start.size * 1.25
+    let axes = [math.Vec3.new(1.0, 0.0, 0.0), math.Vec3.new(0.0, 1.0, 0.0), math.Vec3.new(0.0, 0.0, 1.0)]
+    while step > 0.004 {
+        let better = false
+        for way in 0..14u64 {
+            let by = if way % 2 == 0 { step } else { -step }
+            let what = way / 2
+            // a head is drawn as straight as it sits
+            if kind == Kind.Head && what > 3 { continue }
+            // and a foot stands flat
+            if kind == Kind.Foot && what > 3 && what != 5 { continue }
+            let t = s
+            if what < 3 { t.at = s.at.add(axes[what].scale(by * part.high * s.size)) }
+            // size and reach of this hand are known
+            if (what == 3 || what == 0) && !grows { continue }
+            if what == 3 {
+                t.size = s.size * (1.0 + by)
+                t.at = s.at.add(s.on(mid)).sub(t.on(mid))
+            }
+            if what > 3 { t = s.turned(s.on(mid), axes[what - 4], by * 2.0) }
+            // no head, hand or foot is larger than a third of the body. Without this bound a giant hand fits a whole body loosely everywhere
+            if t.size > largest { continue }
+            // the pose was ordered, so nothing is far from it
+            if t.y.dot(start.y) < 0.9 || t.z.dot(start.z) < 0.9 { continue }
+            let m = amiss(body, part, kind, mine, theirs, t)
+            if m < least {
+                least = m
+                s = t
+                better = true
+            }
+        }
+        if !better { step = step * 0.5 }
+    }
+    (s, least)
+}

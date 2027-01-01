@@ -1,0 +1,199 @@
+namespace explode
+
+/// A closed tube along these places, each ring on one bone; the ends are points.
+priv fn tube(mut points: Vec<u8>, mut order: Vec<u8>, way: Vec<(math.Vec3, u8)>, thick: f32) -> u64 {
+    let first = (points.len() / model.POINT).to_u32()
+    let along = way[way.len() - 1].0.sub(way[0].0).normalize_or_zero()
+    let side = along.cross(if along.x.abs() < 0.7 { math.Vec3.X } else { math.Vec3.Y }).normalize_or_zero()
+    let over = along.cross(side)
+    for i in 0..way.len() { for k in 0u64..12 {
+        let (sn, cs) = std.f32.sin_cos(k.to_f32() / 12.0 * std.f32.TAU)
+        let n = side.scale(cs).add(over.scale(sn))
+        let at = way[i].0.add(n.scale(if i == 0 || i == way.len() - 1 { 0.0 } else { thick }))
+        for x in [at.x, at.y, at.z, n.x, n.y, n.z, 0.5, 0.5] { points.push_u32_le(x.to_bits()) }
+        for b in [way[i].1, 0, 0, 0, 255, 0, 0, 0] { points.push(b) }
+        for _ in 0u64..16 { points.push(0) }
+    } }
+    let n = 0u64
+    for i in 0..way.len() - 1 { for k in 0u32..12 {
+        let (a, b) = (first + i.to_u32() * 12 + k, first + i.to_u32() * 12 + (k + 1) % 12)
+        for x in [a, b, a + 12, b, b + 12, a + 12] { order.push_u32_le(x) }
+        n += 6
+    } }
+    n
+}
+/// A trunk with so many necks of three bones, each with a head at its end, and a club that hangs on the trunk.
+priv fn many(necks: u64) -> model.Model {
+    let bones: Vec<model.Bone> = []
+    let bone: Vec<(str, Option<u64>, math.Vec3)> = [("Body", .None, v(0.0, 1.0, 0.0))]
+    let (points, order, count): (Vec<u8>, Vec<u8>, u64) = ([], [], 0)
+    count += tube(mut points, mut order, [(v(0.0, 1.0, -0.8 + i.to_f32() * 0.1), 0u8) for i in 0u64..17], 0.35)
+    for n in 0..necks {
+        let x = (n.to_f32() - (necks - 1).to_f32() * 0.5) * 0.4
+        let way: Vec<(math.Vec3, u8)> = []
+        for k in 0u64..4 {
+            let b = bone.len()
+            bone.push((if k == 3 { "Head$n" } else { "Neck${n}_$k" }, .Some(if k == 0 { 0 } else { b - 1 }), v(x, 1.2 + k.to_f32() * 0.4, 0.9)))
+            for i in 0u64..5 { way.push((v(x, 1.2 + k.to_f32() * 0.4 + i.to_f32() * 0.08, 0.9), b.to_u8())) }
+        }
+        count += tube(mut points, mut order, way, 0.09)
+    }
+    for (name, up, at) in bone {
+        let from = if up is .Some(u) { bone[u].2 } else { math.Vec3.ZERO }
+        bones.push(model.Bone { name: name.clone(), up, rest: model.Stand { turn: math.Quat.IDENTITY, at: at.sub(from) }, undo: math.Mat4.from_translation(at.neg()) })
+    }
+    let (club, club_order): (Vec<u8>, Vec<u8>) = ([], [])
+    let club_count = tube(mut club, mut club_order, [(v(0.8, i.to_f32() * 0.1, 0.0), 0u8) for i in 0u64..10], 0.05)
+    let skin = model.Material { name: "body", colour: [1.0, 1.0, 1.0, 1.0], rough: 1.0, metal: 0.0, picture: .None, painted: [], normal: .None, bumps: 1.0, surface: .None, shuts: false, glow: [0.0, 0.0, 0.0], glow_picture: .None, skin: 0.0, thin: 0.0, thin_colour: [1.0, 1.0, 1.0], cut: 0.0 }
+    let (low, high) = (math.Vec3.splat(-3.0), math.Vec3.splat(3.0))
+    model.Model { bones: move bones, parts: [
+        model.Part { name: "Skin", points: move points, order: move order, count, material: 0, bends: true, on: .None, lies: math.Mat4.IDENTITY, low, high },
+        model.Part { name: "Club", points: move club, order: move club_order, count: club_count, material: 0, bends: false, on: .Some(0), lies: math.Mat4.IDENTITY, low, high },
+    ], materials: [move skin], pictures: [], moves: [] }
+}
+test "however many heads it has, each lies there whole, every cut is closed and what it held stays one thing" {
+    for necks in [1u64, 5] {
+        let (file, said, wrong) = exploded(many(necks), 100.0, false, 20000, 64)?
+        if !wrong.is_empty() { fail model.Bad { why: "$said ${wrong[0]}" } }
+        let long = std.bytes.load_u32_le(file, 12).to_u64()
+        let j = std.json.Value.parse_bytes(file[20..20 + long])?
+        let .Some(scenes) = j.get_view("scenes") else { fail model.Bad { why: "no scenes" } }
+        let .Some(scene) = scenes.at_view(0) else { fail model.Bad { why: "no scene" } }
+        let .Some(extras) = scene.get_view("extras") else { fail model.Bad { why: "no extras" } }
+        let .Some(all) = extras.get_view("pieces") else { fail model.Bad { why: "no pieces" } }
+        let (heads, held, kilos) = (0u64, 0u64, 0.0f64)
+        for i in 0..all.len() { if all.at_view(i) is .Some(p) {
+            if p.get_view("head") is .Some(x) { if x.as_bool() ?? false { heads += 1 } }
+            if p.get_view("held") is .Some(x) { if x.as_bool() ?? false { held += 1 } }
+            if p.get_view("kilos") is .Some(x) { kilos += x.as_f64() ?? 0.0 }
+        } }
+        assert(heads == necks)
+        assert(held == 1)
+        assert((kilos - 100.0).abs() < 1.0)
+        // the necks break too: more pieces than heads, trunk and club
+        assert(all.len() > necks * 2 + 2)
+        // and a game can read it, with the bones it had
+        let again = model.read(file)?
+        assert(again.bones.len() == 1 + necks * 4)
+    }
+}
+test "a check that sees a head missing says so" {
+    let m = many(3)
+    let (stand, skin): (Vec<math.Mat4>, Vec<math.Mat4>) = ([], [])
+    let now = [b.rest for b in m.bones]
+    m.stand(now, mut stand, mut skin)
+    let s = soup(m, stand)
+    let p = plan(m, s)
+    let had = 0.0f32
+    for t in s.tris { had += s.area(t) }
+    let pieces = s.cuts(m, p, false)
+    assert(wrongs(p, pieces, s, had).is_empty())
+    let k = 0u64
+    while !pieces[k].head { k += 1 }
+    let _ = pieces.remove(k)?
+    assert(!wrongs(p, pieces, s, had).is_empty())
+    // and skin that went missing
+    assert(!wrongs(p, pieces, s, had * 2.0).is_empty())
+}
+test "the same creature is always cut the same way" {
+    let (a, _, _) = exploded(many(2), 0.0, true, 20000, 64)?
+    let (b, _, _) = exploded(many(2), 0.0, true, 20000, 64)?
+    assert(a == b)
+}
+test "a piece in two halves with air between them is noticed, and mended" {
+    let m = many(1)
+    let (stand, skin): (Vec<math.Mat4>, Vec<math.Mat4>) = ([], [])
+    let now = [b.rest for b in m.bones]
+    m.stand(now, mut stand, mut skin)
+    let s = soup(m, stand)
+    // the bottom and the top of the neck, which stands in front of all else, are one piece, its middle another
+    let dots = s.dots.clone()
+    s.part(2, { t => dots[t.a.to_u64()].at.z > 0.805 }, { _ => .None }, { d, g => let y = (dots[d].at.y - 2.0).abs(); if g == 1 { 0.25 - y } else { y - 0.25 } }, { g => g.to_u32() + 1 })
+    let neck = s.shells.len()
+    for t in s.tris { if t.piece == 2 { neck = t.shell.to_u64() } }
+    for i in 0..s.tris.len() { if s.tris[i].shell.to_u64() != neck { s.tris[i].piece = 0 } else if s.tris[i].piece == 0 { s.tris[i].piece = 1 } }
+    assert(s.flaps(1) > 0.15)
+    s.crumbs(3, 0.1)
+    assert(s.flaps(1) < 0.001)
+    assert(s.flaps(2) < 0.001)
+}
+/// Another shape on a bone of its own that hangs on the trunk: these tubes.
+priv fn worn(mut m: model.Model, name: str, tubes: Vec<(math.Vec3, math.Vec3)>, thick: f32) {
+    let bone = m.bones.len().to_u8()
+    m.bones.push(model.Bone { name: name.clone(), up: .Some(0), rest: model.Stand { turn: math.Quat.IDENTITY, at: math.Vec3.ZERO }, undo: math.Mat4.from_translation(v(0.0, -1.0, 0.0)) })
+    let (points, order, count): (Vec<u8>, Vec<u8>, u64) = ([], [], 0)
+    for (from, to) in tubes { count += tube(mut points, mut order, [(from.lerp(to, if i == 0 { 0.0 } else if i == 9 { 1.0 } else { (i - 1).to_f32() / 7.0 }), bone) for i in 0u64..10], thick) }
+    m.parts.push(model.Part { name: name.clone(), points: move points, order: move order, count, material: 0, bends: true, on: .None, lies: math.Mat4.IDENTITY, low: math.Vec3.splat(-3.0), high: math.Vec3.splat(3.0) })
+}
+/// Cut, with nothing wrong, and the soup it was cut in.
+priv fn sound(m: model.Model) -> Soup fails { model.Bad } {
+    let (stand, skin): (Vec<math.Mat4>, Vec<math.Mat4>) = ([], [])
+    let now = [b.rest for b in m.bones]
+    m.stand(now, mut stand, mut skin)
+    let s = soup(m, stand)
+    let p = plan(m, s)
+    let had = 0.0f32
+    for t in s.tris { had += s.area(t) }
+    let pieces = s.cuts(m, p, false)
+    let wrong = wrongs(p, pieces, s, had)
+    if !wrong.is_empty() { fail model.Bad { why: wrong[0].clone() } }
+    s
+}
+test "small rings on a bone without other skin stay on what they touch" {
+    // one on each side of the trunk, far apart, as the sockets of a second pair of arms are
+    let m = many(1)
+    worn(mut m, "Ring", [(v(-0.44, 1.0, 0.0), v(-0.34, 1.0, 0.0)), (v(0.34, 1.0, 0.0), v(0.44, 1.0, 0.0))], 0.05)
+    let s = sound(m)?
+    let seen = 0u64
+    for t in s.tris { if t.part == 2 {
+        let more = false
+        for x in s.tris { if x.piece == t.piece && x.part == 0 { more = true; break } }
+        assert(more)
+        seen += 1
+    } }
+    assert(seen > 100)
+}
+test "a limb that sticks out on both sides of something leaves no end in the air" {
+    // a collar round the lowest part of the neck: below it a stump of neck is left that nothing holds
+    let m = many(1)
+    worn(mut m, "Collar", [(v(0.0, 1.27, 0.9), v(0.0, 1.35, 0.9))], 0.24)
+    let _ = sound(m)?
+}
+test "a horn that bends back over the neck stays whole on its head" {
+    let m = many(1)
+    // out of the head, up and back: its root on the head's bone, the rest on the neck's
+    let (horn, order): (Vec<u8>, Vec<u8>) = ([], [])
+    let count = tube(mut horn, mut order, [(v(0.05 + i.to_f32() * 0.05, 2.55 - i.to_f32() * 0.02, 0.9), if i < 8 { 4u8 } else { 2u8 }) for i in 0u64..14], 0.03)
+    let (low, high) = (math.Vec3.splat(-3.0), math.Vec3.splat(3.0))
+    m.parts.push(model.Part { name: "Horn", points: move horn, order: move order, count, material: 0, bends: true, on: .None, lies: math.Mat4.IDENTITY, low, high })
+    let (stand, skin): (Vec<math.Mat4>, Vec<math.Mat4>) = ([], [])
+    let now = [b.rest for b in m.bones]
+    m.stand(now, mut stand, mut skin)
+    let s = soup(m, stand)
+    let p = plan(m, s)
+    let pieces = s.cuts(m, p, false)
+    let seen = 0u64
+    for t in s.tris { if t.part == 2 && s.mid(t).x > 0.12 { seen += 1; assert(pieces[t.piece.to_u64()].head) } }
+    assert(seen > 100)
+}
+test "a body of one skin with a large head on it isn't taken for its horns" {
+    let m = many(1)
+    // one tube from end to end, most of it on the head's bone
+    let (points, order): (Vec<u8>, Vec<u8>) = ([], [])
+    let count = tube(mut points, mut order, [(v(0.0, 1.0 + i.to_f32() * 0.1, 0.0), if i < 5 { 0u8 } else if i < 10 { 2u8 } else { 4u8 }) for i in 0u64..18], 0.2)
+    m.parts[0] = model.Part { name: "Skin", points: move points, order: move order, count, material: 0, bends: true, on: .None, lies: math.Mat4.IDENTITY, low: math.Vec3.splat(-3.0), high: math.Vec3.splat(3.0) }
+    let (_, _, wrong) = exploded(m, 0.0, false, 20000, 64)?
+    assert(wrong.is_empty())
+}
+test "a wolf's ears hang on its neck and come off with its head" {
+    provide { std.sys.Host } {
+        let m = model.read(std.sys.Fs.read("library/parts/animals/wolf/wolf.glb")?)?
+        let (stand, skin): (Vec<math.Mat4>, Vec<math.Mat4>) = ([], [])
+        let now = [b.rest for b in m.bones]
+        m.stand(now, mut stand, mut skin)
+        let p = plan(m, soup(m, stand))
+        let head = p.of[m.bone("Head") ?? 0]
+        assert(p.groups[head].head)
+        for b in 0..m.bones.len() { if m.bones[b].name.starts_with("Ear") { assert(p.of[b] == head) } }
+    }
+}

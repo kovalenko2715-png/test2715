@@ -1,0 +1,111 @@
+/// Orthographic landmarks, independent of the target skeleton. A negative
+/// image X flags an inferred point. It supplies a prior, never a measurement.
+namespace spin
+
+@derive(std.Json)
+pub struct MarkedPose { pub seconds: f32, pub pins: Vec<Vec<f32>> }
+@derive(std.Json)
+pub struct Pairs {
+    pub width: u64, pub height: u64, pub px_m: f32, pub front_floor: f32, pub side_floor: f32
+    pub nose_left: bool, pub labels: Vec<str>, pub frames: Vec<MarkedPose>
+}
+
+pub fn Pairs.valid(s: Pairs) -> bool {
+    if s.width==0 || s.height==0 || s.frames.len()<2 || s.labels.is_empty() || !std.f32.is_finite(s.px_m) || s.px_m<=0.0 { return false }
+    if !(s.side_floor>0.0 && s.side_floor<s.front_floor && s.front_floor<=s.height.to_f32()) { return false }
+    let last = -1.0f32
+    for f in s.frames {
+        if !std.f32.is_finite(f.seconds) || f.seconds<0.0 || f.seconds<=last || f.pins.len()!=s.labels.len() { return false }
+        last = f.seconds
+        for p in f.pins {
+            if p.len()!=4 { return false }
+            for k in [0u64,2] {
+                if !(p[k].abs()<s.width.to_f32() && p[k+1]>=0.0 && p[k+1]<s.height.to_f32()) { return false }
+            }
+        }
+    }
+    s.frames[0].seconds==0.0
+}
+
+/// Snap reviewed seeds to the white pivot centres. Leave clicks without
+/// a white dot and all inferred points alone. Never swap sides by proximity.
+pub fn Pairs.refine(mut s: Pairs, pic: image.Image) -> u64 fails { model.Bad } {
+    if !s.valid() || pic.w.to_u64()!=s.width || pic.h.to_u64()!=s.height { fail model.Bad { why:"Check paired pose size, calibration, marks and time order" } }
+    let found = 0u64
+    for f in mut s.frames {
+        for p in mut f.pins {
+            for k in [0u64,2] {
+                if p[k]<0.0 { continue }
+                let sum = math.Vec2.ZERO
+                let n = 0.0f32
+                for y in (p[k+1]-5.0).max(0.0).to_u64()..(p[k+1]+6.0).min(s.height.to_f32()).to_u64() {
+                    for x in (p[k]-5.0).max(0.0).to_u64()..(p[k]+6.0).min(s.width.to_f32()).to_u64() {
+                        let j = (y*s.width+x)*4
+                        if pic.pixels[j]>207 && pic.pixels[j+1]>207 && pic.pixels[j+2]>207 {
+                            sum = sum.add(math.Vec2.new(x.to_f32(),y.to_f32()))
+                            n += 1.0
+                        }
+                    }
+                }
+                if n>=5.0 { p[k]=sum.x/n; p[k+1]=sum.y/n; found+=1 }
+            }
+        }
+    }
+    found
+}
+
+/// Use column centres, never per-frame bounding boxes. The latter would
+/// erase root motion. Use the observed height if one view is only a guess.
+pub fn Pairs.camera(s: Pairs, key: u64, side: bool) -> Cam {
+    let cx = (key.to_f32()+0.5)*s.width.to_f32()/s.frames.len().to_f32()
+    Cam { cx,cy:if side { s.side_floor } else { s.front_floor },s:s.px_m,
+        yaw:if !side { 0.0 } else if s.nose_left { 90.0*DEGREE } else { -90.0*DEGREE } }
+}
+
+pub fn Pairs.target(s: Pairs, key: u64, mark: u64) -> math.Vec3 {
+    let p: view Vec<f32> = s.frames[key].pins[mark]
+    let front = s.camera(key,false).back(p[0].abs(),p[1],0.0)
+    let side = s.camera(key,true).back(p[2].abs(),p[3],0.0)
+    let y = if p[0]<0.0 && p[2]>=0.0 { side.y } else if p[2]<0.0 && p[0]>=0.0 { front.y } else { (front.y+side.y)*0.5 }
+    math.Vec3.new(front.x,y,side.z)
+}
+
+/// Overlay the exported joint chains and score only observed marks.
+pub fn Pairs.overlay(s: Pairs, mut b: Board, key: u64, joints: Vec<math.Vec3>, parents: [u64], side: bool) -> (f32,f32,u64) {
+    let c = s.camera(key,side)
+    let k = if side { 2u64 } else { 0u64 }
+    let total = 0.0f32
+    let count = 0u64
+    let peak = 0.0f32
+    let joint = 0u64
+    for i in 0..joints.len() {
+        let p: view Vec<f32> = s.frames[key].pins[i]
+        let q = c.see(joints[i])
+        let end = c.see(joints[parents[i]])
+        b.stroke(q,end,1.3,math.Vec3.new(1.0,0.22,0.51))
+        if p[k]>=0.0 {
+            let point = math.Vec3.new(p[k],p[k+1],q.z)
+            let error = q.distance(point)
+            total += error
+            if error>peak { peak=error; joint=i }
+            count+=1
+            b.stroke(q,point,0.55,math.Vec3.new(1.0,0.87,0.62))
+        }
+    }
+    for q in joints { b.stroke(c.see(q),c.see(q),2.4,math.Vec3.new(1.0,0.91,0.97)) }
+    (total/count.to_f32().max(1.0),peak,joint)
+}
+
+pub fn Board.stroke(mut b: Board, a: math.Vec3, to: math.Vec3, r: f32, colour: math.Vec3) {
+    let n = ((a.x-to.x).abs()+(a.y-to.y).abs()).to_u64()+1
+    for j in 0..=n {
+        let p = a.lerp(to,j.to_f32()/n.to_f32())
+        for y in (p.y-r).max(0.0).to_u64()..(p.y+r+1.0).min(b.h.to_f32()).max(0.0).to_u64() {
+            for x in (p.x-r).max(0.0).to_u64()..(p.x+r+1.0).min(b.w.to_f32()).max(0.0).to_u64() {
+                let u = x.to_f32()-p.x
+                let v = y.to_f32()-p.y
+                if u*u+v*v<=r*r { b.put(x,y,colour.x,colour.y,colour.z) }
+            }
+        }
+    }
+}

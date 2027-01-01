@@ -1,0 +1,442 @@
+/// A model as the engine holds it, read from a .glb file: points, bones, moves and paint.
+namespace model
+
+/// Why a file could not be used, in words that say what to mend.
+@derive(Show)
+pub struct Bad { pub why: str }
+
+/// Every point has the same 56 bytes, whatever the model:
+/// 0 where (3 f32), 12 which way it faces (3 f32), 24 place on the picture (2 f32), 32 bones (4 u8), 36 their shares (4 u8), 40 where it was when painted (3 f32), 52 kind (4 u8).
+/// If the last byte of kind is 1, there is a colour at 40 instead: the file's COLOR_0.
+pub const POINT: u64 = 56
+
+@derive(Copy, Eq)
+pub struct Stand { pub turn: math.Quat = math.Quat.IDENTITY, pub at: math.Vec3 = math.Vec3.ZERO }
+
+pub struct Bone { pub name: str, pub up: Option<u64>, pub rest: Stand, pub undo: math.Mat4 }
+
+/// A run of points and triangles in one material. bones: does it bend with the skeleton? hangs: the bone it is fixed to, and how.
+pub struct Part {
+    pub name: str
+    pub points: Vec<u8>
+    pub order: Vec<u8>
+    pub count: u64
+    pub material: u64
+    pub bends: bool
+    pub on: Option<u64>
+    pub lies: math.Mat4
+    pub low: math.Vec3
+    pub high: math.Vec3
+    /// The hair of each point, from its root to its tip as it lies, in metres; no length, no hair. Empty: a bare part. In the file: _COAT.
+    pub coat: Vec<math.Vec3> = []
+    /// For what is worn loose: how much each point is held to the body, 1 sewn on, 0 free. In the file: _HOLD.
+    pub hold: Vec<f32> = []
+}
+
+/// normal: fine bumps, `bumps` how strong. surface: green is rough, blue metal, as glTF has it; if `shuts`, red says how closed in a spot is. glow, and its picture: light of its own.
+/// skin: 0 to 1, how much light goes into it and comes out beside; `skin_colour`: how far each colour gets, 1 the farthest. In the file both stand in the material's extras.
+/// skin_picture: where on the sheet that is so, red, and how thin the body is there, green: 1 in an ear, 0 where no light gets through. In the extras as `skin_map`.
+/// clear: 0 to 1, a glass ball one looks into, 1 the clearest. There `thin` says how full it is of water and `thin_colour` what colour that has. Its part is a ball of size 1 round
+/// the middle, brought to its size and place by `lies`. In the extras as well.
+/// thin: 0 to 1, how much light comes through from behind, as in a wing or a leaf; `thin_colour` tints it. In the extras as well.
+/// cut: where the picture's alpha is below this, there is nothing: holes, torn edges. 0: whole.
+/// painted: how a sheet of drawings is laid on (see look.wgsl), as numbers in fours; empty for an ordinary picture.
+pub struct Material { pub name: str, pub colour: [f32; 4], pub rough: f32, pub metal: f32, pub picture: Option<u64>, pub painted: Vec<f32>, pub normal: Option<u64>, pub bumps: f32, pub surface: Option<u64>, pub shuts: bool, pub glow: [f32; 3], pub glow_picture: Option<u64>, pub skin: f32, pub skin_colour: [f32; 3] = [1.0, 0.4, 0.24], pub thin: f32, pub thin_colour: [f32; 3], pub cut: f32, pub clear: f32 = 0.0, pub skin_picture: Option<u64> = .None }
+
+/// One bone through one move: turns or places, one after the other.
+pub struct Track { pub bone: u64, pub turns: Vec<math.Quat>, pub places: Vec<math.Vec3>, pub times: Vec<f32> }
+/// path: how far the whole body goes meanwhile, in metres from where it began, at these seconds: the move itself stays on the spot. Empty if nobody said.
+/// hits: when its blows land, in seconds. Empty if nobody said.
+pub struct Move { pub name: str, pub seconds: f32, pub loops: bool, pub hit: f32, pub tracks: Vec<Track>, pub path: Vec<(f32, math.Vec3)> = [], pub hits: Vec<f32> = [] }
+
+/// attack: what it can strike with, for a brain that makes it fight: attack.blood. Whoever has none simply has none.
+/// worn: clothes and long hair that move by themselves (engine/physics/cloth). Kept apart from `parts`, so that whoever measures or weighs a body, or lays it on
+/// the ground, finds only the body. In the file they are parts like the others, told by their names: cloth-, lining- and hair-.
+pub struct Model { pub bones: Vec<Bone>, pub parts: Vec<Part>, pub materials: Vec<Material>, pub pictures: Vec<Vec<u8>>, pub moves: Vec<Move>, pub worn: Vec<Part> = [], pub attack: Option<Attack> = .None }
+pub fn loose(name: str) -> bool { name.starts_with("cloth-") || name.starts_with("lining-") || name.starts_with("hair-") }
+
+pub fn Model.bone(m: Model, name: str) -> Option<u64> { m.bones.find_index { b => b.name == name } }
+pub fn Model.move_named(m: Model, name: str) -> Option<u64> { m.moves.find_index { b => b.name == name } }
+
+priv fn num(v: std.json.Value, key: str, or: f64) -> f32 {
+    match v.get_view(key) {
+        .Some(x) => (x.as_f64() ?? or).to_f32(),
+        .None => or.to_f32(),
+    }
+}
+priv fn whole(v: std.json.Value, key: str) -> Option<u64> {
+    match v.get_view(key) {
+        .Some(x) => x.as_u64(),
+        .None => .None,
+    }
+}
+priv fn text(v: std.json.Value, key: str) -> str {
+    match v.get_view(key) {
+        .Some(x) => x.as_str() ?? "",
+        .None => "",
+    }
+}
+priv fn numbers(v: std.json.Value, key: str) -> Vec<f32> {
+    let out: Vec<f32> = []
+    if v.get_view(key) is .Some(list) {
+        for i in 0..list.len() {
+            if list.at_view(i) is .Some(x) { out.push((x.as_f64() ?? 0.0).to_f32()) }
+        }
+    }
+    out
+}
+priv fn count_of(v: std.json.Value, key: str) -> u64 {
+    match v.get_view(key) {
+        .Some(x) => x.len(),
+        .None => 0,
+    }
+}
+priv fn item(v: std.json.Value, key: str, i: u64) -> view std.json.Value from { v } fails { Bad } {
+    if v.get_view(key) is .Some(list) {
+        if list.at_view(i) is .Some(x) { return x }
+    }
+    fail Bad { why: "the file names $key number $i, which isn't there" }
+}
+
+/// The bones' shares, told as fractions: in bytes that add up to 255, the largest taking what rounding leaves.
+priv fn shares(mut points: Vec<u8>, bin: [u8], q: Run) {
+    for i in 0..q.count {
+        let v: Vec<f32> = [f32_at(bin, q.from + i * q.step + k * 4).max(0.0) for k in 0u64..4]
+        let all = v[0] + v[1] + v[2] + v[3]
+        if all <= 0.0 { continue }
+        let most = 0u64
+        let left = 255u64
+        for k in 0u64..4 {
+            let b = (v[k] / all * 255.0).to_u64()
+            points[i * POINT + 36 + k] = b.to_u8()
+            left -= b
+            if v[k] > v[most] { most = k }
+        }
+        points[i * POINT + 36 + most] = (points[i * POINT + 36 + most].to_u64() + left).to_u8()
+    }
+}
+/// Bone numbers written in two bytes each, for a skeleton small enough for one.
+priv fn narrow(mut points: Vec<u8>, bin: [u8], q: Run) fails { Bad } {
+    for i in 0..q.count {
+        for k in 0u64..4 {
+            let a = q.from + i * q.step + k * 2
+            if bin[a + 1] != 0 { fail Bad { why: "a point hangs on a bone past number 255" } }
+            points[i * POINT + 32 + k] = bin[a]
+        }
+    }
+}
+/// Where a list of numbers lies in the file.
+@derive(Copy)
+priv struct Run { from: u64, step: u64, count: u64, kind: u64, per: u64 }
+
+priv fn run_of(j: std.json.Value, i: u64, size: u64) -> Run fails { Bad } {
+    let a: view std.json.Value = item(j, "accessors", i)?
+    let b: view std.json.Value = item(j, "bufferViews", whole(a, "bufferView") ?? 0)?
+    let kind = whole(a, "componentType") ?? 0
+    let sort = text(a, "type")
+    let per = if sort == "SCALAR" { 1u64 } else if sort == "VEC2" { 2 } else if sort == "VEC3" { 3 } else if sort == "VEC4" { 4 } else if sort == "MAT4" { 16 } else { 0 }
+    let wide = if kind == 5121 { 1u64 } else if kind == 5123 { 2 } else if kind == 5125 || kind == 5126 { 4 } else { 0 }
+    if per == 0 || wide == 0 { fail Bad { why: "list $i holds $sort of kind $kind, which this reader doesn't know" } }
+    let count = whole(a, "count") ?? 0
+    let from = (whole(b, "byteOffset") ?? 0) + (whole(a, "byteOffset") ?? 0)
+    let step = whole(b, "byteStride") ?? per * wide
+    if count == 0 || from + (count - 1) * step + per * wide > size { fail Bad { why: "list $i runs past the end of the file" } }
+    Run { from, step, count, kind, per }
+}
+
+priv fn f32_at(bin: [u8], at: u64) -> f32 { std.f32.from_bits(std.bytes.load_u32_le(bin, at)) }
+
+/// Copies one kind of number into its place in every point. wide: bytes for each point.
+priv fn lay(mut points: Vec<u8>, bin: [u8], r: Run, to: u64, wide: u64) {
+    for i in 0..r.count {
+        let a = r.from + i * r.step
+        let b = i * POINT + to
+        for k in 0..wide / 4 { points.put_u32_le(b + k * 4, std.bytes.load_u32_le(bin, a + k * 4)) }
+    }
+}
+
+priv fn stand_of(n: std.json.Value) -> (Stand, math.Mat4) {
+    let m = numbers(n, "matrix")
+    if m.len() == 16 { return (Stand {}, mat(m, 0)) }
+    let t = numbers(n, "translation")
+    let q = numbers(n, "rotation")
+    let s = Stand {
+        at: if t.len() == 3 { math.Vec3.new(t[0], t[1], t[2]) } else { math.Vec3.ZERO },
+        turn: if q.len() == 4 { math.Quat.from_xyzw(q[0], q[1], q[2], q[3]) } else { math.Quat.IDENTITY },
+    }
+    (s, math.Mat4.from_rotation_translation(s.turn, s.at))
+}
+priv fn mat(m: Vec<f32>, at: u64) -> math.Mat4 {
+    math.Mat4.from_cols(four(m, at), four(m, at + 4), four(m, at + 8), four(m, at + 12))
+}
+priv fn four(m: Vec<f32>, at: u64) -> math.Vec4 { math.Vec4 { x: m[at], y: m[at + 1], z: m[at + 2], w: m[at + 3] } }
+
+pub fn read(file: [u8]) -> Model fails { Bad } {
+    if file.len() < 28 || std.bytes.load_u32_le(file, 0) != 0x46546c67 { fail Bad { why: "this isn't a .glb file" } }
+    let long = std.bytes.load_u32_le(file, 12).to_u64()
+    if 28 + long > file.len() { fail Bad { why: "the file is cut short" } }
+    let j = std.json.Value.parse_bytes(file[20..20 + long]) catch { _ => fail Bad { why: "the text in the file isn't readable JSON" } }
+    let size = std.bytes.load_u32_le(file, 20 + long).to_u64()
+    if 28 + long + size > file.len() { fail Bad { why: "the file is cut short" } }
+    let bin = file[28 + long..28 + long + size]
+
+    // which node hangs from which
+    let nodes = count_of(j, "nodes")
+    let ups: Vec<Option<u64>> = [Option<u64>.None for _ in 0..nodes]
+    for i in 0..nodes {
+        let n: view std.json.Value = item(j, "nodes", i)?
+        for k in numbers(n, "children") { ups[k.to_u64()] = .Some(i) }
+    }
+    // the skeleton: bones in the order the points speak of them
+    let bones: Vec<Bone> = []
+    let bone_of: Vec<Option<u64>> = [Option<u64>.None for _ in 0..nodes]
+    if count_of(j, "skins") > 0 {
+        let skin: view std.json.Value = item(j, "skins", 0)?
+        let joints = numbers(skin, "joints")
+        for i in 0..joints.len() { bone_of[joints[i].to_u64()] = .Some(i) }
+        let undo = run_of(j, whole(skin, "inverseBindMatrices") ?? 0, size)?
+        for i in 0..joints.len() {
+            let id = joints[i].to_u64()
+            let n: view std.json.Value = item(j, "nodes", id)?
+            let up = match ups[id] {
+                .Some(u) => bone_of[u],
+                .None => Option<u64>.None,
+            }
+            if up is .Some(u) && u >= i { fail Bad { why: "bone ${text(n, "name")} comes before the bone it hangs from" } }
+            let (rest, _) = stand_of(n)
+            let m = [f32_at(bin, undo.from + i * undo.step + k * 4) for k in 0u64..16]
+            bones.push(Bone { name: text(n, "name"), up, rest, undo: mat(m, 0) })
+        }
+    }
+
+    let stuff = materials_of(j)?
+    let parts: Vec<Part> = []
+    let worn: Vec<Part> = []
+    for i in 0..nodes {
+        let n: view std.json.Value = item(j, "nodes", i)?
+        if whole(n, "mesh") is .Some(which) {
+            let mesh: view std.json.Value = item(j, "meshes", which)?
+            let on = match ups[i] {
+                .Some(u) => bone_of[u],
+                .None => Option<u64>.None,
+            }
+            let (_, lies) = stand_of(n)
+            for p in 0..count_of(mesh, "primitives") {
+                let one: view std.json.Value = item(mesh, "primitives", p)?
+                let .Some(at) = one.get_view("attributes") else { fail Bad { why: "a mesh has no points" } }
+                let .Some(pos) = whole(at, "POSITION") else { fail Bad { why: "a mesh has no points" } }
+                let r = run_of(j, pos, size)?
+                let points: Vec<u8> = Vec.with_capacity(r.count * POINT)
+                points.resize_u8(r.count * POINT, 0)
+                lay(mut points, bin, r, 0, 12)
+                for (key, to, wide) in [("NORMAL", 12u64, 12u64), ("TEXCOORD_0", 24u64, 8u64), ("JOINTS_0", 32u64, 4u64), ("WEIGHTS_0", 36u64, 4u64), ("_ART", 40u64, 12u64), ("_KIND", 52u64, 4u64)] {
+                    if whole(at, key) is .Some(a) {
+                        let q = run_of(j, a, size)?
+                        if q.count != r.count { fail Bad { why: "$key has ${q.count} entries for ${r.count} points" } }
+                        if key == "WEIGHTS_0" && q.kind == 5126 && q.per == 4 {
+                            shares(mut points, bin, q)
+                            continue
+                        }
+                        if key == "JOINTS_0" && q.kind == 5123 && q.per == 4 {
+                            narrow(mut points, bin, q)?
+                            continue
+                        }
+                        if (wide == 4) != (q.kind == 5121) { fail Bad { why: "$key must be ${if wide == 4 { "bytes" } else { "32-bit numbers" }}" } }
+                        lay(mut points, bin, q, to, wide)
+                    }
+                }
+                // _ART only means something to a sheet of drawings: another part of the same model may carry it and still be coloured point by point
+                let own = whole(one, "material") ?? 0
+                let drawn = own < stuff.len() && stuff[own].painted.len() > 0 && whole(at, "_ART") is .Some(_)
+                if whole(at, "COLOR_0") is .Some(a) && !drawn {
+                    let q = run_of(j, a, size)?
+                    if q.count != r.count || q.per < 3 { fail Bad { why: "COLOR_0 needs three or four numbers for each of the ${r.count} points" } }
+                    for i in 0..r.count {
+                        for k in 0u64..3 {
+                            let from = q.from + i * q.step
+                            let v = if q.kind == 5126 { f32_at(bin, from + k * 4) } else if q.kind == 5123 { std.bytes.load_u16_le(bin, from + k * 2).to_f32() / 65535.0 } else { bin[from + k].to_f32() / 255.0 }
+                            points.put_u32_le(i * POINT + 40 + k * 4, v.to_bits())
+                        }
+                        points[i * POINT + 55] = 1
+                    }
+                }
+                let coat: Vec<math.Vec3> = []
+                if whole(at, "_COAT") is .Some(a) {
+                    let q = run_of(j, a, size)?
+                    if q.count != r.count || q.per != 3 || q.kind != 5126 { fail Bad { why: "_COAT needs three numbers for each of the ${r.count} points" } }
+                    for i in 0..q.count { coat.push(math.Vec3.new(f32_at(bin, q.from + i * q.step), f32_at(bin, q.from + i * q.step + 4), f32_at(bin, q.from + i * q.step + 8))) }
+                }
+                let hold: Vec<f32> = []
+                if whole(at, "_HOLD") is .Some(a) {
+                    let q = run_of(j, a, size)?
+                    if q.count != r.count || q.per != 1 || q.kind != 5126 { fail Bad { why: "_HOLD needs one number for each of the ${r.count} points" } }
+                    for i in 0..q.count { hold.push(f32_at(bin, q.from + i * q.step)) }
+                }
+                let low = math.Vec3.splat(1.0e30)
+                let high = math.Vec3.splat(-1.0e30)
+                for k in 0..r.count {
+                    let v = math.Vec3.new(f32_at(points, k * POINT), f32_at(points, k * POINT + 4), f32_at(points, k * POINT + 8))
+                    low = low.min(v)
+                    high = high.max(v)
+                }
+                let order: Vec<u8> = []
+                let count = r.count
+                if whole(one, "indices") is .Some(a) {
+                    let q = run_of(j, a, size)?
+                    count = q.count
+                    for k in 0..q.count {
+                        let from = q.from + k * q.step
+                        let v = if q.kind == 5125 { std.bytes.load_u32_le(bin, from) } else if q.kind == 5123 { std.bytes.load_u16_le(bin, from).to_u32() } else { bin[from].to_u32() }
+                        if v.to_u64() >= r.count { fail Bad { why: "a triangle names point $v of ${r.count}" } }
+                        order.push_u32_le(v)
+                    }
+                } else {
+                    for k in 0..r.count { order.push_u32_le(k.to_u32()) }
+                }
+                let part = Part { name: text(mesh, "name"), points: move points, order: move order, count, material: whole(one, "material") ?? 0, bends: whole(n, "skin") is .Some(_), on, lies, low, high, coat: move coat, hold: move hold }
+                if loose(part.name) && part.bends { worn.push(move part) } else { parts.push(move part) }
+            }
+        }
+    }
+    Model { bones: move bones, parts: move parts, materials: move stuff, pictures: pictures_of(j, bin)?, moves: moves_of(j, bin, bone_of)?, worn: move worn, attack: strikes(j)? }
+}
+
+priv fn materials_of(j: std.json.Value) -> Vec<Material> fails { Bad } {
+    let out: Vec<Material> = []
+    for i in 0..count_of(j, "materials") {
+        let m: view std.json.Value = item(j, "materials", i)?
+        let colour: [f32; 4] = [1.0, 1.0, 1.0, 1.0]
+        let rough: f32 = 0.9
+        let metal: f32 = 0.0
+        let picture: Option<u64> = .None
+        let surface: Option<u64> = .None
+        if m.get_view("pbrMetallicRoughness") is .Some(p) {
+            let c = numbers(p, "baseColorFactor")
+            if c.len() == 4 { colour = [c[0], c[1], c[2], c[3]] }
+            rough = num(p, "roughnessFactor", 1.0)
+            metal = num(p, "metallicFactor", 1.0)
+            picture = picture_of(j, p, "baseColorTexture")?
+            surface = picture_of(j, p, "metallicRoughnessTexture")?
+        }
+        let normal = picture_of(j, m, "normalTexture")?
+        let bumps: f32 = 1.0
+        if m.get_view("normalTexture") is .Some(t) { bumps = num(t, "scale", 1.0) }
+        let shut = picture_of(j, m, "occlusionTexture")?
+        let shuts = shut is .Some(_) && shut == surface
+        let glow: [f32; 3] = [0.0, 0.0, 0.0]
+        let g = numbers(m, "emissiveFactor")
+        if g.len() == 3 { glow = [g[0], g[1], g[2]] }
+        let skin: f32 = 0.0
+        let skin_colour: [f32; 3] = [1.0, 0.4, 0.24]
+        let thin: f32 = 0.0
+        let thin_colour: [f32; 3] = [1.0, 1.0, 1.0]
+        let clear: f32 = 0.0
+        let skin_picture: Option<u64> = .None
+        let cut: f32 = 0.0
+        if text(m, "alphaMode") == "MASK" { cut = num(m, "alphaCutoff", 0.5) }
+        let painted: Vec<f32> = []
+        if m.get_view("extras") is .Some(e) {
+            if e.get_view("painted") is .Some(s) { painted = sheet_of(s)? }
+            skin = num(e, "skin", 0.0)
+            let inside = numbers(e, "skin_colour")
+            if inside.len() == 3 { skin_colour = [inside[0], inside[1], inside[2]] }
+            skin_picture = picture_of(j, e, "skin_map")?
+            thin = num(e, "thin", 0.0)
+            clear = num(e, "clear", 0.0)
+            let t = numbers(e, "thin_colour")
+            if t.len() == 3 { thin_colour = [t[0], t[1], t[2]] }
+        }
+        out.push(Material { name: text(m, "name"), colour, rough, metal, picture, painted: move painted, normal, bumps, surface, shuts, glow, glow_picture: picture_of(j, m, "emissiveTexture")?, skin, skin_colour, thin, thin_colour, cut, clear, skin_picture })
+    }
+    // a bare sculpt names no material, and its parts still point at the first
+    if out.len() == 0 {
+        out.push(Material { name: "bare", colour: [0.8, 0.8, 0.8, 1.0], rough: 0.9, metal: 0.0, picture: .None, painted: [], normal: .None, bumps: 1.0, surface: .None, shuts: false, glow: [0.0, 0.0, 0.0], glow_picture: .None, skin: 0.0, skin_colour: [1.0, 0.4, 0.24], thin: 0.0, thin_colour: [1.0, 1.0, 1.0], cut: 0.0 })
+    }
+    out
+}
+
+priv fn picture_of(j: std.json.Value, m: std.json.Value, key: str) -> Option<u64> fails { Bad } {
+    let .Some(t) = m.get_view(key) else { return .None }
+    let texture: view std.json.Value = item(j, "textures", whole(t, "index") ?? 0)?
+    whole(texture, "source")
+}
+
+/// views and heads (4 x x, y of the body, x, y of the head), scales, middle, size, then 18 plain colours
+priv fn sheet_of(s: std.json.Value) -> Vec<f32> fails { Bad } {
+    let out: Vec<f32> = []
+    for i in 0u64..4 {
+        for key in ["views", "heads"] {
+            let v: view std.json.Value = item(s, key, i)?
+            for k in 0u64..2 { out.push(((v.at_view(k) ?? fail Bad { why: "$key of a painted sheet needs two numbers each" }).as_f64() ?? 0.0).to_f32()) }
+        }
+    }
+    let mid = numbers(s, "mid")
+    let half = numbers(s, "half")
+    let size = numbers(s, "size")
+    if mid.len() != 2 || half.len() != 2 || size.len() != 2 { fail Bad { why: "a painted sheet needs mid, half and size, two numbers each" } }
+    for v in [num(s, "body", 0.0), num(s, "big", 0.0), num(s, "inset", 0.01), 0.0, mid[0], mid[1], half[0], half[1], size[0], size[1], 0.0, 0.0] { out.push(v) }
+    for i in 0u64..18 {
+        let c: view std.json.Value = item(s, "palette", i)?
+        for k in 0u64..3 { out.push(((c.at_view(k) ?? fail Bad { why: "a palette colour needs three numbers" }).as_f64() ?? 0.0).to_f32()) }
+        out.push(1.0)
+    }
+    out
+}
+
+priv fn pictures_of(j: std.json.Value, bin: [u8]) -> Vec<Vec<u8>> fails { Bad } {
+    let out: Vec<Vec<u8>> = []
+    for i in 0..count_of(j, "images") {
+        let m: view std.json.Value = item(j, "images", i)?
+        let .Some(where) = whole(m, "bufferView") else { fail Bad { why: "picture $i lies outside the file: pack it in" } }
+        let v: view std.json.Value = item(j, "bufferViews", where)?
+        let from = whole(v, "byteOffset") ?? 0
+        let to = from + (whole(v, "byteLength") ?? 0)
+        if to > bin.len() { fail Bad { why: "picture $i runs past the end of the file" } }
+        out.push(bin[from..to].to_vec())
+    }
+    out
+}
+
+priv fn part(v: std.json.Value, i: u64) -> f32 { if v.at_view(i) is .Some(x) { (x.as_f64() ?? 0.0).to_f32() } else { 0.0 } }
+priv fn moves_of(j: std.json.Value, bin: [u8], bone_of: Vec<Option<u64>>) -> Vec<Move> fails { Bad } {
+    let out: Vec<Move> = []
+    for i in 0..count_of(j, "animations") {
+        let a: view std.json.Value = item(j, "animations", i)?
+        let tracks: Vec<Track> = []
+        let seconds: f32 = 0.0
+        for c in 0..count_of(a, "channels") {
+            let ch: view std.json.Value = item(a, "channels", c)?
+            let s: view std.json.Value = item(a, "samplers", whole(ch, "sampler") ?? 0)?
+            let .Some(to) = ch.get_view("target") else { continue }
+            let .Some(bone) = bone_of[whole(to, "node") ?? 0] else { continue }
+            let path = text(to, "path")
+            let time = run_of(j, whole(s, "input") ?? 0, bin.len())?
+            let r = run_of(j, whole(s, "output") ?? 0, bin.len())?
+            if r.kind != 5126 || time.kind != 5126 || r.count != time.count { fail Bad { why: "move ${text(a, "name")}: only plain steps in 32-bit numbers are read" } }
+            let times = [f32_at(bin, time.from + k * time.step) for k in 0..time.count]
+            seconds = seconds.max(times[times.len() - 1])
+            let turns: Vec<math.Quat> = []
+            let places: Vec<math.Vec3> = []
+            for k in 0..r.count {
+                let p = r.from + k * r.step
+                if path == "rotation" { turns.push(math.Quat.from_xyzw(f32_at(bin, p), f32_at(bin, p + 4), f32_at(bin, p + 8), f32_at(bin, p + 12))) }
+                if path == "translation" { places.push(math.Vec3.new(f32_at(bin, p), f32_at(bin, p + 4), f32_at(bin, p + 8))) }
+            }
+            tracks.push(Track { bone, turns: move turns, places: move places, times: move times })
+        }
+        let loops = false
+        let hit: f32 = -1.0
+        let path: Vec<(f32, math.Vec3)> = []
+        let hits: Vec<f32> = []
+        if a.get_view("extras") is .Some(e) {
+            hit = num(e, "hit", -1.0)
+            if e.get_view("loop") is .Some(l) { loops = l.as_bool() ?? false }
+            if e.get_view("hits") is .Some(all) { for k in 0..all.len() { hits.push(part(all, k)) } }
+            if e.get_view("path") is .Some(all) {
+                for k in 0..all.len() { if all.at_view(k) is .Some(p) { if p.len() == 4 { path.push((part(p, 0), math.Vec3.new(part(p, 1), part(p, 2), part(p, 3)))) } } }
+            }
+        }
+        out.push(Move { name: text(a, "name"), seconds, loops, hit, tracks: move tracks, path: move path, hits: move hits })
+    }
+    out
+}

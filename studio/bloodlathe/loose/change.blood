@@ -1,0 +1,531 @@
+/// One move breaks off and another begins, at any moment and without looking ahead, as a game needs it: a walk becomes a swing, a swing stops, a blow comes in the middle of it.
+/// The body keeps the speed it had and loses it softly. A foot that stands stays on its spot until its turn comes, and then it steps to where the new move has it: never both at once.
+/// A step at a time, so that a game can call it for every picture: `Change.to` begins a move, `Change.step` goes on by some seconds. `bake` writes a whole scene of it into a figure, to look at.
+namespace loose
+
+/// How eagerly what is left of the old move goes: the joints, and the way of the whole body. About 4 / so many seconds.
+const LETS_GO: f32 = 14.0
+const RUNS_ON: f32 = 8.0
+/// A foot that stands no farther than this from where the new move has it may stay, if it is turned no more than that.
+const NEAR_ENOUGH: f32 = 0.035
+const TURNED: f32 = 0.2
+/// The seconds a step takes, and how many more for each metre.
+const STEP_TAKES: (f32, f32) = (0.18, 0.12)
+/// How high a foot stays until it is over its spot.
+const CLEARS: f32 = 0.016
+/// The other foot may go when this much of a step is done.
+const NEXT: f32 = 0.8
+
+/// A weapon slows down this far above the floor, from the first of these seconds after a change until the last.
+const SOFTLY: f32 = 0.03
+const SOFT: (f32, f32, f32) = (0.12, 0.45, 0.80)
+
+const FOLLOWS: u64 = 0
+const STANDS: u64 = 1
+const GOES: u64 = 2
+
+/// A move and how far it takes the whole body, in metres of this one. A loop goes on from where it ended.
+pub struct Going { pub act: model.Move, pub path: Vec<(f32, math.Vec3)> }
+fn Going.far(g: Going, t: f32) -> math.Vec3 {
+    if g.path.len() < 2 { return math.Vec3.ZERO }
+    let (whole, u) = if g.act.loops { ((t / g.act.seconds).floor(), std.f32.rem_euclid(t, g.act.seconds)) } else { (0.0f32, t) }
+    let last = g.path[g.path.len() - 1].1
+    let i = 0u64
+    while i + 2 < g.path.len() && g.path[i + 1].0 <= u { i += 1 }
+    let (a, b) = (g.path[i], g.path[i + 1])
+    level(a.1.lerp(b.1, ((u - a.0) / (b.0 - a.0).max(0.0001)).max(0.0).min(1.0)).add(last.scale(whole)))
+}
+
+/// Something that is left over and goes away: how much, and how fast it was growing.
+@derive(Copy)
+priv struct Rest { is: math.Vec3 = math.Vec3.ZERO, fast: math.Vec3 = math.Vec3.ZERO }
+/// Like a weight on a spring that never swings past.
+priv fn Rest.after(r: Rest, t: f32, quick: f32) -> math.Vec3 { r.is.add(r.fast.add(r.is.scale(quick)).scale(t)).scale(std.f32.exp(-quick * t)) }
+/// Gone at u = 1, for good and without a jolt. takes: the seconds from 0 to 1.
+priv fn Rest.by(r: Rest, u: f32, takes: f32) -> math.Vec3 {
+    if u >= 1.0 { return math.Vec3.ZERO }
+    let (a, v) = (r.is, r.fast.scale(takes))
+    let (c, d, e) = (a.scale(-10.0).sub(v.scale(6.0)), a.scale(15.0).add(v.scale(8.0)), a.scale(-6.0).sub(v.scale(3.0)))
+    a.add(v.scale(u)).add(c.scale(u * u * u)).add(d.scale(u * u * u * u)).add(e.scale(u * u * u * u * u))
+}
+/// A turn as an axis as long as its angle, the short way round.
+priv fn told_as(q: math.Quat) -> math.Vec3 {
+    let s = if q.w < 0.0 { -1.0f32 } else { 1.0f32 }
+    let v = math.Vec3.new(q.x, q.y, q.z).scale(s)
+    let l = v.length()
+    if l < 0.00001 { v.scale(2.0) } else { v.scale(2.0 * std.f32.atan2(l, q.w * s) / l) }
+}
+priv fn turn_of(v: math.Vec3) -> math.Quat { let l = v.length(); if l < 0.00001 { math.Quat.IDENTITY } else { math.Quat.from_axis_angle(v.scale(1.0 / l), l) } }
+/// The leftover between what is and what should be, from both now and a moment later.
+priv fn between_turns(want: math.Quat, is: math.Quat, want_next: math.Quat, is_next: math.Quat, dt: f32) -> Rest {
+    let a = told_as(want.conjugate().mul(is))
+    Rest { is: a, fast: told_as(want_next.conjugate().mul(is_next)).sub(a).scale(1.0 / dt) }
+}
+
+@derive(Copy)
+priv struct Footing {
+    does: u64 = FOLLOWS
+    /// where it is, in the world, and where it was a moment ago
+    now: Tread
+    was: Tread
+    /// a step: how long it has gone, how long it takes, how high it goes
+    since: f32 = 0.0
+    takes: f32 = 1.0
+    lift: f32 = 0.0
+    /// towards the end of a step, the one spot where it comes down: the new move may creep over the floor meanwhile
+    aims: Option<math.Vec3> = .None
+    /// a foot that goes up with the new move does it at once
+    rises: f32 = 1.0
+    /// which way it heads as long as it stands
+    heads: f32 = 0.0
+    /// how much higher than its bones say it has to be for its skin to lie on the floor
+    down: f32 = 0.0
+    /// how far its heel comes up because the leg is too short
+    heel: moves.Spring = moves.Spring {}
+    /// what is left of the old place, turn and height
+    off: Rest = Rest {}
+    turn: Rest = Rest {}
+    toes: Rest = Rest {}
+    high: Rest = Rest {}
+}
+
+/// What a body does now, and what of its last move is still left in it.
+pub struct Change {
+    legs: [[u64; 4]; 2]
+    soles: [Vec<math.Vec3>; 2]
+    toes: [Vec<math.Vec3>; 2]
+    /// the skin of the soles, and where it was a moment ago
+    dots: [Vec<Dot>; 2]
+    seen: [Vec<math.Vec3>; 2] = [[], []]
+    rests: [math.Quat; 2]
+    hips: u64
+    size: f32
+    long: f32
+    going: Option<Going> = .None
+    t: f32 = 0.0
+    /// seconds since the last change
+    since: f32 = 9.0
+    /// where the way of this move begins
+    base: math.Vec3 = math.Vec3.ZERO
+    way: math.Vec3 = math.Vec3.ZERO
+    joints: Vec<Rest> = []
+    hip: Rest = Rest {}
+    feet: [Footing; 2]
+    sinks: moves.Spring = moves.Spring {}
+    /// what it holds in its right hand: the spots that can touch the floor, and the back and the arm that hold it up
+    shape: Vec<math.Vec3>
+    arm: [u64; 6]
+    /// how the body stands now and a moment ago, and where in the world
+    pub now: Vec<model.Stand> = []
+    was: Vec<model.Stand> = []
+    pub at: math.Vec3 = math.Vec3.ZERO
+    before: math.Vec3 = math.Vec3.ZERO
+    dt: f32 = 0.0
+}
+
+pub fn Change.of(m: model.Model) -> Change fails { Wrong, moves.Bad } {
+    let f = moves.Frame.of(m, moves.Names.rig())?
+    let legs = [[there(m, "thigh_l")?, there(m, "calf_l")?, there(m, "foot_l")?, there(m, "ball_l")?], [there(m, "thigh_r")?, there(m, "calf_r")?, there(m, "foot_r")?, there(m, "ball_r")?]]
+    let now = at_rest(m)
+    let (at, skin): (Vec<math.Mat4>, Vec<math.Mat4>) = ([], [])
+    m.stand(now, mut at, mut skin)
+    let left = sole(m, at, legs[0][2], legs[0][3])
+    let right = sole(m, at, legs[1][2], legs[1][3])
+    let flat = Tread { at: math.Vec3.ZERO, turn: math.Quat.IDENTITY, toes: math.Quat.IDENTITY, low: 0.0, ankle: math.Vec3.ZERO }
+    let on = there(m, "hand_r")?
+    Change {
+        shape: outermost([(p.lies, p) for p in m.parts if !p.bends && p.on == .Some(on)]),
+        arm: [there(m, BACK[0])?, there(m, BACK[1])?, there(m, BACK[2])?, there(m, "upperarm_r")?, there(m, "lowerarm_r")?, on],
+        dots: [dotted(m, legs[0][2], legs[0][3]), dotted(m, legs[1][2], legs[1][3])],
+        legs, soles: [left[0].clone(), right[0].clone()], toes: [left[1].clone(), right[1].clone()], rests: [faces(m, now, legs[0][2]), faces(m, now, legs[1][2])], hips: f.hips, size: f.leg / moves.RIG_LEG, long: f.leg * 0.995,
+        feet: [Footing { now: flat, was: flat }, Footing { now: flat, was: flat }],
+    }
+}
+
+/// Where the feet of this pose are, with the body over there.
+priv fn Change.treads(c: Change, m: model.Model, now: Vec<model.Stand>, over: math.Vec3) -> [Tread; 2] {
+    let (at, skin): (Vec<math.Mat4>, Vec<math.Mat4>) = ([], [])
+    m.stand(now, mut at, mut skin)
+    let both = c.feet
+    for s in 0u64..2 { both[s].now = c.low(s, Tread { at: origin(at[c.legs[s][3]]).add(over), turn: faces(m, now, c.legs[s][2]), toes: faces(m, now, c.legs[s][3]), low: 0.0, ankle: origin(at[c.legs[s][2]]).add(over) }) }
+    [both[0].now, both[1].now]
+}
+priv fn Change.low(c: Change, s: u64, t: Tread) -> Tread {
+    let out = t
+    out.low = 1.0e9
+    for p in c.soles[s] { out.low = out.low.min(t.ankle.y + t.turn.mul_vec3(p).y) }
+    for p in c.toes[s] { out.low = out.low.min(t.at.y + t.toes.mul_vec3(p).y) }
+    out
+}
+priv fn Change.spots(c: Change, s: u64, t: Tread) -> Vec<math.Vec3> {
+    let out: Vec<math.Vec3> = [t.turn.mul_vec3(p).add(t.ankle) for p in c.soles[s]]
+    for p in c.toes[s] { out.push(t.toes.mul_vec3(p).add(t.at)) }
+    out
+}
+/// The same ankle and toes about the ball, turned otherwise.
+priv fn Change.turned(c: Change, s: u64, t: Tread, turn: math.Quat, toes: math.Quat) -> Tread {
+    c.low(s, Tread { at: t.at, turn, toes, low: 0.0, ankle: t.at.add(turn.mul(t.turn.conjugate()).mul_vec3(t.ankle.sub(t.at))) })
+}
+priv fn shifted(t: Tread, by: math.Vec3) -> Tread { Tread { at: t.at.add(by), turn: t.turn, toes: t.toes, low: t.low + by.y, ankle: t.ankle.add(by) } }
+
+/// Begins this move, `from` seconds into it, from whatever the body does now.
+pub fn Change.to(mut c: Change, m: model.Model, move g: Going, from: f32) {
+    let next: Vec<model.Stand> = at_rest(m)
+    let after = next.clone()
+    let h = 1.0f32 / STEPS
+    g.act.pose(from, mut next)
+    g.act.pose(from + h, mut after)
+    let goes = g.far(from + h).sub(g.far(from)).scale(1.0 / h)
+    if c.going is .None || c.dt <= 0.0 {
+        c.base = c.at.sub(g.far(from))
+        c.now = move next
+        c.joints = Vec.filled(m.bones.len(), Rest {})
+        c.since = 9.0
+    } else {
+        let dt = c.dt
+        // where it would be a moment later if nobody had changed anything
+        for b in 0..m.bones.len() {
+            let on = c.now[b].turn.mul(turn_of(told_as(c.was[b].turn.conjugate().mul(c.now[b].turn)).scale(h / dt)))
+            c.joints[b] = between_turns(next[b].turn, c.now[b].turn, after[b].turn, on, h)
+        }
+        c.hip = Rest { is: c.now[c.hips].at.sub(next[c.hips].at), fast: c.now[c.hips].at.sub(c.was[c.hips].at).scale(1.0 / dt).sub(after[c.hips].at.sub(next[c.hips].at).scale(1.0 / h)) }
+        // it runs on a little and is there then: the new way begins ahead of it
+        c.way = level(c.at.sub(c.before)).scale(1.0 / dt).sub(goes).scale(1.0 / RUNS_ON)
+        c.base = level(c.at).add(c.way).sub(g.far(from))
+        let wants = c.treads(m, next, c.base.add(g.far(from)))
+        let then = c.treads(m, after, c.base.add(g.far(from + h)))
+        for s in 0u64..2 {
+            let f = c.feet[s]
+            let fast = level(f.now.at.sub(f.was.at)).length() / dt
+            if f.now.low < 0.015 * c.size && (fast < CREEPS * c.size || f.now.low <= f.was.low) { c.stand(s, wants[s], then[s], h) } else { c.go(s, wants[s], then[s], h) }
+        }
+        c.since = 0.0
+    }
+    c.t = from
+    c.going = .Some(move g)
+}
+/// Turned on as it was turning, by this many of its last moments.
+priv fn goes_on(was: math.Quat, now: math.Quat, much: f32) -> math.Quat { turn_of(told_as(now.mul(was.conjugate())).scale(much)).mul(now) }
+/// It stays where it is, and only rolls and turns up or down to how the new move has it.
+priv fn Change.stand(mut c: Change, s: u64, want: Tread, then: Tread, h: f32) {
+    let f = c.feet[s]
+    let way = math.Quat.from_rotation_y(round(heads(f.now.turn, c.rests[s]) - heads(want.turn, c.rests[s])))
+    f.does = STANDS
+    f.heads = heads(f.now.turn, c.rests[s])
+    f.since = 0.0
+    f.turn = between_turns(way.mul(want.turn), f.now.turn, way.mul(then.turn), goes_on(f.was.turn, f.now.turn, h / c.dt), h)
+    f.toes = between_turns(way.mul(want.toes), f.now.toes, way.mul(then.toes), goes_on(f.was.toes, f.now.toes, h / c.dt), h)
+    c.feet[s] = f
+}
+/// It goes to where the new move has it.
+priv fn Change.go(mut c: Change, s: u64, want: Tread, then: Tread, h: f32) {
+    let f = c.feet[s]
+    let fast = level(f.now.at.sub(f.was.at)).scale(1.0 / c.dt)
+    f.does = GOES
+    f.since = 0.0
+    let off = level(f.now.at.sub(want.at))
+    f.off = Rest { is: off, fast: fast.sub(level(then.at.sub(want.at)).scale(1.0 / h)) }
+    f.high = Rest { is: math.Vec3.Y.scale(f.now.low - want.low), fast: math.Vec3.Y.scale((f.now.low - f.was.low) / c.dt - (then.low - want.low) / h) }
+    f.turn = between_turns(want.turn, f.now.turn, then.turn, goes_on(f.was.turn, f.now.turn, h / c.dt), h)
+    f.toes = between_turns(want.toes, f.now.toes, then.toes, goes_on(f.was.toes, f.now.toes, h / c.dt), h)
+    f.aims = .None
+    f.rises = 0.05
+    f.takes = STEP_TAKES.0 + STEP_TAKES.1 * (off.length() / c.size).min(1.0)
+    if want.low < f.now.low { f.rises = f.takes }
+    f.lift = (LIFTS.0 * c.size + LIFTS.1 * off.length()).min(LIFTS.2 * c.size) * smooth(off.length() / (0.08 * c.size))
+    if want.low < 0.03 * c.size && f.now.low < 0.02 * c.size { f.lift = f.lift.max(0.028 * c.size) }
+    c.feet[s] = f
+}
+
+/// Goes on by so many seconds. After it `now` is the pose and `at` where the body is in the world.
+/// A foot that lands does so within a moment, so it looks 120 times a second, however rarely the game draws.
+pub fn Change.step(mut c: Change, m: model.Model, dt: f32) {
+    let many = std.num.max((dt * STEPS - 0.01).max(0.0).ceil().to_u64(), 1)
+    for _ in 0..many { c.tick(m, dt / many.to_f32()) }
+}
+priv fn Change.tick(mut c: Change, m: model.Model, dt: f32) {
+    if c.going is .None || dt <= 0.0 { return }
+    let h = 1.0f32 / STEPS
+    c.t += dt
+    c.since += dt
+    let want = at_rest(m)
+    let after = want.clone()
+    let (here, there_next) = (math.Vec3.ZERO, math.Vec3.ZERO)
+    if c.going is .Some(g) {
+        g.act.pose(c.t, mut want)
+        g.act.pose(c.t + h, mut after)
+        here = c.base.add(g.far(c.t))
+        there_next = c.base.add(g.far(c.t + h))
+    }
+    let rests = match c.going { .Some(g) => g.act.loops && g.far(g.act.seconds).length() < 0.05 * c.size, .None => false }
+    let goals = c.treads(m, want, here)
+    let then = c.treads(m, after, there_next)
+    let (bones, skin): (Vec<math.Mat4>, Vec<math.Mat4>) = ([], [])
+    m.stand(want, mut bones, mut skin)
+    let own = [origin(bones[c.legs[0][0]]).add(here), origin(bones[c.legs[1][0]]).add(here)]
+    // the body
+    let now = want.clone()
+    for b in 0..now.len() { now[b].turn = want[b].turn.mul(turn_of(c.joints[b].after(c.since, LETS_GO))).normalize_or_identity() }
+    now[c.hips].at = want[c.hips].at.add(c.hip.after(c.since, LETS_GO))
+    let at = here.sub(c.way.scale(std.f32.exp(-RUNS_ON * c.since)))
+    m.stand(now, mut bones, mut skin)
+    // the feet: who goes, who waits
+    for s in 0u64..2 {
+        let f = c.feet[s]
+        if f.does != STANDS { continue }
+        let off = level(f.now.at.sub(goals[s].at)).length() / c.size
+        let turned = round(f.heads - heads(goals[s].turn, c.rests[s])).abs()
+        let o = c.feet[1 - s]
+        let free = o.does != GOES || o.since / o.takes > NEXT
+        let rival = o.does == STANDS && level(o.now.at.sub(goals[1 - s].at)).length() / c.size > off
+        // the body has gone and the leg can't follow, or this foot was in step with the new move anyway
+        let long = origin(bones[c.legs[s][0]]).add(at).distance(f.now.ankle) / c.long
+        let torn = long > 1.02 || long > 1.0 && o.since / o.takes > 0.7
+        let flies = level(then[s].at.sub(goals[s].at)).length() / h
+        let leaves = goals[s].low > 0.03 * c.size || goals[s].low > 0.006 * c.size && then[s].low - goals[s].low > 0.35 * c.size * h || flies > CREEPS * c.size
+        if torn || leaves && (free || off < 3.0 * NEAR_ENOUGH + 2.0 * h * flies / c.size) || (off > NEAR_ENOUGH || turned > TURNED) && free && !rival { c.go(s, goals[s], then[s], h) }
+    }
+    for s in 0u64..2 {
+        let calm = goals[s].low < 0.022 * c.size && level(then[s].at.sub(goals[s].at)).length() < CREEPS * c.size * h
+        if c.feet[s].does == GOES {
+            let done = (c.feet[s].since + dt) / c.feet[s].takes
+            if c.feet[s].aims is .Some(_) {
+                if !calm && (goals[s].low > 0.03 * c.size || level(then[s].at.sub(goals[s].at)).length() > CREEPS * c.size * h) { c.go(s, goals[s], then[s], h) } else if done >= 1.0 { c.stand(s, goals[s], then[s], h) }
+            } else if calm && done > 0.5 { c.feet[s].aims = .Some(level(goals[s].at)) }
+        }
+        // what comes down stays down: a recorded foot creeps, also in somebody who only stands there. A walk goes on as it was recorded
+        if c.feet[s].does == FOLLOWS && calm && (c.since < SOFT.2 || rests) && level(c.feet[s].now.at.sub(goals[s].at)).length() < 0.02 * c.size { c.stand(s, goals[s], then[s], h) }
+    }
+    let feet = [c.foot(s, goals[s], dt) for s in 0u64..2]
+    // a leg that doesn't reach takes the heel along, and then the hips come down
+    let need = 0.0f32
+    for s in 0u64..2 {
+        // where the hip will be in a moment: heel and hips need that long
+        let hip = origin(bones[c.legs[s][0]]).add(at).add(level(at.sub(c.at)).scale(0.035 / dt))
+        // no shorter than the new move has it itself
+        let long = c.long.max(own[s].distance(goals[s].ankle).min(c.long * 1.004))
+        let tilt = 0.0f32
+        let axis = feet[s].turn.mul(c.rests[s].conjugate()).mul_vec3(math.Vec3.X)
+        if c.feet[s].does == STANDS && hip.distance(feet[s].ankle) > long {
+            let near = hip.distance(feet[s].ankle)
+            for k in 1u64..29 {
+                let much = k.to_f32() * HEEL / 28.0
+                let d = hip.distance(feet[s].at.add(math.Quat.from_axis_angle(axis, much).mul_vec3(feet[s].ankle.sub(feet[s].at))))
+                if d < near { near = d; tilt = much } else { break }
+                if d <= long { break }
+            }
+        }
+        let raised = c.feet[s].heel.to(tilt, 30.0, dt)
+        if c.feet[s].does == STANDS && raised > 0.001 {
+            feet[s] = c.held(s, c.turned(s, feet[s], math.Quat.from_axis_angle(axis, raised).mul(feet[s].turn).normalize_or_identity(), feet[s].toes), dt)
+        }
+        let r = feet[s].ankle.sub(hip)
+        let side = level(r).length()
+        if r.length() > long { need = need.max(-r.y - (long * long - side * side).max(0.0).sqrt()) }
+    }
+    let sink = c.sinks.to(need.min(0.16 * c.size), if need > c.sinks.is { 45.0 } else { 14.0 }, dt)
+    let above = match m.bones[c.hips].up { .Some(u) => faces(m, now, u), .None => math.Quat.IDENTITY }
+    now[c.hips].at = now[c.hips].at.sub(above.conjugate().mul_vec3(math.Vec3.Y.scale(sink)))
+    m.stand(now, mut bones, mut skin)
+    for s in 0u64..2 {
+        if c.feet[s].does != STANDS { c.feet[s].down *= std.f32.exp(-20.0 * dt) }
+        trod(m, c.legs[s], bones, mut now, feet[s].ankle.add(math.Vec3.Y.scale(c.feet[s].down)).sub(at), feet[s].turn)
+        face(m, mut now, c.legs[s][3], feet[s].toes)
+    }
+    // the skin of a sole also hangs on the shin and shears: what of it bears on the floor is what has to stay
+    for _ in 0u64..3 {
+        m.stand(now, mut bones, mut skin)
+        for s in 0u64..2 {
+            if c.feet[s].does != STANDS || c.seen[s].is_empty() { continue }
+            let seen: Vec<math.Vec3> = [d.now(skin).add(at) for d in c.dots[s]]
+            let (low, before) = (1.0e9f32, 1.0e9f32)
+            for p in seen { low = low.min(p.y) }
+            for p in c.seen[s] { before = before.min(p.y) }
+            let much: Vec<f32> = [(TOUCHES - (seen[k].y - low).max(c.seen[s][k].y - before)).max(0.0) for k in 0..seen.len()]
+            let (from, to, many) = (math.Vec3.ZERO, math.Vec3.ZERO, 0.0f32)
+            for k in 0..seen.len() { from = from.add(level(seen[k]).scale(much[k])); to = to.add(level(c.seen[s][k]).scale(much[k])); many += much[k] }
+            if many > 0.0 {
+                from = from.scale(1.0 / many)
+                to = to.scale(1.0 / many)
+                let (sn, cs) = (0.0f32, 0.0f32)
+                for k in 0..seen.len() { let (a, b) = (level(seen[k]).sub(from), level(c.seen[s][k]).sub(to)); sn += much[k] * (a.z * b.x - a.x * b.z); cs += much[k] * a.dot(b) }
+                // two spots close together say nothing about a turn
+                let angle = if cs > many * 0.0001 { std.f32.atan2(sn, cs) } else { 0.0 }
+                let q = math.Quat.from_rotation_y(angle)
+                let (ball, ankle) = (feet[s].at.sub(from), feet[s].ankle.sub(from))
+                feet[s] = Tread { at: to.add(q.mul_vec3(ball)), turn: q.mul(feet[s].turn).normalize_or_identity(), toes: q.mul(feet[s].toes).normalize_or_identity(), low: feet[s].low, ankle: to.add(q.mul_vec3(ankle)) }
+                c.feet[s].heads += angle
+            }
+            c.feet[s].down += before * std.f32.exp(-20.0 * dt) - low
+            trod(m, c.legs[s], bones, mut now, feet[s].ankle.add(math.Vec3.Y.scale(c.feet[s].down)).sub(at), feet[s].turn)
+            face(m, mut now, c.legs[s][3], feet[s].toes)
+        }
+    }
+    m.stand(now, mut bones, mut skin)
+    for s in 0u64..2 {
+        c.feet[s].was = c.feet[s].now
+        c.feet[s].now = feet[s]
+        // a spot that goes on bearing on the floor keeps the place where it came down, or many small errors would add up to a slide
+        let seen: Vec<math.Vec3> = [d.now(skin).add(at) for d in c.dots[s]]
+        if c.feet[s].does == STANDS && c.seen[s].len() == seen.len() {
+            for k in 0..seen.len() { if seen[k].y.max(c.seen[s][k].y) < TOUCHES { seen[k] = math.Vec3.new(c.seen[s][k].x, seen[k].y, c.seen[s][k].z) } }
+        }
+        c.seen[s] = move seen
+    }
+    c.hold_up(m, mut now)
+    c.was = c.now.clone()
+    c.now = move now
+    c.before = c.at
+    c.at = at
+    c.dt = dt
+}
+
+/// Between two moves that keep a weapon off the floor it can still go under. The wrist, the arm and the back share what is missing, as in hand.blood, but with nothing known of what comes.
+priv fn Change.hold_up(c: Change, m: model.Model, mut now: Vec<model.Stand>) {
+    if c.shape.is_empty() { return }
+    let (at, skin): (Vec<math.Mat4>, Vec<math.Mat4>) = ([], [])
+    let much = smooth(c.since / SOFT.0) * (1.0 - smooth((c.since - SOFT.1) / (SOFT.2 - SOFT.1)))
+    let wide = SOFTLY * c.size
+    let (goal, spent) = (0.0f32, 0.0f32)
+    let (a, b, d) = (EASY.0 * EASY.0, EASY.1 * EASY.1, EASY.2 * EASY.2)
+    for turn in 0u64..5 {
+        m.stand(now, mut at, mut skin)
+        let hand = at[c.arm[5]]
+        let low = lowest(c.shape, hand)
+        // it slows down before it gets there
+        if turn == 0 { let hard = low.y.max(CLEAR * 0.5); let u = (low.y / wide).max(-20.0).min(20.0); goal = hard + much * (hard.max(wide * std.f32.ln(1.0 + std.f32.exp(u))) - hard) }
+        let lack = goal - low.y
+        if lack < 0.0005 { return }
+        let r = low.sub(origin(hand))
+        let g = low.sub(origin(at[c.arm[0]]))
+        let (wrist, back) = (std.f32.hypot(r.x, r.z), std.f32.hypot(g.x, g.z))
+        let tilt = (lack * wrist * a / (a * wrist * wrist + b + d * back * back)).min((TILTS - spent).max(0.0))
+        spent += tilt
+        let left = lack - tilt * wrist
+        let lean = g.cross(math.Vec3.Y).normalize_or_zero()
+        let by = left * d * back / (b + d * back * back)
+        let axis = back_from(hand).transform_vector3(r.cross(math.Vec3.Y)).normalize_or_zero()
+        let was = now.clone()
+        for k in 0u64..3 { face(m, mut now, c.arm[k], math.Quat.from_axis_angle(lean, by * (k + 1).to_f32() / 3.0).mul(faces(m, was, c.arm[k]))) }
+        m.stand(now, mut at, mut skin)
+        lifted(m, [c.arm[3], c.arm[4], c.arm[5]], at, mut now, left * b / (b + d * back * back))
+        now[c.arm[5]].turn = now[c.arm[5]].turn.mul(math.Quat.from_axis_angle(axis, tilt)).normalize_or_identity()
+    }
+}
+
+/// A standing foot that has turned a little: it rolls over what bears on the floor and doesn't slip.
+priv fn Change.held(c: Change, s: u64, next: Tread, dt: f32) -> Tread {
+    let was = c.feet[s].now
+    let (old, new) = (c.spots(s, was), c.spots(s, next))
+    let (sum, many) = (math.Vec3.ZERO, 0.0f32)
+    for k in 0..old.len() { let much = (TOUCHES - (old[k].y - was.low).max(new[k].y - next.low)).max(0.0); sum = sum.add(level(old[k].sub(new[k])).scale(much)); many += much }
+    let by = if many > 0.0 { sum.scale(1.0 / many) } else { math.Vec3.ZERO }
+    shifted(next, by.add(math.Vec3.Y.scale(was.low * std.f32.exp(-20.0 * dt) - next.low)))
+}
+
+/// Where a foot is now.
+priv fn Change.foot(mut c: Change, s: u64, goal: Tread, dt: f32) -> Tread {
+    let f = c.feet[s]
+    if f.does == FOLLOWS { return goal }
+    f.since += dt
+    c.feet[s] = f
+    if f.does == STANDS {
+        let way = math.Quat.from_rotation_y(round(f.heads - heads(goal.turn, c.rests[s])))
+        let next = c.turned(s, f.now, way.mul(goal.turn).mul(turn_of(f.turn.after(f.since, LETS_GO))).normalize_or_identity(), way.mul(goal.toes).mul(turn_of(f.toes.after(f.since, LETS_GO))).normalize_or_identity())
+        return c.held(s, next, dt)
+    }
+    let u = f.since / f.takes
+    if u >= 1.0 { c.feet[s].does = FOLLOWS; return goal }
+    // it is over its spot a little before it comes down
+    let v = (u / 0.85).min(1.0)
+    let long = f.takes * 0.85
+    let next = c.turned(s, goal, goal.turn.mul(turn_of(f.turn.by(v, long))).normalize_or_identity(), goal.toes.mul(turn_of(f.toes.by(v, long))).normalize_or_identity())
+    let high = goal.low + f.high.by((u * f.takes / f.rises).min(1.0), f.rises).y + f.lift * smooth(u / 0.25).min(smooth((1.0 - u) / 0.35))
+    let aims = match f.aims { .Some(p) => p.sub(level(goal.at)), .None => math.Vec3.ZERO }
+    // and it stays off the floor as long as it still moves over it
+    let left = f.off.by(v, long)
+    let clear = CLEARS * c.size
+    let hover = clear * smooth(level(left).length() / clear) * (f.high.is.y / clear + smooth(f.since / 0.05)).max(0.0).min(1.0)
+    shifted(next, aims.add(left).add(math.Vec3.Y.scale(high.max(hover) - next.low)))
+}
+
+/// One move after the other, each from one of its moments to another, written into the figure as one: "Walk_Loop 0.4 1.1,Sword_Attack 0 1.53". old: seconds of a plain cross-fade in place of all this. The answer: when each begins.
+pub fn bake(mut m: model.Model, book: moves.Library, scene: str, old: Option<f32>) -> Vec<f32> fails { Wrong, moves.Bad } {
+    let all: Vec<(Going, f32, f32)> = []
+    // "NAME=MOVE FROM TO,..." gives the whole a name
+    let halves: Vec<str> = [x.clone() for x in scene.split("=")]
+    let told = halves[halves.len() - 1].clone()
+    for one in told.split(",") {
+        let w: Vec<str> = [x.clone() for x in one.trim().split(" ")]
+        if w.len() != 3 { fail Wrong { why: "a scene is MOVE FROM TO,MOVE FROM TO" } }
+        let n = book.find(w[0]) ?? fail Wrong { why: "no move ${w[0]}" }
+        let from = std.num.parse_f32(w[1]) catch { _ => fail Wrong { why: "no number: ${w[1]}" } }
+        let to = std.num.parse_f32(w[2]) catch { _ => fail Wrong { why: "no number: ${w[2]}" } }
+        let goes: view model.Track = book.all[n].goes
+        let path: Vec<(f32, math.Vec3)> = [(goes.times[i], goes.places[i].sub(goes.places[0])) for i in 0..goes.places.len()]
+        let act = book.all[n].act.clone()
+        if m.move_named(w[0]) is .Some(v) {
+            act = m.moves[v].clone()
+            if !m.moves[v].path.is_empty() { path = m.moves[v].path.clone() }
+        } else if m.move_named("Sword_Idle") is .Some(v) {
+            // whoever holds something goes on holding it
+            let hand = there(m, "hand_r")?
+            act.tracks.retain { t => !m.under(t.bone, hand) }
+            for t in m.moves[v].tracks { if m.under(t.bone, hand) { act.tracks.push(t.clone()) } }
+        }
+        all.push((Going { act: move act, path: move path }, from, to))
+    }
+    let h = 1.0f32 / STEPS
+    let (begins, times, poses, path): (Vec<f32>, Vec<f32>, Vec<Vec<model.Stand>>, Vec<(f32, math.Vec3)>) = ([], [], [], [])
+    let c = Change.of(m)?
+    let (t, place, last) = (0.0f32, math.Vec3.ZERO, 0u64)
+    for k in 0..all.len() {
+        let many = ((all[k].2 - all[k].1) * STEPS).round().to_u64()
+        begins.push(t)
+        if old is .None { c.to(m, Going { act: all[k].0.act.clone(), path: all[k].0.path.clone() }, all[k].1); if k == 0 { c.settle(m) } }
+        for i in 0..many + (if k + 1 == all.len() { 1u64 } else { 0 }) {
+            let here = all[k].1 + i.to_f32() * h
+            times.push(t)
+            match old {
+                .None => { if i > 0 || k > 0 { c.step(m, h) }; poses.push(c.now.clone()); path.push((t, c.at)) },
+                .Some(long) => {
+                    let now = at_rest(m)
+                    all[k].0.act.pose(here, mut now)
+                    let goes = all[k].0.far(here + h).sub(all[k].0.far(here))
+                    if k > 0 && i.to_f32() * h < long {
+                        let from = at_rest(m)
+                        let then = all[k - 1].2 + i.to_f32() * h
+                        let u = i.to_f32() * h / long
+                        all[k - 1].0.act.pose(then, mut from)
+                        model.blend(from, mut now, u)
+                        goes = all[k - 1].0.far(then + h).sub(all[k - 1].0.far(then)).lerp(goes, u * u * (3.0 - 2.0 * u))
+                    }
+                    poses.push(move now)
+                    path.push((t, place))
+                    place = place.add(goes)
+                },
+            }
+            t += h
+        }
+        last = k
+    }
+    let tracks: Vec<model.Track> = []
+    for b in 0..m.bones.len() { tracks.push(model.Track { bone: b, turns: [p[b].turn for p in poses], places: [], times: times.clone() }) }
+    tracks.push(model.Track { bone: c.hips, turns: [], places: [p[c.hips].at for p in poses], times: times.clone() })
+    m.moves.push(model.Move { name: halves[0].clone(), seconds: times[times.len() - 1], loops: false, hit: 0.0, tracks, path })
+    begins
+}
+/// Whether a bone hangs from another, or is it.
+priv fn model.Model.under(m: model.Model, bone: u64, top: u64) -> bool {
+    let i = bone
+    loop {
+        if i == top { return true }
+        match m.bones[i].up { .Some(u) => { i = u }, .None => { return false } }
+    }
+}
+/// At the very beginning there is no moment before.
+priv fn Change.settle(mut c: Change, m: model.Model) {
+    c.was = c.now.clone()
+    let both = c.treads(m, c.now, c.at)
+    for s in 0u64..2 { c.feet[s].now = both[s]; c.feet[s].was = both[s] }
+}

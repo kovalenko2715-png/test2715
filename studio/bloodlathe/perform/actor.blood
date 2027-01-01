@@ -1,0 +1,233 @@
+/// A body made from its sheet, and what it wants from moment to moment.
+namespace perform
+
+priv const TURN: f32 = 6.2831853
+/// Nobody changes their mind at once: this much of the way in a 60th of a second.
+priv const MIND: f32 = 0.22
+/// Muscles go back to what they are at ease, a 60th of a second.
+priv const EASES: f32 = 0.04
+/// How hard a wrist stops at its end, so that it stays in line when it hits something.
+priv const WRIST: f32 = 900.0
+/// How firmly the end of a chain is screwed on, in newtons a metre.
+priv const SCREWED: f32 = 2000.0
+
+/// One joint, and how it is when nothing happens. right: its numbers are said for the left side.
+priv struct Held { name: str, link: u64, right: bool, quick: f32, turn: math.Vec3, sways: Vec<Sways> }
+
+pub struct Actor {
+    pub s: moves.Stride
+    held: Vec<Held>
+    /// what clings, and how much
+    wet: Vec<(u64, f32)>
+    fingers: Vec<(u64, bool)>
+    curl: f32
+    curls: f32
+    was: Vec<math.Quat>
+    /// what it wanted when this beat began
+    from: Vec<math.Quat>
+    /// where a blow goes
+    goal: math.Vec3
+    /// the middle of each palm, from the wrist
+    palms: [math.Vec3; 2]
+}
+
+priv fn bone(m: model.Model, name: str) -> u64 fails { moves.Bad } { m.bone(name) ?? fail moves.Bad { why: "the model has no bone called $name" } }
+priv fn is(name: str, asked: str) -> bool { name == asked || name == "${asked}_l" || name == "${asked}_r" }
+priv fn sided(v: math.Vec3, right: bool) -> math.Quat {
+    let s = if right { -DEGREES } else { DEGREES }
+    math.Quat.from_rotation_x(v.x * DEGREES).mul(math.Quat.from_rotation_y(v.y * s)).mul(math.Quat.from_rotation_z(v.z * s))
+}
+priv fn links(m: model.Model, name: str) -> u64 {
+    let n = 1u64
+    while m.bone("${name}_0$n") is .Some(_) { n += 1 }
+    n - 1
+}
+
+/// The body with its weight, its joints, its feet and all that hangs on it. heavier: 1 is as the sheet says.
+pub fn Sheet.actor(sheet: Sheet, m: model.Model, heavier: f32) -> Actor fails { moves.Bad } {
+    let f = moves.Frame.of(m, moves.Names {})?
+    let names = ["pelvis", "spine_01", "spine_02", "spine_03", "neck_01", "Head", "upperarm_l", "lowerarm_l", "hand_l", "upperarm_r", "lowerarm_r", "hand_r"]
+    let joints: Vec<u64> = [bone(m, n)? for n in names]
+    for h in sheet.hangs {
+        let n = links(m, h.name)
+        if n < 2 { fail moves.Bad { why: "${h.name} should hang, but the model has no bones ${h.name}_01 and ${h.name}_02" } }
+        for k in 2..n + 1 { joints.push(bone(m, "${h.name}_0$k")?) }
+    }
+    joints.sort()
+    let b = moves.Body.of(f, moves.weigh(m, (sheet.kilos * heavier).to_f64())?, joints, [bone(m, "thigh_l")?, bone(m, "thigh_r")?])?
+    for l in sheet.carries { b.load(b.link(bone(m, l.on)?), l.kilos, three(l.at, "what it carries on ${l.on}")?) }
+    let a = Actor { s: moves.Stride.new(f, move b, moves.Tramp {}), held: [], wet: [], fingers: [], curl: sheet.curl, curls: sheet.curl, was: [], from: [], goal: math.Vec3.ZERO, palms: [math.Vec3.ZERO; 2] }
+
+    let all = anybody()
+    for j in sheet.joints {
+        if !names.any({ n => is(n, j.joint) }) { fail moves.Bad { why: "the sheet speaks of a joint ${j.joint}. It can be one of ${std.text.join(names.to_vec(), ", ")}, or an arm's without its side" } }
+        all.push(j.clone())
+    }
+    for name in names {
+        let right = name.ends_with("_r")
+        let s = if right { -1.0f32 } else { 1.0f32 }
+        let n = a.s.body.link(bone(m, name)?)
+        let h = Held { name: name.clone(), link: n, right, quick: 10.0, turn: math.Vec3.ZERO, sways: [] }
+        let most = 180.0f32
+        let muscle = moves.Muscle {}
+        for j in all {
+            if !is(name, j.joint) { continue }
+            if j.turn is .Some(v) { if v.len() > 0 { h.turn = three(v, "the turn of $name")? } }
+            muscle.quick = j.quick ?? muscle.quick
+            muscle.damp = j.damp ?? muscle.damp
+            muscle.holds = j.holds ?? muscle.holds
+            most = j.most ?? most
+            for w in j.sways { h.sways.push(w.clone()) }
+        }
+        muscle.quick *= sheet.pace
+        h.quick = muscle.quick
+        a.s.body.limbs[n].muscle = muscle
+        let about = math.Vec3.Y
+        if right || name.ends_with("_l") {
+            a.s.body.limbs[n].long = math.Vec3.X.scale(s)
+            // a shoulder reaches ahead and down, an elbow is a hinge and bends ahead and in
+            about = if name.starts_with("upperarm") { math.Vec3.new(0.75 * s, -0.35, 0.5) } else if name.starts_with("lowerarm") { math.Vec3.new(0.42 * s, 0.0, 0.9) } else { math.Vec3.X.scale(s) }
+            if name.starts_with("lowerarm") { a.s.body.limbs[n].hinge = math.Vec3.Y }
+            if name.starts_with("hand") { a.s.body.limbs[n].ends = WRIST }
+        }
+        if most < 170.0 { a.s.body.range(n, about, most * DEGREES) }
+        a.held.push(move h)
+    }
+    for h in sheet.hangs { a.hang(m, h)? }
+    for i in 0u64..2 {
+        let side = if i == 0 { "_l" } else { "_r" }
+        a.palms[i] = a.s.frame.at[bone(m, "middle_01$side")?].sub(a.s.frame.at[bone(m, "hand$side")?])
+    }
+    for i in 0..m.bones.len() {
+        let name = m.bones[i].name
+        if !(["index_0", "middle_0", "ring_0", "pinky_0"]).any({ x => name.starts_with(x) }) || name.contains("leaf") { continue }
+        a.fingers.push((i, name.ends_with("_r")))
+    }
+    a.s.tramp = sheet.walk.tramp()
+    let slow = 1.0 / sheet.pace.max(0.1)
+    a.s.tramp.left.takes *= slow
+    a.s.tramp.left.both *= slow
+    a.s.tramp.right.takes *= slow
+    a.s.tramp.right.both *= slow
+    a.s.tramp.starts *= slow
+    a.s.tramp.springs *= sheet.pace
+    // each foot stands on its own sole, and nothing goes through the body
+    a.s.shod(m)
+    a.s.body.solid(m, a.s.frame, [bone(m, "upperarm_l")?, bone(m, "upperarm_r")?], [bone(m, "${h.name}_01")? for h in sheet.hangs])
+    for h in sheet.hangs {
+        let end = bone(m, "${h.name}_0${links(m, h.name)}")?
+        let n = a.s.body.link(end)
+        for to in h.tied {
+            let k = bone(m, to)?
+            // at its last joint and at the very end, or the end swings loose about the joint
+            for p in [math.Vec3.ZERO, a.s.body.limbs[n].long.scale(h.tail)] { a.s.body.tie(n, p, a.s.body.link(k), a.s.frame.at[end].add(p).sub(a.s.frame.at[k]), SCREWED) }
+        }
+    }
+    a.rest(0.0)
+    a.s.put(math.Vec3.ZERO, 0.0)
+    a.was = [l.want for l in a.s.body.limbs]
+    a.from = a.was.clone()
+    // its arms find their place before anybody looks
+    for _ in 0u64..360 { a.tick() }
+    move a
+}
+
+pub fn Actor.hang(mut a: Actor, m: model.Model, h: Hang) fails { moves.Bad } {
+    let count = links(m, h.name)
+    for k in 2..count + 1 {
+        let here = bone(m, "${h.name}_0$k")?
+        let n = a.s.body.link(here)
+        // its long way is on to the next joint; the last goes on as the one before it
+        let way = if k < count { a.s.frame.at[bone(m, "${h.name}_0${k + 1}")?].sub(a.s.frame.at[here]) } else { a.s.frame.at[here].sub(a.s.frame.at[bone(m, "${h.name}_0${k - 1}")?]) }
+        a.s.body.limbs[n].long = way.normalize_or_zero()
+        a.s.body.limbs[n].muscle = moves.Muscle { quick: h.quick, damp: h.damp, holds: h.holds }
+        a.s.body.limbs[n].wrings = h.wrings
+        a.s.body.range(n, way, h.most * DEGREES)
+        if h.clings > 0.0 { a.wet.push((n, h.clings)) }
+    }
+}
+
+/// The pose it would like to hold while nothing happens, breathing.
+pub fn Actor.rest(mut a: Actor, t: f32) {
+    for h in a.held {
+        if h.name == "pelvis" { continue }
+        let v = h.turn
+        for w in h.sways { v = v.add(math.Vec3.new(w.turn[0], w.turn[1], w.turn[2]).scale(std.f32.sin(TURN * (t / w.every + w.from)))) }
+        a.s.body.limbs[h.link].want = sided(v, h.right)
+    }
+}
+/// Nothing happens: the muscles go slack again.
+pub fn Actor.slack(mut a: Actor, sheet: Sheet) {
+    for h in a.held { a.s.body.limbs[h.link].muscle.quick += (h.quick - a.s.body.limbs[h.link].muscle.quick) * EASES }
+    a.s.sway = math.Vec3.ZERO
+    a.curls = sheet.curl
+}
+/// What one beat of an act wants, `t` seconds into it.
+pub fn Actor.beat(mut a: Actor, b: Beat, t: f32, target: math.Vec3) fails { moves.Bad } {
+    if t <= 0.0 { a.goal = target }
+    let takes = Vec.filled<f32>(a.s.body.limbs.len(), b.takes ?? b.lasts)
+    for j in b.pose {
+        for h in a.held {
+            if !is(h.name, j.joint) { continue }
+            if j.turn is .Some(v) { a.s.body.limbs[h.link].want = sided(three(v, "a beat's ${j.joint}")?, h.right) }
+            takes[h.link] = j.takes ?? b.takes ?? b.lasts
+            if j.quick is .Some(q) { a.s.body.limbs[h.link].muscle.quick = q }
+        }
+    }
+    if t <= 0.0 { a.from = a.was.clone() }
+    if b.aims != "" { a.aim(b.aims) }
+    for h in a.held {
+        let long = takes[h.link]
+        if t < long { a.s.body.limbs[h.link].want = a.from[h.link].slerp(a.s.body.limbs[h.link].want, moves.soft(0.0, long, t)) }
+    }
+    a.s.sway = math.Vec3.new(b.leans[0], 0.0, b.leans[1])
+    a.curls = b.curl ?? a.curls
+}
+/// Turns the wanted shoulder until the arm, bent as it is wanted, has its palm in the direction of the goal.
+pub fn Actor.aim(mut a: Actor, hands: str) {
+    for i in 0u64..2 {
+        let name = if i == 0 { "hand_l" } else { "hand_r" }
+        if !is(name, hands) { continue }
+        let .Some(k) = a.held.find_index({ h => h.name == name }) else { continue }
+        let hand = a.s.body.limbs[a.held[k].link]
+        let fore = a.s.body.limbs[hand.up]
+        let arm = a.s.body.limbs[fore.up]
+        let chest = a.s.body.limbs[arm.up].turn
+        let reach = arm.want.mul_vec3(fore.off.add(fore.want.mul_vec3(hand.off.add(hand.want.mul_vec3(a.palms[i])))))
+        // both hands side by side, not one through the other
+        let beside = math.Vec3.X.scale((if i == 0 { 1.0f32 } else { -1.0f32 }) * (if hands == "hand" { 0.10f32 } else { 0.0f32 }))
+        let to = chest.conjugate().mul_vec3(a.goal.add(math.Quat.from_rotation_y(a.s.facing()).mul_vec3(beside)).sub(arm.at))
+        a.s.body.limbs[fore.up].want = math.Quat.from_rotation_arc(reach.normalize_or_zero(), to.normalize_or_zero()).mul(arm.want)
+    }
+}
+/// Call once for each picture, after the wishes.
+pub fn Actor.minds(mut a: Actor) {
+    for n in 1..a.s.body.limbs.len() {
+        let w = a.s.body.limbs[n].want
+        a.s.body.limbs[n].want = a.was[n].slerp(w, MIND)
+        a.was[n] = a.s.body.limbs[n].want
+    }
+    a.curl += (a.curls - a.curl) * MIND
+}
+pub fn Actor.tick(mut a: Actor) {
+    let hips = a.s.body.limbs[0].speed
+    for (n, much) in a.wet {
+        let l: view moves.Limb = a.s.body.limbs[n]
+        let (at, speed) = a.s.body.spot(n, l.mid)
+        a.s.body.push(n, hips.sub(speed).scale(much * l.kg), at)
+    }
+    a.s.tick() { _x, _z => 0.0 }
+}
+
+/// Every bone where it is now. The root carries it through the world.
+pub fn Actor.pose(a: Actor, mut now: Vec<model.Stand>) {
+    a.s.pose(mut now)
+    let f: view moves.Frame = a.s.frame
+    for (i, right) in a.fingers {
+        let over = f.turn[f.up[i]]
+        now[i].turn = over.conjugate().mul(sided(math.Vec3.new(0.0, 0.0, -a.curl), right)).mul(over).mul(now[i].turn).normalize_or_identity()
+    }
+    let root = f.up[f.hips]
+    let turn = math.Quat.from_rotation_y(a.s.facing())
+    now[root] = model.Stand { turn: turn.mul(now[root].turn), at: a.s.at().add(turn.mul_vec3(now[root].at)) }
+}

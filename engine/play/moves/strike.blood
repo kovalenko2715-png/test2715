@@ -1,0 +1,122 @@
+/// Light blows with a blade in the right hand: a few strong poses held unevenly, a slow coil, a short hang, a fast cut. The legs go on walking by their own rules.
+namespace moves
+
+/// One pose of a blow. Places are counted from the right shoulder in lengths of the arm, in the body's own space: x to their left, y up, z ahead.
+@repr(C)
+@derive(Copy)
+pub struct Key { hand: math.Vec3, blade: math.Vec3, edge: math.Vec3, yaw: f32, lean: f32 }
+
+priv fn v(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+/// Coiled, meeting the target, and gone through it.
+priv fn keys(blow: u32) -> [Key; 3] {
+    match blow {
+        // down from over the right shoulder to the left hip
+        0 => [
+            Key { hand: v(-0.45, 0.30, -0.15), blade: v(-0.30, 0.80, -0.50), edge: v(0.1, 0.5, 0.85), yaw: -0.75, lean: -0.06 },
+            Key { hand: v(0.20, -0.20, 0.85), blade: v(-0.15, 0.10, 1.0), edge: v(0.8, -0.6, 0.0), yaw: 0.15, lean: 0.16 },
+            Key { hand: v(0.72, -0.62, 0.30), blade: v(0.75, -0.40, 0.25), edge: v(0.2, -0.6, -0.75), yaw: 0.70, lean: 0.24 },
+        ],
+        // back again, level, from the left to the right
+        1 => [
+            Key { hand: v(0.80, -0.15, 0.25), blade: v(0.55, 0.25, -0.75), edge: v(0.8, 0.0, 0.55), yaw: 0.75, lean: 0.04 },
+            Key { hand: v(0.15, -0.20, 0.92), blade: v(0.20, 0.0, 1.0), edge: v(-1.0, 0.0, 0.1), yaw: -0.10, lean: 0.12 },
+            Key { hand: v(-0.75, -0.15, 0.40), blade: v(-0.95, 0.05, 0.05), edge: v(-0.1, 0.0, -1.0), yaw: -0.70, lean: 0.10 },
+        ],
+        // straight down from above the head
+        _ => [
+            Key { hand: v(0.15, 0.80, 0.10), blade: v(0.05, 0.45, -0.88), edge: v(0.0, 0.85, 0.5), yaw: -0.30, lean: -0.20 },
+            Key { hand: v(0.25, 0.05, 0.92), blade: v(0.0, 0.30, 1.0), edge: v(0.0, -1.0, 0.3), yaw: 0.10, lean: 0.24 },
+            Key { hand: v(0.30, -0.62, 0.62), blade: v(0.05, -0.45, 0.88), edge: v(0.0, -0.88, -0.45), yaw: 0.20, lean: 0.48 },
+        ],
+    }
+}
+/// From one way of pointing to another, round and not through.
+priv fn round_to(a: math.Vec3, b: math.Vec3, u: f32) -> math.Vec3 {
+    let from = a.normalize_or_zero()
+    math.Quat.IDENTITY.slerp(math.Quat.from_rotation_arc(from, b.normalize_or_zero()), u).mul_vec3(from)
+}
+priv fn Key.to(a: Key, b: Key, u: f32) -> Key { Key { hand: a.hand.lerp(b.hand, u), blade: round_to(a.blade, b.blade, u), edge: a.edge.lerp(b.edge, u), yaw: mix(a.yaw, b.yaw, u), lean: mix(a.lean, b.lean, u) } }
+
+/// The beats of a light blow, in seconds, when it takes `WHOLE`: it lands about 0.19 s after the press.
+const WHOLE: f32 = 0.62
+const COILED: f32 = 0.125
+const CUTS: f32 = 0.165
+const MEETS: f32 = 0.205
+const THROUGH: f32 = 0.27
+/// From here the next blow may follow.
+const LINKS: f32 = 0.36
+const RESTS: f32 = 0.42
+
+/// Begins a blow: 0 down across, 1 back, 2 from above. One that follows the last goes on from where that ended.
+pub fn Walker.strike(mut w: Walker, blow: u32, takes: f32) {
+    w.follows = w.strikes >= 0.0
+    w.last_blow = w.blow
+    w.last_cut = w.strikes
+    w.blow = blow
+    w.strikes = 0.0
+    w.strike_takes = takes.max(0.2)
+}
+/// Is a blow under way, and may the next one follow?
+pub fn Walker.striking(w: Walker) -> bool { w.strikes >= 0.0 }
+pub fn Walker.links(w: Walker) -> bool { w.strikes < 0.0 || w.strikes >= LINKS }
+/// Does the blade cut now?
+pub fn Walker.cuts(w: Walker) -> bool { w.strikes >= CUTS && w.strikes <= THROUGH + 0.03 }
+/// How hard the body goes into it, 0 to 1: the step that carries the blow.
+pub fn Walker.lunges(w: Walker) -> f32 { if w.strikes < 0.0 { 0.0 } else { soft(0.09, 0.16, w.strikes) * (1.0 - soft(0.24, 0.34, w.strikes)) } }
+pub fn Walker.swings_on(mut w: Walker, dt: f32) {
+    if w.strikes < 0.0 { return }
+    w.strikes += dt * WHOLE / w.strike_takes
+    if w.strikes >= WHOLE { w.strikes = -1.0 }
+}
+/// The pose of the blow now, and how much of it shows.
+pub fn Walker.blow_now(w: Walker) -> (Key, f32) {
+    let k = keys(w.blow)
+    let t = w.strikes
+    if t < 0.0 { return (k[0], 0.0) }
+    let out = 1.0 - soft(RESTS, WHOLE, t)
+    if t < CUTS {
+        // it creeps on a little while it hangs, or it looks frozen
+        let u = soft(0.0, COILED, t) * 0.94 + 0.06 * (t / CUTS)
+        return if w.follows { (keys(w.last_blow)[2].to(k[0], u), 1.0) } else { (k[0], soft(0.0, 0.09, t)) }
+    }
+    if t < MEETS {
+        let u = (t - CUTS) / (MEETS - CUTS)
+        return (k[0].to(k[1], u * (0.4 + 0.6 * u)), out)
+    }
+    let u = ((t - MEETS) / (THROUGH - MEETS)).min(1.0)
+    (k[1].to(k[2], u * (2.0 - u)), out)
+}
+
+/// A right hand closed round a handle, and where that handle lies.
+pub struct Grasp {
+    fingers: Vec<(u64, math.Quat)>
+    hand: u64
+    lies: math.Mat4
+}
+/// Which way the fingers point at rest, the handle across them, and the edge.
+priv fn grip_of(f: Frame) -> (math.Vec3, math.Vec3, math.Vec3) {
+    let along = f.at[f.hand[1]].sub(f.at[f.fore[1]]).normalize_or_zero()
+    let thumb = flat(math.Vec3.Z, along)
+    let blade = thumb.scale(0.77).add(along.scale(0.64)).normalize_or_zero()
+    (along, blade, flat(along, blade))
+}
+pub fn Grasp.of(m: model.Model, f: Frame) -> Grasp {
+    let (along, blade, edge) = grip_of(f)
+    let thumb = flat(math.Vec3.Z, along)
+    let palm = thumb.cross(along).normalize_or_zero()
+    let back = f.turn[f.hand[1]].conjugate()
+    let fingers: Vec<(u64, math.Quat)> = []
+    for i in 0..m.bones.len() {
+        let name: view str = m.bones[i].name
+        if !name.ends_with(".R") && !name.ends_with("_r") { continue }
+        let (axis, much) = if name.contains("leaf") { continue } else if name.starts_with("thumb1") || name.starts_with("thumb_01") { (along.neg(), 0.45f32) } else if name.starts_with("thumb") { (along.neg(), 0.40f32) } else if !(name.starts_with("index") || name.starts_with("middle") || name.starts_with("ring") || name.starts_with("little") || name.starts_with("pinky")) { continue } else if name.contains("1") { (thumb, 1.05f32) } else if name.contains("2") { (thumb, 1.25f32) } else { (thumb, 0.75f32) }
+        fingers.push((i, f.turn[f.up[i]].conjugate().mul(math.Quat.from_axis_angle(axis, much)).mul(f.turn[i])))
+    }
+    let size = f.leg / 0.83
+    let at = along.scale(0.074 * size).add(palm.scale(0.030 * size))
+    Grasp { fingers: move fingers, hand: f.hand[1], lies: math.Mat4.from_rotation_translation(back.mul(aim(math.Vec3.Y, math.Vec3.X, blade, edge)), back.mul_vec3(at)) }
+}
+/// After `Walker.pose`: closes the fist.
+pub fn Grasp.close(g: Grasp, mut now: Vec<model.Stand>) { for (i, turn) in g.fingers { now[i].turn = turn } }
+/// Where the thing in the hand stands: its handle at 0, its blade along y, its edge along x. `at` holds the bones of the body, `world` where the body stands.
+pub fn Grasp.held(g: Grasp, world: math.Mat4, at: Vec<math.Mat4>) -> math.Mat4 { world.mul(at[g.hand]).mul(g.lies) }
