@@ -1,0 +1,60 @@
+        v.canvas("plot", ui.Size { w: 8.0, h: 8.0 }, |mut c, _| { paint(i, mut c) })
+        v.end_memo(move paint_g)
+        assert v.decl.strokes.len() == i && v.decl.canvases.len() == 1
+        v.finish_build()
+--
+            v.canvas("live", ui.Size { w: 8.0, h: 8.0 }, |mut c, _| { paint(i + 1u64, mut c) })
+            v.end_memo(move g)
+        } else { assert false }
+        assert v.decl.canvases.len() == 2
+--
+                    v.canvas("dot", ui.Size { w: 8.0, h: 8.0 }, |mut c, _| { paint_status_dot(mut c) })
+                    v.text("tag", "LIVE", ui.StyleId.none())
+                })
+            }
+--
+                v.canvas("cv", ui.Size { w: 12.0, h: 12.0 }, |mut c, _| { paint_batch(s.strokes, mut c) })
+            })
+        }
+        let red = ui.Color { r: 1.0, g: 0.0, b: 0.0, a: 1.0 }
+--
+        v.canvas("cv", ui.Size { w: 100.0, h: 100.0 }, |mut c, _| { reuse_canvas_paint(mut c) })
+    })
+}
+
+--
+        v.canvas("cv", ui.Size { w: 100.0, h: 100.0 }, |mut c, _| { paint_canvas_tri(TriState { color: red, clipped_out: true }, mut c) })
+    })
+}
+
+--
+        v.canvas("stroked", ui.Size { w: 100.0, h: 40.0 }, |mut c, _| { paint_canvas_line(mut c) })
+    })
+}
+
+--
+    v.canvas("stroked", ui.Size { w: 300.0, h: 200.0 }) { mut c, _ =>
+        let line_st = ui.canvas.StrokeStyle { width: 160.0, ink: white }
+        c.line(ui.canvas.Pt.new(0.0, 50.0), ui.canvas.Pt.new(300.0, 50.0), line_st)
+    }
+--
+            v.canvas("hex:meter", ui.Size { w: 360.0, h: 72.0 }, |mut c, _| { ui.mac_shell_tests.meter_paint(s.state, mut c) })
+        })
+    }
+    fn on(mut s: MeterApp, msg: MeterMsg, mut _cmds: ui.Cmds<MeterMsg>) {}
+--
+                v.canvas("signal", size, |mut c, _| { strokes(1u64, mut c) })
+            })
+        }
+    })
+--
+            v.canvas("wire", size, |mut c, _| { overhang(y, mut c) })
+        })
+    })
+}
+--
+                if i < 10 { v.canvas("lines", size, |mut c, _| { strokes(210u64, mut c) }) }
+            })
+        }
+    })
+--

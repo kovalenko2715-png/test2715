@@ -1,0 +1,68 @@
+pub fn ui.View.canvas<Msg>( mut v: ui.View<Msg>, key: str, size: ui.Size, paint: |mut ui.canvas.Ctx, ui.Time| -> (), )
+A box `size` points large whose `paint` fills it with strokes, in the box's own coordinates,
+at the declaring frame's time (`ui.Time` / `Ctx.t_ns`). The painter runs during build before
+declaring the node, so an early exit leaves `v` untouched. Phase 3 (`paint_live`) resolves
+drift, accumulated clip, opacity (`shown.alpha`), and `Style.overlay` into `Shown.live` and
+`encode_gpu` translates them to `shown.presented[node]`, allocating nothing warm. A stroke
+whose style has a `Drift` sets `Rec.drifts` so subsequent `Paint` frames re-evaluate it with no `draw`.
+One canvas holds at most `ui.canvas.CTX_STROKES` (256) strokes and `ui.canvas.CTX_TRIS` (128)
+triangles; extras are not drawn, increment `Rec.dropped`, and are flagged by `ui.lint_layout`.
+Split larger drawings across canvases or use `View.tris` for larger triangle meshes.
+
+pub fn ui.View.on_drag<Msg>(mut v: ui.View<Msg>, send: |ui.DragEvent| -> Option<Msg>)
+Attaches a continuous pointer-drag handler to the current target node in `View.scope`
+(matching `View.on_click`: first inside an open container, right after a closed container, or
+right after a button, rect, text, or icon; no-op on empty scopes, `Scroll` containers, or
+text-field buttons).
+
+While pressed, `send` receives `Start`, `Move` (even outside the control), `End`, and `Cancel`
+events carrying logical coordinates and the control's presented rect at press time. Returning
+`.Some(msg)` dispatches `msg`; returning `.None` leaves app state untouched. Releasing a
+dragged control suppresses its pointer click message (keyboard `Activate` still fires it).
+If called more than once on the same node, the first handler wins (unlike `View.on_click`).
+Pair drag-only nodes with `on_click` or `key` bindings for keyboard accessibility.
+During scratch drag probes, container `body` closures outside this target's ancestor path
+(or after the drag request is handled) are skipped; use explicit `open_*`/`end` when a probe
+must execute a side effect inside a sibling body.
+
+pub fn ui.canvas.Ctx.tri_solid(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, p: ui.canvas.Pt, ink: ui.Color, flags: u32)
+Emits a flat-colored triangle sharing `ink` across all three vertices.
+
+pub const ui.canvas.CTX_TRIS: u64
+The most triangles one canvas box emits; extra triangles are counted in `Ctx.dropped` (and
+preserved on `Rec.dropped`) like strokes past `CTX_STROKES`. For larger meshes use `View.tris`
+or split across canvases.
+
+pub struct ui.canvas.Ctx
+The paint context of one canvas box: the box, the declaring frame's time, active local clip /
+opacity / overlay state, and the strokes emitted so far with how each moves.
+Members:
+  bounds: ui.Rect  // The box the painter draws in, in its own coordinates starting at zero.
+  t_ns: u64  // The frame's present time in nanoseconds.
+  clip: ui.Rect  // Optional local clip rect in canvas coordinates (`Rect.zero()` leaves unclipped).
+  priv clips: [ui.Rect; 256]  // Each emitted stroke's local clip rect in canvas coordinates (`Rect.zero()` leaves it
+    unclipped), parallel to `strokes`; phase 3 intersects it with the node's inherited clip.
+  alpha: f32  // Context opacity multiplier `[0, 1]` applied to every stroke's premultiplied ink.
+  overlay: bool  // When true, sets `STROKE_OVERLAY` in `StrokeInst.meta[2]` on emitted strokes.
+  priv strokes: [ui.engine.StrokeInst; 256]
+  priv drifts: [Drift; 256]
+  priv n: u64
+  priv dropped: u64
+  priv tris: [ui.engine.TriInst; 128]
+  priv tri_clips: [ui.Rect; 128]
+  priv tri_n: u64
+
+pub struct ui.DragEvent
+Snapshot of a pointer drag gesture passed to `View.on_drag`.
+`rect` is the control's unclipped presented logical rect when the drag started.
+Members:
+  kind: DragKind
+  x: f32
+  y: f32
+  start_x: f32
+  start_y: f32
+  dx: f32
+  dy: f32
+  rect: Rect
+error: not found: definition `ui.Drag` — branch main has no such definition; did you mean: ui.Prop, ui.run, ui.DragEvent, ui.DragKind, ui.engine.DragGrip (and 2 more)?
+error: not found: definition `ui.View.sortable` — branch main has no such definition; did you mean: std.Vec.sort_unstable, std.Vec.sort_unstable_by, std.slice.sort_f32_stable, std.slice.sort_f64_stable, std.slice.sort_i32_stable?

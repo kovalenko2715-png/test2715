@@ -1,0 +1,69 @@
+=== ui.View.canvas
+ 1 | namespace ui;
+ 2 | /// A box `size` points large whose `paint` fills it with strokes, in the box's own coordinates,
+ 3 | /// at the declaring frame's time (`ui.Time` / `Ctx.t_ns`). The painter runs during build before
+ 4 | /// declaring the node, so an early exit leaves `v` untouched. Phase 3 (`paint_live`) resolves
+ 5 | /// drift, accumulated clip, opacity (`shown.alpha`), and `Style.overlay` into `Shown.live` and
+ 6 | /// `encode_gpu` translates them to `shown.presented[node]`, allocating nothing warm. A stroke
+ 7 | /// whose style has a `Drift` sets `Rec.drifts` so subsequent `Paint` frames re-evaluate it with no `draw`.
+ 8 | /// One canvas holds at most `ui.canvas.CTX_STROKES` (256) strokes and `ui.canvas.CTX_TRIS` (128)
+ 9 | /// triangles; extras are not drawn, increment `Rec.dropped`, and are flagged by `ui.lint_layout`.
+10 | /// Split larger drawings across canvases or use `View.tris` for larger triangle meshes.
+11 | @inline
+12 | pub fn View.canvas<Msg>(
+13 |     mut v: ui.View<Msg>,
+14 |     key: str,
+15 |     size: ui.Size,
+16 |     paint: |mut ui.canvas.Ctx, ui.Time| -> (),
+17 | ) {
+18 |     let box = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, size.w, size.h), v.now_ns)
+19 |     paint(mut box, ui.Time.from_ns(v.now_ns))
+20 |     let (node, from) = ui.canvas_begin(mut v, key, size)
+21 |     ui.canvas_finish(mut v.decl, node, from, box)
+22 | }
+=== ui.View.on_drag
+ 1 | namespace ui;
+ 2 | /// Attaches a continuous pointer-drag handler to the current target node in `View.scope`
+ 3 | /// (matching `View.on_click`: first inside an open container, right after a closed container, or
+ 4 | /// right after a button, rect, text, or icon; no-op on empty scopes, `Scroll` containers, or
+ 5 | /// text-field buttons).
+ 6 | ///
+ 7 | /// While pressed, `send` receives `Start`, `Move` (even outside the control), `End`, and `Cancel`
+ 8 | /// events carrying logical coordinates and the control's presented rect at press time. Returning
+ 9 | /// `.Some(msg)` dispatches `msg`; returning `.None` leaves app state untouched. Releasing a
+10 | /// dragged control suppresses its pointer click message (keyboard `Activate` still fires it).
+11 | /// If called more than once on the same node, the first handler wins (unlike `View.on_click`).
+12 | /// Pair drag-only nodes with `on_click` or `key` bindings for keyboard accessibility.
+13 | /// During scratch drag probes, container `body` closures outside this target's ancestor path
+14 | /// (or after the drag request is handled) are skipped; use explicit `open_*`/`end` when a probe
+15 | /// must execute a side effect inside a sibling body.
+16 | @inline
+17 | pub fn View.on_drag<Msg>(mut v: ui.View<Msg>, send: |ui.DragEvent| -> Option<Msg>) {
+18 |     if ui.engine.mark_draggable_last(mut v) {
+19 |         if ui.engine.take_drag_event(mut v) is .Some(ev) {
+20 |             if send(ev) is .Some(msg) { v.reply = .Some(move msg) }
+21 |         }
+22 |     }
+23 | }
+=== ui.canvas.Ctx.tri_solid
+1 | namespace ui.canvas;
+2 | /// Emits a flat-colored triangle sharing `ink` across all three vertices.
+3 | pub fn Ctx.tri_solid(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, p: ui.canvas.Pt, ink: ui.Color, flags: u32) {
+4 |     c.tri(a, b, p, ink, ink, ink, flags)
+5 | }
+=== ui.canvas.CTX_TRIS
+1 | namespace ui.canvas;
+2 | /// The most triangles one canvas box emits; extra triangles are counted in `Ctx.dropped` (and
+3 | /// preserved on `Rec.dropped`) like strokes past `CTX_STROKES`. For larger meshes use `View.tris`
+4 | /// or split across canvases.
+5 | pub const CTX_TRIS: u64 = 128u64
+=== ui.Drag
+error: not found: definition `ui.Drag` — branch main has no such definition; did you mean: ui.Prop, ui.run, ui.DragEvent, ui.DragKind, ui.engine.DragGrip (and 2 more)?
+=== ui.DragPhase
+error: not found: definition `ui.DragPhase` — branch main has no such definition
+=== ui.View.on_pinch
+error: not found: definition `ui.View.on_pinch` — branch main has no such definition
+=== ui.View.on_scroll
+error: not found: definition `ui.View.on_scroll` — branch main has no such definition; did you mean: ui.View.open_scroll, ui.View.scroll?
+=== ui.View.on_pointer
+error: not found: definition `ui.View.on_pointer` — branch main has no such definition; did you mean: ui.kit.TooltipState.on_pointer_down?
