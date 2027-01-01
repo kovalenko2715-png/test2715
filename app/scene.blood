@@ -1,0 +1,178 @@
+/// BloodForge 3D editor document model.
+/// Renderer-independent scene data. GPU resources are deliberately not stored here.
+namespace bloodforge.scene
+
+@derive(Copy, Eq, Show)
+pub enum ObjectKind { Mesh, Camera, Light, Empty }
+
+@derive(Copy, Eq, Show)
+pub enum PrimitiveKind { Cube, Plane, UVSphere, Cylinder }
+
+@derive(Copy, Eq, Show)
+pub enum SelectionMode { Object, Vertex, Edge, Face }
+
+@derive(Copy, Eq, Show)
+pub struct Color {
+    pub r: f32 = 0.8
+    pub g: f32 = 0.8
+    pub b: f32 = 0.8
+    pub a: f32 = 1.0
+}
+
+@derive(Copy, Eq, Show)
+pub struct Vertex {
+    pub position: math.Vec3 = math.Vec3.ZERO
+    pub normal: math.Vec3 = math.Vec3.Y
+    pub uv: math.Vec2 = math.Vec2.ZERO
+}
+
+@derive(Copy, Eq, Show)
+pub struct Material {
+    pub id: u32 = 0u32
+    pub name: str = "Material"
+    pub base_color: Color = Color {}
+    pub metallic: f32 = 0.0
+    pub roughness: f32 = 0.7
+}
+
+pub struct Mesh {
+    pub id: u32 = 0u32
+    pub name: str = "Mesh"
+    pub vertices: Vec<Vertex>
+    /// Triangle-list indices. Every three indices form one face.
+    pub indices: Vec<u32>
+    pub material_id: u32 = 0u32
+}
+
+@derive(Copy, Eq, Show)
+pub struct SceneObject {
+    pub id: u32 = 0u32
+    pub parent_id: u32 = 0u32
+    pub name: str = "Object"
+    pub kind: ObjectKind = .Empty
+    pub mesh_id: u32 = 0u32
+    pub transform: math.Transform = math.Transform.IDENTITY
+    pub visible: bool = true
+    pub locked: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub struct Camera {
+    pub position: math.Vec3 = math.Vec3.new(4.0, 3.0, 6.0)
+    pub target: math.Vec3 = math.Vec3.ZERO
+    pub up: math.Vec3 = math.Vec3.Y
+    pub vertical_fov_degrees: f32 = 50.0
+    pub near_clip: f32 = 0.01
+    pub far_clip: f32 = 1000.0
+    pub orbit_distance: f32 = 7.81
+    pub orbit_yaw: f32 = 0.588
+    pub orbit_pitch: f32 = 0.394
+}
+
+pub struct Document {
+    pub version: u32 = 1u32
+    pub name: str = "Untitled"
+    pub objects: Vec<SceneObject>
+    pub meshes: Vec<Mesh>
+    pub materials: Vec<Material>
+    pub camera: Camera = Camera {}
+    pub selected_object: u32 = 0u32
+    pub selection_mode: SelectionMode = .Object
+    pub dirty: bool = false
+    pub next_id: u32 = 1u32
+}
+
+pub fn Document.new(name: str) -> Document {
+    Document { name, objects: Vec.new(), meshes: Vec.new(), materials: Vec.new() }
+}
+
+pub fn Document.allocate_id(mut doc: Document) -> u32 {
+    let id = doc.next_id
+    doc.next_id = if id >= 0xFFFF_FFFEu32 { 1u32 } else { id + 1u32 }
+    doc.dirty = true
+    id
+}
+
+pub fn Mesh.is_valid(mesh: Mesh) -> bool {
+    if mesh.vertices.len() == 0u64 || mesh.indices.len() == 0u64 || mesh.indices.len() % 3u64 != 0u64 {
+        return false
+    }
+    for index in mesh.indices {
+        if index.to_u64() >= mesh.vertices.len() { return false }
+    }
+    true
+}
+
+pub fn Mesh.triangle_count(mesh: Mesh) -> u64 { mesh.indices.len() / 3u64 }
+
+/// Create a real indexed cube mesh: 8 shared positions, 12 triangles.
+/// Face normals are per-vertex placeholders; the renderer computes flat normals per face
+/// until split-normal editing is implemented.
+pub fn Mesh.cube(id: u32, material_id: u32) -> Mesh {
+    let h = 0.5
+    let vertices: Vec<Vertex> = Vec.new()
+    vertices.push(Vertex { position: math.Vec3.new(-h, -h, -h), uv: math.Vec2.new(0.0, 0.0) })
+    vertices.push(Vertex { position: math.Vec3.new( h, -h, -h), uv: math.Vec2.new(1.0, 0.0) })
+    vertices.push(Vertex { position: math.Vec3.new( h,  h, -h), uv: math.Vec2.new(1.0, 1.0) })
+    vertices.push(Vertex { position: math.Vec3.new(-h,  h, -h), uv: math.Vec2.new(0.0, 1.0) })
+    vertices.push(Vertex { position: math.Vec3.new(-h, -h,  h), uv: math.Vec2.new(0.0, 0.0) })
+    vertices.push(Vertex { position: math.Vec3.new( h, -h,  h), uv: math.Vec2.new(1.0, 0.0) })
+    vertices.push(Vertex { position: math.Vec3.new( h,  h,  h), uv: math.Vec2.new(1.0, 1.0) })
+    vertices.push(Vertex { position: math.Vec3.new(-h,  h,  h), uv: math.Vec2.new(0.0, 1.0) })
+    let indices: Vec<u32> = Vec.new()
+    // Front, back, left, right, top, bottom.
+    for i in [4u32, 5u32, 6u32, 4u32, 6u32, 7u32,
+              1u32, 0u32, 3u32, 1u32, 3u32, 2u32,
+              0u32, 4u32, 7u32, 0u32, 7u32, 3u32,
+              5u32, 1u32, 2u32, 5u32, 2u32, 6u32,
+              3u32, 7u32, 6u32, 3u32, 6u32, 2u32,
+              0u32, 1u32, 5u32, 0u32, 5u32, 4u32] {
+        indices.push(i)
+    }
+    Mesh { id, name: "Cube", vertices, indices, material_id }
+}
+
+/// Add a primitive mesh and its scene object to a document.
+pub fn Document.add_cube(mut doc: Document) -> u32 {
+    let mesh_id = doc.allocate_id()
+    let object_id = doc.allocate_id()
+    let material_id = doc.allocate_id()
+    doc.materials.push(Material { id: material_id, name: "Default" })
+    doc.meshes.push(Mesh.cube(mesh_id, material_id))
+    doc.objects.push(SceneObject {
+        id: object_id,
+        name: "Cube",
+        kind: .Mesh,
+        mesh_id,
+        transform: math.Transform.IDENTITY,
+    })
+    doc.selected_object = object_id
+    doc.dirty = true
+    object_id
+}
+
+pub fn Document.find_object(doc: Document, id: u32) -> Option<SceneObject> {
+    for object in doc.objects {
+        if object.id == id { return .Some(object) }
+    }
+    .None
+}
+
+pub fn Document.find_mesh(doc: Document, id: u32) -> Option<Mesh> {
+    for mesh in doc.meshes {
+        if mesh.id == id { return .Some(mesh) }
+    }
+    .None
+}
+
+pub fn Document.validate(doc: Document) -> bool {
+    if doc.version != 1u32 { return false }
+    for mesh in doc.meshes {
+        if !mesh.is_valid() { return false }
+    }
+    for object in doc.objects {
+        if object.kind is .Mesh && doc.find_mesh(object.mesh_id) is .None { return false }
+        if !object.transform.is_finite() { return false }
+    }
+    true
+}
