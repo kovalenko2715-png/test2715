@@ -16,12 +16,12 @@ jobs:
         run: |
           curl -fsSL https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh | sh
           export PATH="$HOME/.blood/bin:$PATH"
-          mkdir -p paladin/out
+          mkdir -p paladin/result
           { ./bloodlathe setup
             ./bloodlathe skeletons
-            ./bloodlathe questions person > paladin/out/questions.json
-          } > paladin/out/log.txt 2>&1 || true
-          cp "$(grep -oE '[^ ]+skeletons[^ ]*\.png' paladin/out/log.txt | head -1)" paladin/out/skeletons.png || true
+            ./bloodlathe questions person > paladin/result/questions.json
+          } > paladin/result/log.txt 2>&1 || true
+          cp "$(grep -oE '[^ ]+skeletons[^ ]*\.png' paladin/result/log.txt | head -1)" paladin/result/skeletons.png || true
           git config user.name ci; git config user.email ci@users.noreply.github.com
-          git add paladin/out; git commit -qm "Lathe output" || exit 0
+          git add paladin/result; git commit -qm "Lathe output" || exit 0
           git pull -q --rebase; git push -q
