@@ -70,8 +70,11 @@ pub fn android_event(
     match std.hot.try_with_box_mut<EditorState, u32>(handle, |mut state| {
         let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
         provide { ui.WindowHost } {
-            ui.android.route(mut state.surface.inner.window, mut state.app, ev)
-            if kind == ui.engine.EV_TICK {
+            // The upstream Android Surface currently exposes frame/present but not a
+            // public event-routing method. Keep the first boot milestone honest:
+            // render on host ticks; input routing is added with the editor surface adapter.
+            let _ = ev
+            if kind == ui.engine.EV_TICK || kind == ui.engine.EV_RESIZE {
                 state.surface.frame(state.app, handle)
             }
             state.surface.requests(0u32, false)
