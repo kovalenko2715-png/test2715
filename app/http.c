@@ -8,6 +8,7 @@
 #include <android/native_activity.h>
 
 extern ANativeActivity *forge_activity;
+extern char *forge_image64;
 
 #define MAX_BODY (4u * 1024u * 1024u)
 
@@ -17,7 +18,7 @@ static uint32_t status;          // HTTP status, or 1 when the request never got
 static uint8_t *body;
 static size_t body_len;
 
-typedef struct { JavaVM *vm; char *url; char *headers; } Job;
+typedef struct { JavaVM *vm; char *url; char *headers; char *post; } Job;   // post == NULL means GET
 
 static void store(uint32_t code, const uint8_t *data, size_t len) {
     pthread_mutex_lock(&lock);
@@ -61,7 +62,7 @@ static void request(JNIEnv *env, Job *job) {
     // no redirects: they could carry the key to another host
     (*env)->CallVoidMethod(env, connection, (*env)->GetMethodID(env, http, "setInstanceFollowRedirects", "(Z)V"), JNI_FALSE);
     (*env)->CallVoidMethod(env, connection, (*env)->GetMethodID(env, http, "setConnectTimeout", "(I)V"), 20000);
-    (*env)->CallVoidMethod(env, connection, (*env)->GetMethodID(env, http, "setReadTimeout", "(I)V"), 30000);
+    (*env)->CallVoidMethod(env, connection, (*env)->GetMethodID(env, http, "setReadTimeout", "(I)V"), 180000);
     jmethodID set = (*env)->GetMethodID(env, http, "setRequestProperty", "(Ljava/lang/String;Ljava/lang/String;)V");
     char *save = NULL;
     for (char *line = strtok_r(job->headers, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
@@ -69,6 +70,20 @@ static void request(JNIEnv *env, Job *job) {
         if (!colon) continue;
         *colon = 0;
         (*env)->CallVoidMethod(env, connection, set, (*env)->NewStringUTF(env, line), (*env)->NewStringUTF(env, colon + 2));
+        if (failed(env)) return;
+    }
+    if (job->post) {
+        (*env)->CallVoidMethod(env, connection, (*env)->GetMethodID(env, http, "setDoOutput", "(Z)V"), JNI_TRUE);
+        jobject sink = (*env)->CallObjectMethod(env, connection, (*env)->GetMethodID(env, http, "getOutputStream", "()Ljava/io/OutputStream;"));
+        if (failed(env)) return;
+        size_t size = strlen(job->post);
+        jbyteArray bytes = (*env)->NewByteArray(env, (jsize)size);
+        if (failed(env)) return;
+        (*env)->SetByteArrayRegion(env, bytes, 0, (jsize)size, (const jbyte *)job->post);
+        jclass output = (*env)->FindClass(env, "java/io/OutputStream");
+        (*env)->CallVoidMethod(env, sink, (*env)->GetMethodID(env, output, "write", "([B)V"), bytes);
+        if (failed(env)) return;
+        (*env)->CallVoidMethod(env, sink, (*env)->GetMethodID(env, output, "close", "()V"));
         if (failed(env)) return;
     }
     jint code = (*env)->CallIntMethod(env, connection, (*env)->GetMethodID(env, http, "getResponseCode", "()I"));
@@ -107,30 +122,51 @@ static void *run(void *arg) {
     }
     free(job->url);
     free(job->headers);
+    free(job->post);
     free(job);
     return NULL;
 }
 
-// Starts one request. headers is "Name: value" lines. Returns 1 if it started.
-int32_t forge_http_start(const uint8_t *url, size_t url_len, const uint8_t *headers, size_t headers_len) {
+// The body template has @IMG@ where the picture goes.
+static char *with_image(const char *body) {
+    const char *mark = strstr(body, "@IMG@");
+    if (!mark || !forge_image64) return NULL;
+    size_t head = (size_t)(mark - body), image = strlen(forge_image64), tail = strlen(mark + 5);
+    char *full = malloc(head + image + tail + 1);
+    if (!full) return NULL;
+    memcpy(full, body, head);
+    memcpy(full + head, forge_image64, image);
+    memcpy(full + head + image, mark + 5, tail + 1);
+    return full;
+}
+
+// Starts one request. headers is "Name: value" lines; an empty body means GET. Returns 1 if it started.
+int32_t forge_http_start(const uint8_t *url, size_t url_len, const uint8_t *headers, size_t headers_len,
+                         const uint8_t *post, size_t post_len) {
     if (forge_activity == NULL) return 0;
     pthread_mutex_lock(&lock);
     int was = busy;
     if (!was) { busy = 1; done = 0; }
     pthread_mutex_unlock(&lock);
     if (was) return 0;
-    Job *job = malloc(sizeof *job);
+    Job *job = calloc(1, sizeof *job);
     if (job) {
         job->vm = forge_activity->vm;
         job->url = strndup((const char *)url, url_len);
         job->headers = strndup((const char *)headers, headers_len);
+        if (post_len) {
+            char *body_template = strndup((const char *)post, post_len);
+            if (body_template) job->post = with_image(body_template);
+            free(body_template);
+        }
         pthread_t thread;
-        if (job->url && job->headers && pthread_create(&thread, NULL, run, job) == 0) {
+        if ((!post_len || job->post) && job->url && job->headers && pthread_create(&thread, NULL, run, job) == 0) {
             pthread_detach(thread);
             return 1;
         }
         free(job->url);
         free(job->headers);
+        free(job->post);
         free(job);
     }
     store(1, NULL, 0);

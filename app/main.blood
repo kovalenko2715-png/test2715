@@ -4,7 +4,7 @@ const PAGE: u64 = 30u64
 
 enum Msg {
     Pick(u64), Key(str), Base(str), PasteKey, PasteBase, Clear,
-    Load, Prev, Next, Select(u64),
+    Load, Prev, Next, Select(u64), Newest, Older, Newer, Analyze,
 }
 
 extern service Clipboard {
@@ -12,9 +12,13 @@ extern service Clipboard {
 }
 
 extern service Net {
-    fn start(url: [u8], headers: [u8]) -> i32 = "forge_http_start"
+    fn start(url: [u8], headers: [u8], body: [u8]) -> i32 = "forge_http_start"
     fn poll() -> u64 = "forge_http_poll"
     fn body(mut out: [u8]) -> u64 = "forge_http_read"
+}
+
+extern service Gallery {
+    fn load(index: u32, mut name: [u8]) -> i32 = "forge_image_load"
 }
 
 struct State {
@@ -29,6 +33,13 @@ struct State {
     models: Vec<str>
     page: u64 = 0u64
     chosen: str = ""
+    want_picture: bool = false
+    picture: str = ""
+    picture_index: u32 = 0u32
+    note: str = ""
+    want_analyze: bool = false
+    analyzing: bool = false
+    answer: str = ""
 }
 
 struct App {
@@ -93,6 +104,95 @@ fn parse_models(body: str, gemini: bool) -> Vec<str> {
     out
 }
 
+const ASK: str = "Опиши персонажа или предмет на картинке для создания 3D-модели: что это, пропорции, поза, части тела, одежда, материалы и цвета. Ответь по-русски, коротко."
+
+fn chat_url(i: u64, base: str, model: str) -> str {
+    if i == 0u64 { "https://api.openai.com/v1/chat/completions" }
+    else if i == 1u64 { "https://api.anthropic.com/v1/messages" }
+    else if i == 2u64 { "https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent" }
+    else if i == 3u64 { "https://openrouter.ai/api/v1/chat/completions" }
+    else if i == 4u64 { "https://api.meta.ai/v1/chat/completions" }
+    else if i == 5u64 { "https://api.mistral.ai/v1/chat/completions" }
+    else if i == 6u64 { "https://api.groq.com/openai/v1/chat/completions" }
+    else if i == 7u64 { "https://api.deepseek.com/chat/completions" }
+    else if i == 8u64 { "https://api.x.ai/v1/chat/completions" }
+    else if i == 9u64 { "https://api.together.xyz/v1/chat/completions" }
+    else { "${base}/chat/completions" }
+}
+
+// @IMG@ is replaced with the picture when the request is sent.
+fn chat_body(i: u64, model: str) -> str {
+    if i == 1u64 {
+        "{\"model\":\"${model}\",\"max_tokens\":2000,\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/jpeg\",\"data\":\"@IMG@\"}},{\"type\":\"text\",\"text\":\"${ASK}\"}]}]}"
+    } else if i == 2u64 {
+        "{\"contents\":[{\"parts\":[{\"inline_data\":{\"mime_type\":\"image/jpeg\",\"data\":\"@IMG@\"}},{\"text\":\"${ASK}\"}]}]}"
+    } else {
+        "{\"model\":\"${model}\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"${ASK}\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/jpeg;base64,@IMG@\"}}]}]}"
+    }
+}
+
+fn hex(c: u8) -> u32 {
+    if c >= 48u8 && c <= 57u8 { (c - 48u8).to_u32() }
+    else if c >= 97u8 && c <= 102u8 { (c - 87u8).to_u32() }
+    else if c >= 65u8 && c <= 70u8 { (c - 55u8).to_u32() }
+    else { 0u32 }
+}
+
+fn push_utf8(mut out: Vec<u8>, c: u32) {
+    if c < 0x80u32 {
+        out.push(c.to_u8())
+    } else if c < 0x800u32 {
+        out.push((0xC0u32 | (c >> 6u32)).to_u8())
+        out.push((0x80u32 | (c & 0x3Fu32)).to_u8())
+    } else {
+        out.push((0xE0u32 | (c >> 12u32)).to_u8())
+        out.push((0x80u32 | ((c >> 6u32) & 0x3Fu32)).to_u8())
+        out.push((0x80u32 | (c & 0x3Fu32)).to_u8())
+    }
+}
+
+// The first string value of `key` in a JSON text, unescaped. Empty when there is none.
+fn json_string(b: [u8], key: str) -> str {
+    let k = std.bytes.of_str("\"${key}\"")
+    let n = b.len()
+    let m = k.len()
+    let i = 0u64
+    while i + m < n {
+        let same = true
+        for j in 0u64..m {
+            if b[i + j] != k[j] { same = false }
+        }
+        i += 1u64
+        if !same { continue }
+        let p = i + m - 1u64
+        while p < n && (b[p] == 32u8 || b[p] == 10u8 || b[p] == 58u8) { p += 1u64 }
+        if p >= n || b[p] != 34u8 { continue }
+        p += 1u64
+        let out: Vec<u8> = []
+        while p < n && b[p] != 34u8 {
+            let c = b[p]
+            if c == 92u8 && p + 1u64 < n {
+                p += 1u64
+                let e = b[p]
+                if e == 110u8 { out.push(10u8) }
+                else if e == 116u8 || e == 114u8 { out.push(32u8) }
+                else if e == 117u8 && p + 4u64 < n {
+                    let code = (hex(b[p + 1u64]) << 12u32) | (hex(b[p + 2u64]) << 8u32) | (hex(b[p + 3u64]) << 4u32) | hex(b[p + 4u64])
+                    p += 4u64
+                    // emoji come as two surrogate halves; leave them out
+                    if code < 0xD800u32 || code > 0xDFFFu32 { push_utf8(mut out, code) }
+                }
+                else { out.push(e) }
+            } else {
+                out.push(c)
+            }
+            p += 1u64
+        }
+        return try { out.view_of().to_str()? } catch { _ => "" }
+    }
+    ""
+}
+
 fn key_msg(move text: str) -> Msg { Msg.Key(text) }
 fn base_msg(move text: str) -> Msg { Msg.Base(text) }
 
@@ -132,6 +232,23 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         v.text("status", s.status, muted)
         if s.chosen != "" {
             v.text("selected", "Выбрана: ${s.chosen}", ui.StyleId.none())
+        }
+        ui.kit.button(mut v, "newest", "Взять последнюю картинку", btn, .Dark, .Newest)
+        if s.picture != "" {
+            v.text("picture", "Картинка: ${s.picture}", ui.StyleId.none())
+            v.row("pick", ui.Box { gap: 8.0 }) { mut v =>
+                ui.kit.button(mut v, "older", "Постарше", other, .Dark, .Older)
+                ui.kit.button(mut v, "newer", "Поновее", other, .Dark, .Newer)
+            }
+            ui.kit.button(mut v, "analyze", "Разобрать картинку", btn, .Dark, .Analyze)
+        }
+        v.text("note", s.note, muted)
+        let line = 0u64
+        for part in s.answer.split("\n") {
+            if part.trim() != "" {
+                v.text("a${line}", part.clone(), ui.StyleId.none())
+                line += 1u64
+            }
         }
         for i in start..total {
             if i < start + PAGE {
@@ -174,6 +291,19 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Prev => if s.page > 0u64 { s.page -= 1u64 }
         .Next => s.page += 1u64
         .Select(i) => if i < s.models.len() { s.chosen = s.models[i].clone() }
+        .Newest => {
+            s.picture_index = 0u32
+            s.want_picture = true
+        }
+        .Older => {
+            s.picture_index += 1u32
+            s.want_picture = true
+        }
+        .Newer => if s.picture_index > 0u32 {
+            s.picture_index -= 1u32
+            s.want_picture = true
+        }
+        .Analyze => s.want_analyze = true
     }
     move cmds
 }
@@ -186,6 +316,7 @@ fn clipboard_text() -> str needs { Clipboard } {
 
 fn begin_load(mut s: State) needs { Net } {
     if s.loading { return }
+    if s.analyzing { return }
     forget(mut s)
     if s.key == "" {
         s.status = "Сначала вставь ключ"
@@ -199,7 +330,8 @@ fn begin_load(mut s: State) needs { Net } {
     let headers = auth_headers(s.provider, s.key)
     let url_bytes = std.bytes.of_str(url)
     let header_bytes = std.bytes.of_str(headers)
-    if Net.start(url_bytes.view_of(), header_bytes.view_of()) == 1 {
+    let empty: Vec<u8> = []
+    if Net.start(url_bytes.view_of(), header_bytes.view_of(), empty.view_of()) == 1 {
         s.loading = true
         s.status = "Загружаю..."
     } else {
@@ -223,6 +355,69 @@ fn finish_load(mut s: State) -> bool needs { Net } {
         let short: Vec<u8> = [buf[i] for i in 0u64..n if i < 300u64]
         let detail = try { short.to_str()? } catch { _ => "" }
         s.status = if code == 1u64 { "Нет связи: ${detail}" } else { "Ошибка ${code}: ${detail}" }
+    }
+    true
+}
+
+fn pick_picture(mut s: State) needs { Gallery } {
+    if s.analyzing { return }
+    let buf = [0u8; 200]
+    let result = Gallery.load(s.picture_index, mut buf)
+    if result == 1 {
+        let end = 0u64
+        while end < 200u64 && buf[end] != 0u8 { end += 1u64 }
+        s.picture = try { buf[0u64..end].to_str()? } catch { _ => "без имени" }
+        s.note = ""
+        s.answer = ""
+    } else if result == 2 {
+        s.note = "Разреши доступ к фото и нажми ещё раз"
+    } else if result == 3 {
+        if s.picture_index > 0u32 { s.picture_index -= 1u32 }
+        s.note = "Больше картинок нет"
+    } else {
+        s.picture = ""
+        s.note = "Не удалось открыть картинку"
+    }
+}
+
+fn begin_analyze(mut s: State) needs { Net } {
+    if s.loading || s.analyzing { return }
+    s.answer = ""
+    if s.key == "" {
+        s.note = "Сначала вставь ключ"
+        return
+    }
+    if s.chosen == "" {
+        s.note = "Сначала выбери модель из списка"
+        return
+    }
+    if s.picture == "" { return }
+    let url = std.bytes.of_str(chat_url(s.provider, s.base, s.chosen))
+    let headers = std.bytes.of_str("${auth_headers(s.provider, s.key)}Content-Type: application/json\n")
+    let body = std.bytes.of_str(chat_body(s.provider, s.chosen))
+    if Net.start(url.view_of(), headers.view_of(), body.view_of()) == 1 {
+        s.analyzing = true
+        s.note = "Модель смотрит на картинку..."
+    } else {
+        s.note = "Не удалось начать запрос"
+    }
+}
+
+fn finish_analyze(mut s: State) -> bool needs { Net } {
+    let result = Net.poll()
+    if result == 0u64 { return false }
+    s.analyzing = false
+    let code = result >> 32u64
+    let size = result & 0xFFFF_FFFFu64
+    let buf: Vec<u8> = [0u8 for _ in 0u64..size]
+    let n = Net.body(mut buf)
+    if code == 200u64 {
+        let field = if s.provider == 1u64 || s.provider == 2u64 { "text" } else { "content" }
+        s.answer = json_string(buf[0u64..n], field)
+        s.note = if s.answer == "" { "Модель не прислала текст, попробуй другую" } else { "Готово" }
+    } else {
+        let message = json_string(buf[0u64..n], "message")
+        s.note = if code == 1u64 { "Нет связи" } else { "Ошибка ${code}: ${message}" }
     }
     true
 }
@@ -252,7 +447,7 @@ pub fn blood_android_event(
     now_ns: u64,
     reduce_motion: bool,
     text: [u8],
-) -> u32 needs { Clipboard, Net, ui.WindowHost } {
+) -> u32 needs { Clipboard, Gallery, Net, ui.WindowHost } {
     let _ = text
     let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
     let result = std.hot.try_with_box_mut<App, u32>(handle) { mut app =>
@@ -272,7 +467,20 @@ pub fn blood_android_event(
             begin_load(mut app.state)
             app.surface.inner.window.invalidate()
         }
+        if app.state.want_picture {
+            app.state.want_picture = false
+            pick_picture(mut app.state)
+            app.surface.inner.window.invalidate()
+        }
+        if app.state.want_analyze {
+            app.state.want_analyze = false
+            begin_analyze(mut app.state)
+            app.surface.inner.window.invalidate()
+        }
         if kind == ui.engine.EV_TICK {
+            if app.state.analyzing && finish_analyze(mut app.state) {
+                app.surface.inner.window.invalidate()
+            }
             if app.state.loading && finish_load(mut app.state) {
                 app.surface.inner.window.invalidate()
             }
@@ -280,7 +488,7 @@ pub fn blood_android_event(
         }
         let flags = ui.android.Surface.requests(app.surface, 0u32, false)
         // keep ticking while an answer is on its way
-        if app.state.loading { flags | 1u32 } else { flags }
+        if app.state.loading || app.state.analyzing { flags | 1u32 } else { flags }
     }
     match result {
         .Some(flags) => flags
