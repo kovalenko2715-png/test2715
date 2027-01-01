@@ -46,9 +46,11 @@ jobs:
           blood pkg fetch || true
           find "$HOME/.blood" -maxdepth 6 -type d > $GITHUB_WORKSPACE/probe/tree.txt
           W=$GITHUB_WORKSPACE/probe
-          blood show --docs ui.View.field ui.FieldSpec ui.TextField ui.TextChange ui.View.button ui.View.text ui.View.scroll > $W/sig-field.txt 2>&1 || true
-          blood show ui.View.field ui.FieldSpec ui.View.scroll --sig >> $W/sig-field.txt 2>&1 || true
-          blood map 'ui.TextField.*' > $W/map-field.txt 2>&1 || true
+          blood map ui --sig > $W/map-ui.txt 2>&1 || blood map ui > $W/map-ui.txt 2>&1 || true
+          blood map 'ui.View.*' --sig > $W/map-view.txt 2>&1 || true
+          blood pkg search 3d > $W/pkg-3d.txt 2>&1 || true
+          blood pkg search gpu >> $W/pkg-3d.txt 2>&1 || true
+          blood pkg search gl >> $W/pkg-3d.txt 2>&1 || true
       - name: Save results to branch
         if: always()
         run: |
