@@ -47,7 +47,7 @@ jobs:
           find "$HOME/.blood" -maxdepth 6 -type d > $GITHUB_WORKSPACE/probe/tree.txt
           W=$GITHUB_WORKSPACE/probe
           blood show --docs ui.View.canvas ui.View.on_drag ui.canvas.Ctx.tri_solid ui.canvas.CTX_TRIS ui.canvas.Ctx ui.DragEvent ui.Drag ui.View.sortable > $W/sig-canvas.txt 2>&1 || true
-          for n in ui.View.canvas ui.View.on_drag ui.canvas.Ctx.tri_solid ui.canvas.CTX_TRIS ui.Drag ui.DragPhase ui.View.on_pinch ui.View.on_scroll ui.View.on_pointer; do echo "=== $n"; blood show $n 2>&1 | head -60; done > $W/src-canvas.txt || true
+          for n in ui.View.tris ui.DragEvent ui.DragKind ui.engine.TriInst ui.canvas.Ctx.tri; do echo "=== $n"; blood show $n 2>&1 | head -60; done > $W/src-canvas.txt || true
           grep -rhA3 '\.canvas("' $HOME/.cache/blood/v1/pkgs | head -60 > $W/ex-canvas.txt || true
       - name: Save results to branch
         if: always()
