@@ -5,14 +5,14 @@ Reading state information...
 Solving dependencies...
 The following NEW packages will be installed:
   lld
-0 upgraded, 1 newly installed, 0 to remove and 16 not upgraded.
+0 upgraded, 1 newly installed, 0 to remove and 1 not upgraded.
 Need to get 3524 B of archives.
 After this operation, 19.5 kB of additional disk space will be used.
-Get:1 file:/etc/apt/apt-mirrors.txt Mirrorlist [152 B]
-Get:2 http://us-west-2.ec2.archive.ubuntu.com/ubuntu resolute/universe amd64v3 lld amd64 1:21.1.6-71 [3524 B]
-Fetched 3524 B in 0s (56.4 kB/s)
+Get:1 file:/etc/apt/apt-mirrors.txt Mirrorlist [144 B]
+Get:2 http://azure.archive.ubuntu.com/ubuntu resolute/universe amd64v3 lld amd64 1:21.1.6-71 [3524 B]
+Fetched 3524 B in 0s (96.3 kB/s)
 Selecting previously unselected package lld:amd64.
-(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 214573 files and directories currently installed.)
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 214915 files and directories currently installed.)
 Preparing to unpack .../lld_1%3a21.1.6-71_amd64v3.deb ...
 Unpacking lld:amd64 (1:21.1.6-71) ...
 Setting up lld:amd64 (1:21.1.6-71) ...
@@ -54,40 +54,45 @@ Thread model: posix
 InstalledDir: /usr/lib/llvm-21/bin
 + echo NDK=/usr/local/lib/android/sdk/ndk/27.3.13750724
 NDK=/usr/local/lib/android/sdk/ndk/27.3.13750724
-+ find /home/runner/.blood -ipath '*android*'
-+ head -200
-+ find /home/runner/.blood -iname '*.md'
-+ head -300
-+ blood guide
-+ blood show --docs ui.android
-error: package.lock: `blas` exceeds its package.blood edge: the ref pin (expected refs/tags/v0.0.30 for toolchain 0.0.30; run blood pkg update)
-+ true
-+ blood show --docs std.net
-error: not found: definition `std.net` — branch main has no such definition; did you mean: std.Set, std.Gen, std.Vec, std.rt.net_wait_slice_ns, bind.remaining_budget (and 3 more)?
-+ true
-+ blood show --docs std.http
-error: not found: definition `std.http` — branch main has no such definition; did you mean: std.Iter, std.Map, std.Set, std.json.Show_for_PutStrOptions, std.json.try_push_str_bytes_spare (and 3 more)?
-+ true
+++ echo /home/runner/.blood/toolchains/v0.0.30
++ T=/home/runner/.blood/toolchains/v0.0.30
++ cp -r /home/runner/.blood/toolchains/v0.0.30/share/guide /home/runner/.blood/toolchains/v0.0.30/share/skill probe/
++ blood pkg search ui
 + mkdir -p /tmp/w
 + cd /tmp/w
-+ blood new hello
-created Blood package 'hello' in hello
++ blood new app
+created Blood package 'app' in app
 
 Next steps:
-  cd ./hello
+  cd ./app
   blood check
   blood test
   blood run
-+ cd hello
-+ find . -type f
-+ head -30
-./package.blood
-./main.blood
-./.gitattributes
-./.gitignore
-./AGENTS.md
-+ blood build --target android-arm64
-ok: built hello.main -> hello
-+ find . -type f -size +10k
-+ head
-./hello
++ cd app
++ printf 'Package {\n    name: "app"\n    deps: [ Dep { name: "ui", source: .Blood }, Dep { name: "http", source: .Blood } ]\n}\n'
++ blood pkg update
+pkg: authority approval required (no files modified)
+  direct dependency 'http' requires caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    manifest: Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    flags:    --caps Clock,Fs,Net,Process,Random,Scheduler
+  transitive dependency 'schedule' (via http -> schedule) requires caps: [.Clock]
+    grants:   Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+  transitive dependency 'tls' (via http -> tls) requires caps: [.Fs]
+    grants:   Grant { via: ["http", "tls"], source: .Blood, caps: [.Fs] }
+  transitive dependency 'tls.io' (via http -> tls.io) requires caps: [.Fs, .Net]
+    grants:   Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+  direct dependency 'ui' requires allow_ffi: true (ffi (13 c_sources, 20 libs)), allow_callbacks: ["blood_ui_live_relayout_cb"]
+    manifest: Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    flags:    --allow-ffi --allow-callback blood_ui_live_relayout_cb
++ true
++ for d in ui ui.android http
++ blood show --docs ui
++ true
++ for d in ui ui.android http
++ blood show --docs ui.android
++ true
++ for d in ui ui.android http
++ blood show --docs http
++ true
++ head -200
++ find /home/runner/.blood -ipath '*android*'
