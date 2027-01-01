@@ -60,6 +60,15 @@ jobs:
                   shutil.copy2(item, target)
           PY
 
+          # Keep upstream CI definitions as source references outside the active
+          # GitHub Actions folder. The connected GitHub App token cannot push
+          # new workflow files without the separate workflows permission.
+          if [ -d .github/workflows ]; then
+            mkdir -p upstream-ci
+            mv .github/workflows upstream-ci/workflows
+            rmdir .github 2>/dev/null || true
+          fi
+
           mkdir -p .github/workflows
           cp /tmp/import-bloodlathe.yml .github/workflows/import-bloodlathe.yml
 
