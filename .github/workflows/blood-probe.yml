@@ -37,10 +37,12 @@ jobs:
               ]
           }
           P
-          blood pkg update --allow-ffi --allow-callback blood_ui_live_relayout_cb --caps Clock,Fs,Net,Process,Random,Scheduler || true
+          blood pkg lock || true
+          blood pkg fetch || true
+          find "$HOME/.blood" -maxdepth 6 -type d > $GITHUB_WORKSPACE/probe/tree.txt
           for d in ui.android http.Client; do blood show --docs $d > $GITHUB_WORKSPACE/probe/docs-$d.txt 2>&1 || true; done
           find "$HOME/.blood" /tmp/w -iname '*android*' > $GITHUB_WORKSPACE/probe/android-files.txt
-          U=$(dirname "$(find "$HOME/.blood" -path '*pkg/ui/android/package.blood' | head -1)")
+          F=$(find "$HOME/.blood" -path "*ui/android/package.blood" | head -1); U=${F%/package.blood}
           echo "android pkg at $U"
           if [ -d "$U" ]; then mkdir -p $GITHUB_WORKSPACE/probe/ui-android-src; cp -r $U/. $GITHUB_WORKSPACE/probe/ui-android-src/; du -sh $GITHUB_WORKSPACE/probe/ui-android-src; fi
       - name: Save results to branch
