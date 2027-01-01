@@ -5,14 +5,14 @@ Reading state information...
 Solving dependencies...
 The following NEW packages will be installed:
   lld
-0 upgraded, 1 newly installed, 0 to remove and 1 not upgraded.
+0 upgraded, 1 newly installed, 0 to remove and 16 not upgraded.
 Need to get 3524 B of archives.
 After this operation, 19.5 kB of additional disk space will be used.
-Get:1 file:/etc/apt/apt-mirrors.txt Mirrorlist [144 B]
-Get:2 http://azure.archive.ubuntu.com/ubuntu resolute/universe amd64v3 lld amd64 1:21.1.6-71 [3524 B]
-Fetched 3524 B in 0s (58.3 kB/s)
+Get:1 file:/etc/apt/apt-mirrors.txt Mirrorlist [152 B]
+Get:2 http://us-west-2.ec2.archive.ubuntu.com/ubuntu resolute/universe amd64v3 lld amd64 1:21.1.6-71 [3524 B]
+Fetched 3524 B in 0s (115 kB/s)
 Selecting previously unselected package lld:amd64.
-(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 214915 files and directories currently installed.)
+(Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 214573 files and directories currently installed.)
 Preparing to unpack .../lld_1%3a21.1.6-71_amd64v3.deb ...
 Unpacking lld:amd64 (1:21.1.6-71) ...
 Setting up lld:amd64 (1:21.1.6-71) ...
@@ -71,25 +71,19 @@ Next steps:
 + cd app
 + cat
 + blood pkg lock
-pkg: `schedule` exceeds its package.blood edge: transitive dep 'schedule' (via http -> schedule) requires caps: [] and allow_ffi: false unless a root Grant approves this tree (blake3:31fc3f5d5375206b5f348e54aa52891b1c5b9d6995e16429f0b773590a720351)
-authority approval required (no files modified):
-  transitive dependency 'schedule' (via http -> schedule) requires caps: [.Clock]
-    grants:   Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
-  transitive dependency 'tls' (via http -> tls) requires caps: [.Fs]
-    grants:   Grant { via: ["http", "tls"], source: .Blood, caps: [.Fs] }
-  transitive dependency 'tls.io' (via http -> tls.io) requires caps: [.Fs, .Net]
-    grants:   Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
-+ true
+pkg: 16 verified dependencies
+  ui: ffi (13 c_sources, 20 libs)
+  ui.android: ffi (0 c_sources, 0 libs)
 + blood pkg fetch
-pkg: manifest missing: package.lock
-+ true
+pkg: 16 verified dependencies
+  ui: ffi (13 c_sources, 20 libs)
+  ui.android: ffi (0 c_sources, 0 libs)
 + find /home/runner/.blood -maxdepth 6 -type d
 + for d in ui.android http.Client
 + blood show --docs ui.android
 + true
 + for d in ui.android http.Client
 + blood show --docs http.Client
-+ true
 + find /home/runner/.blood /tmp/w -iname '*android*'
 ++ find /home/runner/.blood -path '*ui/android/package.blood'
 ++ head -1
