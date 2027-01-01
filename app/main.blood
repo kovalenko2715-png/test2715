@@ -108,7 +108,7 @@ fn parse_models(body: str, gemini: bool) -> Vec<str> {
     out
 }
 
-const ASK: str = "Опиши персонажа или предмет на картинке для создания 3D-модели: что это, пропорции, поза, части тела, одежда, материалы и цвета. Ответь по-русски, коротко."
+const ASK: str = "Опиши персонажа или предмет на картинке для создания 3D-модели: что это, пропорции, поза, части тела, одежда, материалы и цвета. Ответь по-русски, коротко, простым текстом без разметки: без звёздочек и решёток."
 
 fn chat_url(i: u64, base: str, model: str) -> str {
     if i == 0u64 { "https://api.openai.com/v1/chat/completions" }
@@ -132,7 +132,7 @@ fn chat_body(i: u64, model: str) -> str {
         "{\"contents\":[{\"parts\":[{\"inline_data\":{\"mime_type\":\"image/jpeg\",\"data\":\"@IMG@\"}},{\"text\":\"${ASK}\"}]}]}"
     } else {
         // without a limit OpenRouter reserves the model's largest answer and may refuse for lack of credits
-        let limit = if i == 3u64 { "\"max_tokens\":1000," } else { "" }
+        let limit = if i == 3u64 { "\"max_tokens\":4000,\"reasoning\":{\"effort\":\"low\"}," } else { "" }
         "{\"model\":\"${model}\",${limit}\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"${ASK}\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/jpeg;base64,@IMG@\"}}]}]}"
     }
 }
@@ -457,7 +457,8 @@ fn finish_analyze(mut s: State) -> bool needs { Net } {
     if code == 200u64 {
         let field = if s.provider == 1u64 || s.provider == 2u64 { "text" } else { "content" }
         s.answer = json_string(buf[0u64..n], field)
-        s.note = if s.answer == "" { "Модель не прислала текст, попробуй другую" } else { "Готово" }
+        let stopped = json_string(buf[0u64..n], "finish_reason")
+        s.note = if stopped == "length" { "Ответ обрезан: не хватило лимита" } else if s.answer == "" { "Модель не прислала текст, попробуй другую" } else { "Готово" }
     } else {
         let message = json_string(buf[0u64..n], "message")
         s.note = if code == 1u64 { "Нет связи" } else { "Ошибка ${code}: ${message}" }
