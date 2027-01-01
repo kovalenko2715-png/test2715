@@ -1,0 +1,27 @@
+name: Lathe
+on:
+  push:
+    branches: [blood-app]
+    paths: ["paladin/**", ".github/workflows/lathe.yml"]
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Run
+        run: |
+          curl -fsSL https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh | sh
+          export PATH="$HOME/.blood/bin:$PATH"
+          mkdir -p paladin/out
+          { ./bloodlathe setup
+            ./bloodlathe skeletons
+            ./bloodlathe questions person > paladin/out/questions.json
+          } > paladin/out/log.txt 2>&1 || true
+          cp "$(grep -oE '[^ ]+skeletons[^ ]*\.png' paladin/out/log.txt | head -1)" paladin/out/skeletons.png || true
+          git config user.name ci; git config user.email ci@users.noreply.github.com
+          git add paladin/out; git commit -qm "Lathe output" || exit 0
+          git pull -q --rebase; git push -q
