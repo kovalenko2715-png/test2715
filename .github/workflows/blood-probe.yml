@@ -27,10 +27,22 @@ jobs:
           cp -r $T/share/guide $T/share/skill probe/
           blood pkg search ui > probe/pkg-ui.txt 2>&1 || true
           mkdir -p /tmp/w && cd /tmp/w && blood new app && cd app
-          printf 'Package {\n    name: "app"\n    deps: [ Dep { name: "ui", source: .Blood }, Dep { name: "http", source: .Blood } ]\n}\n' > package.blood
-          blood pkg update || true
-          for d in ui ui.android http; do blood show --docs $d > $GITHUB_WORKSPACE/probe/docs-$d.txt 2>&1 || true; done
-          find "$HOME/.blood" -ipath '*android*' | head -200 > $GITHUB_WORKSPACE/probe/android-files.txt
+          cat > package.blood <<'P'
+          Package {
+              name: "app"
+              deps: [
+                  Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+                  Dep { name: "ui.android", source: .Blood, allow_ffi: true },
+                  Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+              ]
+          }
+          P
+          blood pkg update --allow-ffi --allow-callback blood_ui_live_relayout_cb --caps Clock,Fs,Net,Process,Random,Scheduler || true
+          for d in ui.android http.Client; do blood show --docs $d > $GITHUB_WORKSPACE/probe/docs-$d.txt 2>&1 || true; done
+          find "$HOME/.blood" /tmp/w -iname '*android*' > $GITHUB_WORKSPACE/probe/android-files.txt
+          U=$(dirname "$(find "$HOME/.blood" -path '*pkg/ui/android/package.blood' | head -1)")
+          echo "android pkg at $U"
+          if [ -d "$U" ]; then mkdir -p $GITHUB_WORKSPACE/probe/ui-android-src; cp -r $U/. $GITHUB_WORKSPACE/probe/ui-android-src/; du -sh $GITHUB_WORKSPACE/probe/ui-android-src; fi
       - name: Save results to branch
         if: always()
         run: |
