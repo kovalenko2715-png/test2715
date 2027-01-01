@@ -1,0 +1,197 @@
+/home/runner/.cache/blood/v1/pkgs/c34e02f4634a8549b322a9b78ea69443089e67f3179f0afd1a7b05e53458feb2/cursor.blood:
+  pub fn ui.View.cursor<Msg>(mut v: ui.View<Msg>, cursor: ui.PointerCursor)
+/home/runner/.cache/blood/v1/pkgs/c34e02f4634a8549b322a9b78ea69443089e67f3179f0afd1a7b05e53458feb2/editor.blood:
+  pub fn ui.View.editor<Msg>( mut v: View<Msg>, key: str, label: str, s: SharedDocument, owner: ui.authority.Owner, spec: ui.EditorSpec = ui.EditorSpec {}, send: (move ui.EditorChange) -> Msg, )
+/home/runner/.cache/blood/v1/pkgs/c34e02f4634a8549b322a9b78ea69443089e67f3179f0afd1a7b05e53458feb2/gpu/paint_rect.blood:
+  pub fn ui.View.paint_rect<Msg>(mut v: View<Msg>, mark: ui.PaintRect) -> bool
+/home/runner/.cache/blood/v1/pkgs/c34e02f4634a8549b322a9b78ea69443089e67f3179f0afd1a7b05e53458feb2/live_box.blood:
+  pub fn ui.View.live_box<Msg>(mut v: View<Msg>, slot: u32) -> bool
+  pub fn ui.View.paint_group<Msg>(v: View<Msg>) -> Option<u32>
+/home/runner/.cache/blood/v1/pkgs/c34e02f4634a8549b322a9b78ea69443089e67f3179f0afd1a7b05e53458feb2/memo.blood:
+  pub fn ui.View.abort_memo<Msg>(mut v: View<Msg>, move group: MemoGroup)
+  pub fn ui.View.begin_memo<Msg: std.Clone>(mut v: View<Msg>, key: str, stamp: u64) -> Option<MemoGroup>
+  pub fn ui.View.begin_memo_bytes<Msg: std.Clone>(mut v: View<Msg>, key: [u8], stamp: u64) -> Option<MemoGroup>
+  pub fn ui.View.begin_memo_prefixed<Msg: std.Clone>(mut v: View<Msg>, prefix: str, ix: u64, stamp: u64) -> Option<MemoGroup>
+  pub fn ui.View.end_memo<Msg: std.Clone>(mut v: View<Msg>, move group: MemoGroup)
+  pub fn ui.View.memo<Msg: std.Clone + std.Storable, D: ui.Stamp>(mut v: View<Msg>, key: str, deps: D, body: fn(mut ui.View<Msg>, D) -> ())
+  pub fn ui.View.memo2<Msg: std.Clone + std.Storable, A: ui.Stamp, B: ui.Stamp>( mut v: View<Msg>, key: str, a: A, b: B, body: fn(mut ui.View<Msg>, A, B) -> (), )
+  pub fn ui.View.memo3<Msg: std.Clone + std.Storable, A: ui.Stamp, B: ui.Stamp, C: ui.Stamp>( mut v: View<Msg>, key: str, a: A, b: B, c: C, body: fn(mut ui.View<Msg>, A, B, C) -> (), )
+  pub fn ui.View.memo_bytes<Msg: std.Clone + std.Storable, D: ui.Stamp>(mut v: View<Msg>, key: [u8], deps: D, body: fn(mut ui.View<Msg>, D) -> ())
+  pub fn ui.View.memo_edit<Msg>(mut v: View<Msg>, node: u64)
+  pub fn ui.View.memo_invalidate<Msg>(mut v: View<Msg>, node: u64)
+  pub fn ui.View.memo_prefixed<Msg: std.Clone + std.Storable, D: ui.Stamp>( mut v: View<Msg>, prefix: str, ix: u64, deps: D, body: fn(mut ui.View<Msg>, D) -> (), )
+  pub fn ui.View.reset_memo<Msg>(mut v: View<Msg>)
+  pub fn ui.View.take_memo<Msg>(mut v: View<Msg>, mut other: View<Msg>)
+  pub fn ui.View.trim_memo<Msg>(mut v: View<Msg>, keep_runs: bool)
+/home/runner/.cache/blood/v1/pkgs/c34e02f4634a8549b322a9b78ea69443089e67f3179f0afd1a7b05e53458feb2/paint_text.blood:
+  pub fn ui.View.paint_text<Msg>(mut v: ui.View<Msg>, text: str, mark: ui.PaintText) -> bool
+/home/runner/.cache/blood/v1/pkgs/c34e02f4634a8549b322a9b78ea69443089e67f3179f0afd1a7b05e53458feb2/slab/memo_layout.blood:
+  pub fn ui.View.place_regions<Msg, T: ui.engine.TextSystem>(mut v: View<Msg>, text: T, mut l: ui.engine.Laid) -> bool
+  pub fn ui.View.place_regions_with<Msg, T: ui.engine.TextSystem>(mut v: View<Msg>, text: T, mut l: ui.engine.Laid) -> bool needs { ui.engine.HostTextOps }
+/home/runner/.cache/blood/v1/pkgs/c34e02f4634a8549b322a9b78ea69443089e67f3179f0afd1a7b05e53458feb2/text/slide.blood:
+  pub fn ui.View.slide_text<Msg>(mut v: View<Msg>, dx: f32, dy: f32, fade_y: f32) -> bool
+/home/runner/.cache/blood/v1/pkgs/c34e02f4634a8549b322a9b78ea69443089e67f3179f0afd1a7b05e53458feb2/view.blood:
+  fn ui.View.abort_open_memo<Msg>(mut v: View<Msg>)
+  pub fn ui.View.action<Msg>(mut v: ui.View<Msg>, label: str, move msg: Msg)
+  pub fn ui.View.action_styled<Msg>(mut v: ui.View<Msg>, label: str, style: ui.StyleId, move msg: Msg)
+  fn ui.View.advance_measure_frame<Msg>(mut v: ui.View<Msg>)
+  pub fn ui.View.begin<Msg>(mut v: ui.View<Msg>)
+  fn ui.View.begin_simple_field_probe<Msg>(mut v: View<Msg>)
+  fn ui.View.begin_with_hover<Msg>(mut v: ui.View<Msg>, hover: ui.Id)
+  pub fn ui.View.button<Msg>(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg)
+  pub fn ui.View.button_box<Msg>(mut v: ui.View<Msg>, key: str, label: str, w: ui.Sizing, h: ui.Sizing, style: ui.StyleId, move msg: Msg)
+  pub fn ui.View.button_styled<Msg>(mut v: ui.View<Msg>, key: str, label: str, style: ui.StyleId, move msg: Msg)
+  pub fn ui.View.canvas<Msg>( mut v: ui.View<Msg>, key: str, size: ui.Size, paint: |mut ui.canvas.Ctx, ui.Time| -> (), )
+  pub fn ui.View.canvas_static<Msg>( mut v: ui.View<Msg>, key: str, size: ui.Size, paint: |mut ui.canvas.Ctx| -> (), )
+  pub fn ui.View.canvas_static_styled<Msg>( mut v: ui.View<Msg>, key: str, size: ui.Size, style: ui.StyleId, paint: |mut ui.canvas.Ctx| -> (), )
+  pub fn ui.View.canvas_styled<Msg>( mut v: ui.View<Msg>, key: str, size: ui.Size, style: ui.StyleId, paint: |mut ui.canvas.Ctx, ui.Time| -> (), )
+  fn ui.View.clear_pending_measure<Msg>(mut v: ui.View<Msg>)
+  fn ui.View.clear_simple_field_rollback<Msg>(mut v: View<Msg>)
+  pub fn ui.View.col<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+  pub fn ui.View.col_at<Msg>(mut v: ui.View<Msg>, name: str, ix: u64, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+  pub fn ui.View.col_bytes<Msg>(mut v: ui.View<Msg>, key: [u8], b: ui.Box, body: |mut ui.View<Msg>| -> ())
+  pub fn ui.View.col_ctx<Msg, C>(mut v: ui.View<Msg>, key: str, b: ui.Box, ctx: C, body: |mut ui.View<Msg>, C| -> ())
+  pub fn ui.View.col_ix<Msg>(mut v: ui.View<Msg>, ix: u64, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+  pub fn ui.View.col_ix_ctx<Msg, C>(mut v: ui.View<Msg>, ix: u64, b: ui.Box, ctx: C, body: |mut ui.View<Msg>, C| -> ())
+  pub fn ui.View.col_rev<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, key: str, rev: u64, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+  pub fn ui.View.decorative<Msg>(mut v: ui.View<Msg>)
+  pub fn ui.View.describe<Msg>(mut v: ui.View<Msg>, flags: u8, value: str)
+  pub fn ui.View.describe_bytes<Msg>(mut v: ui.View<Msg>, flags: u8, value: [u8])
+  pub fn ui.View.describe_click_label<Msg>(mut v: ui.View<Msg>, label: str)
+  pub fn ui.View.describe_heading<Msg>(mut v: ui.View<Msg>)
+  pub fn ui.View.describe_image<Msg>(mut v: ui.View<Msg>, label: str)
+  pub fn ui.View.describe_label<Msg>(mut v: ui.View<Msg>, label: str)
+  pub fn ui.View.describe_live_polite<Msg>(mut v: ui.View<Msg>)
+  pub fn ui.View.describe_locale<Msg>(mut v: ui.View<Msg>, bcp47: str)
+  pub fn ui.View.describe_pane_title<Msg>(mut v: ui.View<Msg>, title: str)
+  pub fn ui.View.describe_radio<Msg>(mut v: ui.View<Msg>, checked: bool)
+  pub fn ui.View.describe_range<Msg>(mut v: ui.View<Msg>, current: f32, min: f32, max: f32, adjustable: bool = false, slider: bool = false)
+  pub fn ui.View.describe_switch<Msg>(mut v: ui.View<Msg>, checked: bool)
+  pub fn ui.View.describe_traversal<Msg>(mut v: ui.View<Msg>, index: i32)
+  pub fn ui.View.describe_u64<Msg>(mut v: ui.View<Msg>, flags: u8, value: u64)
+  pub fn ui.View.disarm_simple_fields<Msg>(mut v: View<Msg>)
+  pub fn ui.View.empty<Msg>(vw: f32, vh: f32) -> ui.View<Msg>
+  pub fn ui.View.end<Msg>(mut v: ui.View<Msg>, move g: ui.Group)
+  fn ui.View.end_probe<Msg>(mut v: ui.View<Msg>)
+  pub fn ui.View.field<Msg>(mut v: View<Msg>, key: str, label: str, value: str, spec: ui.FieldSpec, send: |move str| -> Msg)
+  pub fn ui.View.finish_build<Msg>(v: ui.View<Msg>)
+  pub fn ui.View.grid<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box, cols: [ui.GridTrack], body: |mut ui.View<Msg>| -> ())
+  pub fn ui.View.grid_ctx<Msg, C>(mut v: ui.View<Msg>, key: str, b: ui.Box, cols: [ui.GridTrack], ctx: C, body: |mut ui.View<Msg>, C| -> ())
+  fn ui.View.has_pending_measure<Msg>(v: ui.View<Msg>) -> bool
+  pub fn ui.View.height<Msg>(mut v: ui.View<Msg>) -> f32
+  pub fn ui.View.hover_within<Msg>(mut v: ui.View<Msg>, id: ui.Id) -> bool
+  pub fn ui.View.hovered<Msg>(mut v: ui.View<Msg>) -> ui.Id
+  pub fn ui.View.hstack<Msg>(mut v: ui.View<Msg>, gap: f32, body: |mut ui.View<Msg>| -> ())
+  pub fn ui.View.hstack_box<Msg>(mut v: ui.View<Msg>, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+  pub fn ui.View.icon<Msg>(mut v: ui.View<Msg>, key: str, symbol_or_path: str, size: ui.Size, spec: ui.IconSpec)
+  pub fn ui.View.icon_styled<Msg>(mut v: ui.View<Msg>, key: str, symbol_or_path: str, size: ui.Size, spec: ui.IconSpec, style: ui.StyleId)
+  pub fn ui.View.id_at<Msg>(v: ui.View<Msg>, name: str, ix: u64) -> ui.Id
+  pub fn ui.View.image<Msg>(mut v: ui.View<Msg>, key: str, size: ui.Size, image: ui.ImageId)
+  pub fn ui.View.image_styled<Msg>(mut v: ui.View<Msg>, key: str, size: ui.Size, image: ui.ImageId, style: ui.StyleId)
+  pub fn ui.View.is_hovered<Msg>(mut v: ui.View<Msg>, id: ui.Id) -> bool
+  pub fn ui.View.item<Msg>(mut v: ui.View<Msg>, ix: u64, text: str, font: ui.Font)
+  pub fn ui.View.item_styled<Msg>(mut v: ui.View<Msg>, ix: u64, text: str, style: ui.StyleId)
+  pub fn ui.View.key<Msg>(mut v: ui.View<Msg>, key: ui.KeyIn, mods: ui.Mods, move msg: Msg)
+  pub fn ui.View.label<Msg>(mut v: ui.View<Msg>, text: str)
+  pub fn ui.View.label_styled<Msg>(mut v: ui.View<Msg>, text: str, style: ui.StyleId)
+  pub fn ui.View.last_id<Msg>(v: ui.View<Msg>) -> ui.Id
+  pub fn ui.View.list<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box, at: ui.ListAt, body: |mut ui.View<Msg>| -> ())
+  pub fn ui.View.lookup_style<Msg>(v: ui.View<Msg>, id: ui.StyleId) -> ui.Style
+  pub fn ui.View.margin_x<Msg>(mut v: ui.View<Msg>, start: f32, end: f32)
+  pub fn ui.View.measure_bytes<Msg>(mut v: ui.View<Msg>, text: [u8], font: ui.Font) -> f32
+  fn ui.View.measure_host_differs<Msg>(v: ui.View<Msg>, other: ui.View<Msg>, text: ui.engine.HostText) -> bool
+  fn ui.View.measure_host_differs_self<Msg>(v: ui.View<Msg>, text: ui.engine.HostText) -> bool
+  fn ui.View.measure_stale<Msg>(v: ui.View<Msg>) -> bool
+  pub fn ui.View.measure_text<Msg>(mut v: ui.View<Msg>, text: str, font: ui.Font) -> f32
+  pub fn ui.View.new<Msg>(cap: u64, vw: f32, vh: f32) -> ui.View<Msg>
+  pub fn ui.View.node_count<Msg>(v: ui.View<Msg>) -> u64
+  pub fn ui.View.on_click<Msg>(mut v: ui.View<Msg>, move msg: Msg)
+  pub fn ui.View.on_drag<Msg>(mut v: ui.View<Msg>, send: |ui.DragEvent| -> Option<Msg>)
+  pub fn ui.View.on_input<Msg>(mut v: ui.View<Msg>, send: |move ui.InputEvent| -> ui.Reply<Msg>)
+  pub fn ui.View.on_input_masked<Msg>( mut v: ui.View<Msg>, mask: ui.InputMask, send: (move ui.InputEvent) -> ui.Reply<Msg>, )
+  pub fn ui.View.on_key<Msg>(mut v: ui.View<Msg>, key: ui.KeyIn, mods: ui.Mods, move msg: Msg)
+  pub fn ui.View.on_right_click<Msg>(mut v: ui.View<Msg>, move msg: Msg)
+  pub fn ui.View.open_col<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box) -> ui.Group
+  pub fn ui.View.open_col_at<Msg>(mut v: ui.View<Msg>, name: str, ix: u64, b: ui.Box) -> ui.Group
+  pub fn ui.View.open_col_bytes<Msg>(mut v: ui.View<Msg>, key: [u8], b: ui.Box) -> ui.Group
+  pub fn ui.View.open_col_ix<Msg>(mut v: ui.View<Msg>, ix: u64, b: ui.Box) -> ui.Group
+  pub fn ui.View.open_grid<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box, cols: [ui.GridTrack]) -> ui.Group
+  pub fn ui.View.open_list<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box, at: ui.ListAt) -> ui.Group
+  pub fn ui.View.open_row<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box) -> ui.Group
+  pub fn ui.View.open_row_at<Msg>(mut v: ui.View<Msg>, name: str, ix: u64, b: ui.Box) -> ui.Group
+  pub fn ui.View.open_row_bytes<Msg>(mut v: ui.View<Msg>, key: [u8], b: ui.Box) -> ui.Group
+  pub fn ui.View.open_row_ix<Msg>(mut v: ui.View<Msg>, ix: u64, b: ui.Box) -> ui.Group
+  pub fn ui.View.open_scroll<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box) -> ui.Group
+  pub fn ui.View.open_stack<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box) -> ui.Group
+  pub fn ui.View.open_stack_at<Msg>(mut v: ui.View<Msg>, name: str, ix: u64, b: ui.Box) -> ui.Group
+  pub fn ui.View.open_stack_bytes<Msg>(mut v: ui.View<Msg>, key: [u8], b: ui.Box) -> ui.Group
+  pub fn ui.View.open_stack_ix<Msg>(mut v: ui.View<Msg>, ix: u64, b: ui.Box) -> ui.Group
+  pub fn ui.View.platform_field<Msg>(mut v: View<Msg>, key: str, label: str, value: str, selection: ui.doc.Selection, rev: u64, multiline: bool, spec: ui.FieldSpec)
+  pub fn ui.View.platform_field_with_hint<Msg>(mut v: View<Msg>, key: str, label: str, hint: str, value: str, selection: ui.doc.Selection, rev: u64, multiline: bool, spec: ui.FieldSpec)
+  fn ui.View.preserve_memo_entries<Msg>(mut v: ui.View<Msg>)
+  fn ui.View.probe_done<Msg>(v: ui.View<Msg>) -> bool
+  pub fn ui.View.prune_simple_fields<Msg>(mut v: View<Msg>)
+  fn ui.View.purge_retired_simple_fields<Msg>(mut v: View<Msg>, a: ui.authority.ControlRegistry, window: u64)
+  pub fn ui.View.rect<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box)
+  pub fn ui.View.request_a11y_focus<Msg>(mut v: ui.View<Msg>, seq: u64)
+  fn ui.View.resolve_pending_measure<Msg>(mut v: ui.View<Msg>) -> u64 needs { ui.engine.MeasureTextHost }
+  fn ui.View.restore_simple_field_rollback<Msg>(mut v: View<Msg>, move rb: Vec<ui.engine.SimpleFieldRollback>, tx: u64)
+  fn ui.View.retry_begin<Msg>(mut v: ui.View<Msg>)
+  fn ui.View.retry_begin_preserving_edit<Msg>(mut v: ui.View<Msg>)
+  fn ui.View.rollback_simple_fields<Msg>(mut v: View<Msg>)
+  pub fn ui.View.row<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+  pub fn ui.View.row_at<Msg>(mut v: ui.View<Msg>, name: str, ix: u64, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+  pub fn ui.View.row_bytes<Msg>(mut v: ui.View<Msg>, key: [u8], b: ui.Box, body: |mut ui.View<Msg>| -> ())
+  pub fn ui.View.row_ctx<Msg, C>(mut v: ui.View<Msg>, key: str, b: ui.Box, ctx: C, body: |mut ui.View<Msg>, C| -> ())
+  pub fn ui.View.row_ix<Msg>(mut v: ui.View<Msg>, ix: u64, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+  pub fn ui.View.row_ix_ctx<Msg, C>(mut v: ui.View<Msg>, ix: u64, b: ui.Box, ctx: C, body: |mut ui.View<Msg>, C| -> ())
+  pub fn ui.View.row_rev<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, key: str, rev: u64, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+  pub fn ui.View.rtl<Msg>(v: ui.View<Msg>) -> bool
+  pub fn ui.View.scope<Msg, Child>( mut v: ui.View<Msg>, key: str, wrap: |move Child| -> Msg, body: |mut ui.View<Child>| -> (), )
+  pub fn ui.View.scope_id<Msg>(v: ui.View<Msg>) -> ui.Id
+  pub fn ui.View.scroll<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+  pub fn ui.View.scroll_ctx<Msg, C>(mut v: ui.View<Msg>, key: str, b: ui.Box, ctx: C, body: |mut ui.View<Msg>, C| -> ())
+  fn ui.View.seed_hover<Msg>(mut v: ui.View<Msg>, prior: ui.engine.Decl, hover: ui.Id)
+  fn ui.View.seed_probe<Msg>(mut v: ui.View<Msg>, prior: ui.engine.Decl, target: ui.Id, include_self: bool)
+  pub fn ui.View.shared<Msg>(mut v: ui.View<Msg>, tag: str)
+  pub fn ui.View.space<Msg>(mut v: ui.View<Msg>)
+  pub fn ui.View.spacer<Msg>(mut v: ui.View<Msg>, key: str, w: ui.Sizing, h: ui.Sizing)
+  pub fn ui.View.spacer_styled<Msg>(mut v: ui.View<Msg>, key: str, w: ui.Sizing, h: ui.Sizing, style: ui.StyleId)
+  pub fn ui.View.spring<Msg>(mut v: ui.View<Msg>, name: str, target: f32, token: motion.Token) -> f32
+  pub fn ui.View.spring_size<Msg>(mut v: View<Msg>)
+  pub fn ui.View.stack<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+  pub fn ui.View.stack_at<Msg>(mut v: ui.View<Msg>, name: str, ix: u64, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+  pub fn ui.View.stack_bytes<Msg>(mut v: ui.View<Msg>, key: [u8], b: ui.Box, body: |mut ui.View<Msg>| -> ())
+  pub fn ui.View.stack_ctx<Msg, C>(mut v: ui.View<Msg>, key: str, b: ui.Box, ctx: C, body: |mut ui.View<Msg>, C| -> ())
+  pub fn ui.View.stack_ix<Msg>(mut v: ui.View<Msg>, ix: u64, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+  pub fn ui.View.stack_ix_ctx<Msg, C>(mut v: ui.View<Msg>, ix: u64, b: ui.Box, ctx: C, body: |mut ui.View<Msg>, C| -> ())
+  pub fn ui.View.style<Msg>(mut v: ui.View<Msg>, s: ui.Style) -> ui.StyleId
+  pub fn ui.View.surface<Msg>(mut v: ui.View<Msg>, key: str, slot_id: u32, w: ui.Sizing, h: ui.Sizing)
+  pub fn ui.View.surface_styled<Msg>(mut v: ui.View<Msg>, key: str, slot_id: u32, w: ui.Sizing, h: ui.Sizing, style: ui.StyleId)
+  fn ui.View.sync_measure_host<Msg>(mut v: ui.View<Msg>, text: ui.engine.HostText)
+  fn ui.View.sync_simple_field_owners<Msg>(mut v: View<Msg>, a: ui.authority.ControlRegistry, window: u64)
+  pub fn ui.View.system_symbol<Msg>(mut v: ui.View<Msg>, key: str, symbol: str, box_pt: f32, pt_size: f32, weight: u8, tint: ui.IconTint)
+  pub fn ui.View.system_symbol_styled<Msg>(mut v: ui.View<Msg>, key: str, symbol: str, box_pt: f32, pt_size: f32, weight: u8, tint: ui.IconTint, style: ui.StyleId)
+  fn ui.View.take_measure<Msg>(mut v: ui.View<Msg>, mut other: ui.View<Msg>)
+  fn ui.View.take_measure_for_probe<Msg>(mut v: ui.View<Msg>, mut other: ui.View<Msg>)
+  fn ui.View.take_simple_field_rollback<Msg>(mut v: View<Msg>) -> (Vec<ui.engine.SimpleFieldRollback>, u64)
+  pub fn ui.View.take_simple_fields<Msg>(mut v: View<Msg>, mut other: View<Msg>)
+  fn ui.View.take_springs<Msg>(mut v: View<Msg>, mut other: View<Msg>)
+  pub fn ui.View.text<Msg>(mut v: ui.View<Msg>, key: str, text: str, style: ui.StyleId)
+  pub fn ui.View.text_box<Msg>(mut v: ui.View<Msg>, key: str, text: str, w: ui.Sizing, h: ui.Sizing, style: ui.StyleId)
+  pub fn ui.View.text_field<Msg>(mut v: View<Msg>, key: str, label: str, f: ui.TextField, spec: ui.FieldSpec, send: |move ui.FieldChange| -> Msg)
+  pub fn ui.View.toggle<Msg>(mut v: ui.View<Msg>, key: str, label: str, checked: bool, on_toggle: fn(bool) -> Msg)
+  pub fn ui.View.toggle_on<Msg>(mut v: ui.View<Msg>, key: str, label: str, checked: bool, on_toggle: |bool| -> Msg)
+  pub fn ui.View.toggle_on_styled<Msg>(mut v: ui.View<Msg>, key: str, label: str, checked: bool, style: ui.StyleId, on_toggle: |bool| -> Msg)
+  pub fn ui.View.toggle_styled<Msg>(mut v: ui.View<Msg>, key: str, label: str, checked: bool, style: ui.StyleId, on_toggle: fn(bool) -> Msg)
+  pub fn ui.View.try_end<Msg>(mut v: ui.View<Msg>, move g: ui.Group) -> Option<ui.Group>
+  pub fn ui.View.vp<Msg>(v: ui.View<Msg>) -> ui.Size
+  pub fn ui.View.vstack<Msg>(mut v: ui.View<Msg>, gap: f32, body: |mut ui.View<Msg>| -> ())
+  pub fn ui.View.vstack_box<Msg>(mut v: ui.View<Msg>, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+  pub fn ui.View.width<Msg>(mut v: ui.View<Msg>) -> f32
+  pub fn ui.View.zstack<Msg>(mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ())
+  pub fn ui.View.zstack_box<Msg>(mut v: ui.View<Msg>, b: ui.Box, body: |mut ui.View<Msg>| -> ())
+/home/runner/.cache/blood/v1/pkgs/c34e02f4634a8549b322a9b78ea69443089e67f3179f0afd1a7b05e53458feb2/window/surface.blood:
+  pub fn ui.View.describe_dialog<Msg>(mut v: ui.View<Msg>)
+  pub fn ui.View.tri<Msg>(mut v: ui.View<Msg>, tri: ui.engine.TriInst)
+  pub fn ui.View.tris<Msg>(mut v: ui.View<Msg>, tris: [ui.engine.TriInst])
