@@ -46,18 +46,9 @@ jobs:
           blood pkg fetch || true
           find "$HOME/.blood" -maxdepth 6 -type d > $GITHUB_WORKSPACE/probe/tree.txt
           W=$GITHUB_WORKSPACE/probe
-          blood map ui.android > $W/map-ui-android.txt 2>&1 || true
-          blood pkg info ui.android > $W/pkginfo.txt 2>&1 || true
-          blood show --docs http.Client > $W/docs-http.txt 2>&1 || true
-          grep -rlE 'ANativeActivity|android_main|NativeActivity' "$HOME/.cache/blood/v1/pkgs" 2>/dev/null | head -60 > $W/android-files.txt || true
-          mkdir -p $W/src
-          grep -E '\.(c|h|blood|xml|md|java|sh)$' $W/android-files.txt | head -20 | while read f; do cp "$f" "$W/src/$(echo "$f" | sed "s#^$HOME/##; s#/#__#g" | tail -c 180)"; done
-          du -sh $W/src || true
-          A=$HOME/.cache/blood/v1/pkgs
-          V=$(dirname $(grep -rl 'EV_BACK' $A --include=view.blood | head -1))
-          ( cd $V; ls -R . ) > $W/uiandroid-ls.txt
-          cp -r $V $W/src/uiandroid
-          find $A \( -iname '*android*' -o -name 'AndroidManifest.xml' -o -name '*.java' \) > $W/android-names.txt
+          blood show --docs ui.View.field ui.FieldSpec ui.TextField ui.TextChange ui.View.button ui.View.text ui.View.scroll > $W/sig-field.txt 2>&1 || true
+          blood show ui.View.field ui.FieldSpec ui.View.scroll --sig >> $W/sig-field.txt 2>&1 || true
+          blood map 'ui.TextField.*' > $W/map-field.txt 2>&1 || true
       - name: Save results to branch
         if: always()
         run: |
