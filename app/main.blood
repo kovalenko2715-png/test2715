@@ -1,10 +1,15 @@
 namespace forge
 
-enum Msg { Pick(u64), Key(str), Clear }
+enum Msg { Pick(u64), Key(str), Paste, Clear }
+
+extern service Clipboard {
+    fn read(mut out: [u8]) -> u64 = "forge_clipboard"
+}
 
 struct State {
     provider: u64 = 0u64
     key: str = ""
+    want_paste: bool = false
 }
 
 struct App {
@@ -25,12 +30,14 @@ fn key_msg(move text: str) -> Msg { Msg.Key(text) }
 fn draw(s: State, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
+    let input = v.style(ui.Style { bg: .Some(t.border), radius: 10.0 })
     let title = v.style(ui.Style { font: ui.Font.sized(28.0, ui.FACE_SEMIBOLD) })
     let muted = v.style(ui.Style { color: .Some(t.muted) })
     let btn = ui.kit.ButtonStyle { kind: .Primary, size: .Lg, radius: 10.0, fill: true }
     let name = provider_name(s.provider)
     let length = s.key.len()
     v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
+        v.rect("statusbar", ui.Box { h: .Fixed(24.0) })
         v.text("title", "BloodForge 3D", title)
         v.text("chosen", "Провайдер: ${name}", muted)
         ui.kit.button(mut v, "p0", "OpenAI", btn, .Dark, .Pick(0u64))
@@ -38,7 +45,8 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         ui.kit.button(mut v, "p2", "Google Gemini", btn, .Dark, .Pick(2u64))
         ui.kit.button(mut v, "p3", "OpenRouter", btn, .Dark, .Pick(3u64))
         ui.kit.button(mut v, "p4", "Meta", btn, .Dark, .Pick(4u64))
-        v.field("key", "API ключ", s.key, ui.FieldSpec {}, key_msg)
+        v.field("key", "API ключ", s.key, ui.FieldSpec { h: .Fixed(52.0), style: input }, key_msg)
+        ui.kit.button(mut v, "paste", "Вставить из буфера", btn, .Dark, .Paste)
         v.text("length", "Символов в ключе: ${length}", muted)
         ui.kit.button(mut v, "clear", "Очистить", btn, .Dark, .Clear)
         v.text("next", "Список моделей появится в следующей версии", muted)
@@ -49,6 +57,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match move msg {
         .Pick(i) => s.provider = i
         .Key(text) => s.key = move text
+        .Paste => s.want_paste = true
         .Clear => s.key = ""
     }
     move cmds
@@ -79,12 +88,21 @@ pub fn blood_android_event(
     now_ns: u64,
     reduce_motion: bool,
     text: [u8],
-) -> u32 {
+) -> u32 needs { Clipboard } {
     let _ = text
     let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
     let result = std.hot.try_with_box_mut<App, u32>(handle) { mut app =>
         app.surface.inner.window.prefer(if reduce_motion { .Reduced } else { .Full })
         ui.android.route_with(mut app.surface.inner.window, mut app.state, ev, draw, on)
+        if app.state.want_paste {
+            app.state.want_paste = false
+            let buf = [0u8; 512]
+            let n = Clipboard.read(mut buf)
+            if n > 0u64 {
+                try { app.state.key = std.bytes.validate_utf8(buf[0u64..n])?.to_str() } catch { _ => {} }
+                app.surface.inner.window.invalidate()
+            }
+        }
         if kind == ui.engine.EV_TICK {
             provide { ui.WindowHost } {
                 ui.android.Surface.frame_with(mut app.surface, app.state, handle, draw)

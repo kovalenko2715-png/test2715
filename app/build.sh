@@ -29,7 +29,11 @@ for h in ui_host_abi.h ui_host_abi_gen.h ui_clips.h ui_icons.h ui_ime.h; do
 done
 cp "$(find "$cache" -path '*mac/ui_types.h' | head -1)" "$work/app/mac/"
 
-cp "$src/package.blood" "$src/main.blood" "$work/app/"
+cp "$src/package.blood" "$src/main.blood" "$src/paste.c" "$work/app/"
+# hand the activity to paste.c: the Blood host keeps it private
+na="$work/app/android/host/native_activity.c"
+sed -i 's/^\( *\)host->activity = activity;/\1host->activity = activity;\n\1{ extern ANativeActivity *forge_activity; forge_activity = activity; }/' "$na"
+grep -q forge_activity "$na"
 cd "$work/app"
 blood pkg lock
 blood build forge.main --release --emit cdylib --target android-arm64 -o libforge.so
