@@ -131,7 +131,9 @@ fn chat_body(i: u64, model: str) -> str {
     } else if i == 2u64 {
         "{\"contents\":[{\"parts\":[{\"inline_data\":{\"mime_type\":\"image/jpeg\",\"data\":\"@IMG@\"}},{\"text\":\"${ASK}\"}]}]}"
     } else {
-        "{\"model\":\"${model}\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"${ASK}\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/jpeg;base64,@IMG@\"}}]}]}"
+        // without a limit OpenRouter reserves the model's largest answer and may refuse for lack of credits
+        let limit = if i == 3u64 { "\"max_tokens\":1000," } else { "" }
+        "{\"model\":\"${model}\",${limit}\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"${ASK}\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/jpeg;base64,@IMG@\"}}]}]}"
     }
 }
 
