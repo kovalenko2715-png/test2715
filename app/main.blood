@@ -1,0 +1,92 @@
+namespace bloodforge.main
+
+@derive(Copy, Eq, Show)
+enum Msg { Noop }
+
+@derive(Copy)
+struct EditorApp {}
+
+struct EditorState {
+    surface: ui.android.Surface<Msg>
+    app: EditorApp
+}
+
+impl ui.App<Msg> for EditorApp {
+    fn draw(s: EditorApp, mut v: ui.View<Msg>) {
+        v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+            v.text("brand", "BloodForge 3D", ui.StyleId.none())
+            v.text("subtitle", "Mobile 3D model editor", ui.StyleId.none())
+            v.rect("viewport", ui.Box {
+                w: .Fill,
+                h: .Fill,
+                style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x151A22u32, 1.0)) }),
+            })
+            v.col("viewport-label", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                v.text("viewport-title", "3D VIEWPORT", ui.StyleId.none())
+                v.text("viewport-state", "Renderer integration is the next milestone.", ui.StyleId.none())
+            }
+            v.text("status", "Blood runtime • Android ARM64", ui.StyleId.none())
+        }
+    }
+
+    fn on(mut s: EditorApp, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg {
+            .Noop => {}
+        }
+    }
+}
+
+@export("blood_android_open")
+pub fn android_open(snapshot: [u8]) -> u64 {
+    let _ = snapshot
+    let state = EditorState {
+        surface: ui.android.Surface.new<Msg>(256u64, ui.tokens.Theme.Dark),
+        app: EditorApp {},
+    }
+    match std.hot.try_box_new<EditorState>(move state) {
+        .Ok(handle) => handle,
+        .Err(_) => 0u64,
+    }
+}
+
+@export("blood_android_close")
+pub fn android_close(handle: u64) -> bool {
+    std.hot.try_box_drop<EditorState>(handle)
+}
+
+@export("blood_android_event")
+pub fn android_event(
+    handle: u64,
+    kind: u32,
+    mods: u32,
+    a: i32,
+    b: i32,
+    now_ns: u64,
+    reduce_motion: bool,
+    text: [u8],
+) -> u32 {
+    let _ = reduce_motion
+    let _ = text
+    match std.hot.try_with_box_mut<EditorState, u32>(handle, |mut state| {
+        let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
+        provide { ui.WindowHost } {
+            ui.android.route(mut state.surface.inner.window, mut state.app, ev)
+            if kind == ui.engine.EV_TICK {
+                state.surface.frame(state.app, handle)
+            }
+            state.surface.requests(0u32, false)
+        }
+    }) {
+        .Some(requests) => requests,
+        .None => 0u32,
+    }
+}
+
+@export("blood_android_snapshot")
+pub fn android_snapshot(handle: u64, mut out: [u8]) -> u64 {
+    let _ = handle
+    let _ = out
+    0u64
+}
+
+pub fn main() -> u8 { 0u8 }
