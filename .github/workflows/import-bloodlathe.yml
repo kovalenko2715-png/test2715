@@ -1,0 +1,147 @@
+name: Import Bloodlathe source
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/import-bloodlathe.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout destination repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download upstream Bloodlathe
+        run: |
+          git clone --depth 1 https://github.com/Sstobo/bloodlathe.git /tmp/bloodlathe
+          echo "UPSTREAM_SHA=$(git -C /tmp/bloodlathe rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      - name: Replace previous project files with upstream source
+        env:
+          UPSTREAM_SHA: ${{ env.UPSTREAM_SHA }}
+        run: |
+          set -euo pipefail
+          cp .github/workflows/import-bloodlathe.yml /tmp/import-bloodlathe.yml
+
+          python3 - <<'PY'
+          import os
+          import shutil
+          from pathlib import Path
+
+          root = Path(os.environ["GITHUB_WORKSPACE"])
+          keep = {".git"}
+          for item in root.iterdir():
+              if item.name not in keep:
+                  if item.is_dir() and not item.is_symlink():
+                      shutil.rmtree(item)
+                  else:
+                      item.unlink()
+
+          source = Path("/tmp/bloodlathe")
+          for item in source.iterdir():
+              if item.name == ".git":
+                  continue
+              target = root / item.name
+              if item.is_dir() and not item.is_symlink():
+                  shutil.copytree(item, target, symlinks=True)
+              elif item.is_symlink():
+                  target.symlink_to(os.readlink(item))
+              else:
+                  shutil.copy2(item, target)
+          PY
+
+          mkdir -p .github/workflows
+          cp /tmp/import-bloodlathe.yml .github/workflows/import-bloodlathe.yml
+
+          cat > ANDROID_PORT_PLAN_RU.txt <<EOF
+          BLOODLATHE -> ANDROID APK
+          План переноса и состояние исходников
+          Дата импорта: $(date -u +%Y-%m-%d)
+          Исходный репозиторий: https://github.com/Sstobo/bloodlathe
+          Импортированный upstream commit: ${UPSTREAM_SHA}
+          Наш репозиторий: https://github.com/kovalenko2715-png/test2715
+
+          1. ЧТО СКОПИРОВАНО
+          В этот репозиторий импортирован полный исходный проект Bloodlathe из upstream main.
+          Предыдущие файлы-заготовки BloodForge в рабочем дереве заменены исходниками Bloodlathe.
+          Сохранены исходная структура, Blood-файлы, документация, тесты, скрипт bloodlathe,
+          LICENSE и THIRD-PARTY.md. Этот workflow оставлен для повторного импорта upstream.
+
+          2. ЧТО ДЕЛАЕТ BLOODLATHE
+          Bloodlathe превращает исходную картинку в объёмную 3D-модель с материалами,
+          скелетом и процедурным движением. ИИ-агент анализирует персонажа, image model
+          готовит изображения с нескольких ракурсов, а инструменты на языке Blood строят
+          геометрию и экспортируют результат в GLB.
+          Это не автономная 3D-нейросеть и не аналог Tripo в виде одной локальной модели.
+          Качество зависит в том числе от агента и генератора изображений.
+          Проект содержит исходники инструментов на Blood; страница просмотра готовой
+          модели поставляется отдельно и не является полностью открытым 3D-редактором.
+
+          3. ВАЖНО: APK ЕЩЁ НЕ СДЕЛАН
+          Текущий импорт — только исходный Bloodlathe. Это НЕ Android-приложение,
+          НЕ APK и НЕ завершённый порт. Нельзя считать, что проект уже запускается на Android.
+          В upstream описана поддержка Linux ARM64, но Android не заявлен как поддерживаемая
+          платформа. Простая смена расширения или обычная компиляция не создаст APK.
+
+          4. ЧТО НУЖНО АДАПТИРОВАТЬ ДЛЯ ANDROID
+          - Сделать Android-приложение с мобильным интерфейсом: выбор изображения,
+            запуск генерации, просмотр результата, история проектов и экспорт GLB.
+          - Проверить, какие Blood-модули и нативные библиотеки реально собираются под
+            Android arm64-v8a, и отделить переносимое ядро от Linux-специфичных частей.
+          - Заменить или адаптировать shell-команды, файловые пути, процессы Node/Clang,
+            запуск браузерной stage и системные вызовы, несовместимые с Android.
+          - Подключить image model и coding agent через настраиваемые провайдеры/API.
+            Не вшивать секретные ключи в APK.
+          - Добавить Android Storage Access Framework для выбора и сохранения файлов,
+            включая экспорт .glb в выбранную пользователем папку.
+          - Сохранить оригинальные алгоритмы Bloodlathe там, где они переносимы;
+            не переписывать геометрию без необходимости.
+          - Настроить GitHub Actions для сборки APK arm64-v8a и публикации APK как artifact.
+
+          5. ОГРАНИЧЕНИЯ УСТРОЙСТВА
+          Целевое устройство разработки: Android 10, ARM64, Qualcomm Adreno 512,
+          около 3.6 ГБ общей RAM. В README upstream указаны ориентиры 8 ГБ RAM
+          для быстрого первого результата, 16 ГБ для более качественных проходов
+          и около 5 ГБ свободного места для установки Linux-инструментов.
+          Поэтому локальная генерация на телефоне может оказаться нестабильной.
+          Предпочтительная первая архитектура: Android APK как мобильный клиент,
+          тяжёлый pipeline запускать на удалённой машине/сервере. Отдельно исследовать
+          возможность облегчённого локального режима на ARM64; не обещать его до тестов.
+
+          6. ПОРЯДОК РАБОТЫ
+          Этап A: изучить AGENTS.md, README.md, docs/how-it-works.md,
+          THIRD-PARTY.md и структуру engine/.
+          Этап B: составить карту зависимостей и отметить Linux-only места.
+          Этап C: выделить переносимое Blood-ядро и сделать минимальный Android arm64
+          proof-of-concept без потери исходных алгоритмов.
+          Этап D: создать Android UI, управление файлами и просмотр GLB.
+          Этап E: добавить провайдеры агента/image model и удалённый/локальный режим.
+          Этап F: настроить CI, собрать APK, проверить установку и реальную работу на телефоне.
+
+          7. ЛИЦЕНЗИИ
+          Перед распространением проверять LICENSE и THIRD-PARTY.md, а также лицензии
+          каждой сторонней зависимости и каждого ресурса. Сохранять авторские уведомления.
+          Импорт исходников не означает автоматического права распространять все зависимости
+          или сгенерированные/сторонние ресурсы на одинаковых условиях.
+
+          8. ПРАВИЛО ДЛЯ ПРОДОЛЖЕНИЯ
+          Не выдавать исходный импорт за готовый Android-порт. Не удалять и не заменять
+          алгоритмы Bloodlathe без анализа. Все изменения фиксировать в Git, сборку APK
+          считать успешной только после успешного CI; запуск на реальном телефоне —
+          только после фактической установки и проверки.
+          EOF
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Import Bloodlathe source and Android port plan"
+          git push origin HEAD:main
