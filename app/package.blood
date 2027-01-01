@@ -7,7 +7,7 @@ Package {
         Dep { name: "ui.android", source: .Blood, allow_ffi: true },
     ]
     ffi: Ffi {
-        symbols: ["blood_android_open", "blood_android_close", "blood_android_event", "blood_android_snapshot", "forge_clipboard"]
+        symbols: ["blood_android_open", "blood_android_close", "blood_android_event", "blood_android_snapshot", "forge_clipboard", "forge_http_start", "forge_http_poll", "forge_http_read"]
         common: Link {
             c_sources: [
                 "android/host/native_activity.c",
@@ -17,6 +17,7 @@ Package {
                 "android/host/text_atlas_android.c",
                 "android/host/bootstrap_android.c",
                 "paste.c",
+                "http.c",
             ]
             include_dirs: ["android"]
             c_flags: ["-std=c23"]

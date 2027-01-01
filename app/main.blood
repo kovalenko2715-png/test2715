@@ -1,15 +1,34 @@
 namespace forge
 
-enum Msg { Pick(u64), Key(str), Paste, Clear }
+const PAGE: u64 = 30u64
+
+enum Msg {
+    Pick(u64), Key(str), Base(str), PasteKey, PasteBase, Clear,
+    Load, Prev, Next, Select(u64),
+}
 
 extern service Clipboard {
     fn read(mut out: [u8]) -> u64 = "forge_clipboard"
 }
 
+extern service Net {
+    fn start(url: [u8], headers: [u8]) -> i32 = "forge_http_start"
+    fn poll() -> u64 = "forge_http_poll"
+    fn body(mut out: [u8]) -> u64 = "forge_http_read"
+}
+
 struct State {
     provider: u64 = 0u64
     key: str = ""
-    want_paste: bool = false
+    base: str = ""
+    want_paste_key: bool = false
+    want_paste_base: bool = false
+    want_load: bool = false
+    loading: bool = false
+    status: str = ""
+    models: Vec<str>
+    page: u64 = 0u64
+    chosen: str = ""
 }
 
 struct App {
@@ -20,54 +39,197 @@ struct App {
 fn provider_name(i: u64) -> str {
     if i == 0u64 { "OpenAI" }
     else if i == 1u64 { "Anthropic" }
-    else if i == 2u64 { "Google Gemini" }
+    else if i == 2u64 { "Gemini" }
     else if i == 3u64 { "OpenRouter" }
-    else { "Meta" }
+    else if i == 4u64 { "Meta" }
+    else if i == 5u64 { "Mistral" }
+    else if i == 6u64 { "Groq" }
+    else if i == 7u64 { "DeepSeek" }
+    else if i == 8u64 { "xAI" }
+    else if i == 9u64 { "Together" }
+    else { "Свой адрес" }
+}
+
+fn models_url(i: u64, base: str) -> str {
+    if i == 0u64 { "https://api.openai.com/v1/models" }
+    else if i == 1u64 { "https://api.anthropic.com/v1/models?limit=1000" }
+    else if i == 2u64 { "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000" }
+    else if i == 3u64 { "https://openrouter.ai/api/v1/models" }
+    else if i == 4u64 { "https://api.meta.ai/v1/models" }
+    else if i == 5u64 { "https://api.mistral.ai/v1/models" }
+    else if i == 6u64 { "https://api.groq.com/openai/v1/models" }
+    else if i == 7u64 { "https://api.deepseek.com/models" }
+    else if i == 8u64 { "https://api.x.ai/v1/models" }
+    else if i == 9u64 { "https://api.together.xyz/v1/models" }
+    else { "${base}/models" }
+}
+
+fn auth_headers(i: u64, key: str) -> str {
+    if i == 1u64 { "x-api-key: ${key}\nanthropic-version: 2023-06-01\n" }
+    else if i == 2u64 { "x-goog-api-key: ${key}\n" }
+    else { "Authorization: Bearer ${key}\n" }
+}
+
+// The lists are JSON: every model is a string after "id" (Gemini: "name": "models/...").
+fn parse_models(body: str, gemini: bool) -> Vec<str> {
+    let marker = if gemini { "\"name\"" } else { "\"id\"" }
+    let out: Vec<str> = []
+    let first = true
+    for part in body.split(marker) {
+        if first {
+            first = false
+            continue
+        }
+        let pieces: Vec<str> = [x.clone() for x in part.split("\"")]
+        if pieces.len() > 1u64 && pieces[0].trim() == ":" {
+            let name = pieces[1].clone()
+            if !gemini {
+                out.push(move name)
+            } else if name.starts_with("models/") {
+                out.push(name[7..].clone())
+            }
+        }
+    }
+    out
 }
 
 fn key_msg(move text: str) -> Msg { Msg.Key(text) }
+fn base_msg(move text: str) -> Msg { Msg.Base(text) }
 
 fn draw(s: State, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
-    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(20.0) })
     let input = v.style(ui.Style { bg: .Some(t.border), radius: 10.0 })
     let title = v.style(ui.Style { font: ui.Font.sized(28.0, ui.FACE_SEMIBOLD) })
     let muted = v.style(ui.Style { color: .Some(t.muted) })
     let btn = ui.kit.ButtonStyle { kind: .Primary, size: .Lg, radius: 10.0, fill: true }
-    let name = provider_name(s.provider)
-    let length = s.key.len()
-    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
+    let other = ui.kit.ButtonStyle { kind: .Secondary, size: .Lg, radius: 10.0, fill: true }
+    let total = s.models.len()
+    let start = s.page * PAGE
+    v.scroll("root", ui.Box { h: .Fill, gap: 10.0, style: root }) { mut v =>
         v.rect("statusbar", ui.Box { h: .Fixed(24.0) })
         v.text("title", "BloodForge 3D", title)
-        v.text("chosen", "Провайдер: ${name}", muted)
-        ui.kit.button(mut v, "p0", "OpenAI", btn, .Dark, .Pick(0u64))
-        ui.kit.button(mut v, "p1", "Anthropic", btn, .Dark, .Pick(1u64))
-        ui.kit.button(mut v, "p2", "Google Gemini", btn, .Dark, .Pick(2u64))
-        ui.kit.button(mut v, "p3", "OpenRouter", btn, .Dark, .Pick(3u64))
-        ui.kit.button(mut v, "p4", "Meta", btn, .Dark, .Pick(4u64))
+        v.text("chosen", "Провайдер: ${provider_name(s.provider)}", muted)
+        for row in 0u64..6u64 {
+            v.row("row${row}", ui.Box { gap: 8.0 }) { mut v =>
+                for col in 0u64..2u64 {
+                    let i = row * 2u64 + col
+                    if i < 11u64 {
+                        let look = if i == s.provider { btn } else { other }
+                        ui.kit.button(mut v, "p${i}", provider_name(i), look, .Dark, .Pick(i))
+                    }
+                }
+            }
+        }
+        if s.provider == 10u64 {
+            v.field("base", "Адрес, например https://host/v1", s.base, ui.FieldSpec { h: .Fixed(52.0), style: input }, base_msg)
+            ui.kit.button(mut v, "pastebase", "Вставить адрес", other, .Dark, .PasteBase)
+        }
         v.field("key", "API ключ", s.key, ui.FieldSpec { h: .Fixed(52.0), style: input }, key_msg)
-        ui.kit.button(mut v, "paste", "Вставить из буфера", btn, .Dark, .Paste)
-        v.text("length", "Символов в ключе: ${length}", muted)
-        ui.kit.button(mut v, "clear", "Очистить", btn, .Dark, .Clear)
-        v.text("next", "Список моделей появится в следующей версии", muted)
+        ui.kit.button(mut v, "paste", "Вставить ключ из буфера", other, .Dark, .PasteKey)
+        ui.kit.button(mut v, "clear", "Очистить", other, .Dark, .Clear)
+        ui.kit.button(mut v, "load", "Показать модели", btn, .Dark, .Load)
+        v.text("status", s.status, muted)
+        if s.chosen != "" {
+            v.text("selected", "Выбрана: ${s.chosen}", ui.StyleId.none())
+        }
+        for i in start..total {
+            if i < start + PAGE {
+                ui.kit.button(mut v, "m${i}", s.models[i], other, .Dark, .Select(i))
+            }
+        }
+        if start + PAGE < total {
+            ui.kit.button(mut v, "next", "Дальше", btn, .Dark, .Next)
+        }
+        if s.page > 0u64 {
+            ui.kit.button(mut v, "prev", "Назад", btn, .Dark, .Prev)
+        }
     }
+}
+
+fn forget(mut s: State) {
+    s.models = []
+    s.page = 0u64
+    s.chosen = ""
+    s.status = ""
 }
 
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match move msg {
-        .Pick(i) => s.provider = i
+        .Pick(i) => if !s.loading && i != s.provider {
+            // a key belongs to one provider: never send it to another
+            s.provider = i
+            s.key = ""
+            forget(mut s)
+        }
         .Key(text) => s.key = move text
-        .Paste => s.want_paste = true
-        .Clear => s.key = ""
+        .Base(text) => s.base = move text
+        .PasteKey => s.want_paste_key = true
+        .PasteBase => s.want_paste_base = true
+        .Clear => if !s.loading {
+            s.key = ""
+            forget(mut s)
+        }
+        .Load => s.want_load = true
+        .Prev => if s.page > 0u64 { s.page -= 1u64 }
+        .Next => s.page += 1u64
+        .Select(i) => if i < s.models.len() { s.chosen = s.models[i].clone() }
     }
     move cmds
+}
+
+fn clipboard_text() -> str needs { Clipboard } {
+    let buf = [0u8; 512]
+    let n = Clipboard.read(mut buf)
+    try { buf[0u64..n].to_str()? } catch { _ => "" }
+}
+
+fn begin_load(mut s: State) needs { Net } {
+    if s.loading { return }
+    forget(mut s)
+    if s.key == "" {
+        s.status = "Сначала вставь ключ"
+        return
+    }
+    if s.provider == 10u64 && !s.base.starts_with("https://") {
+        s.status = "Адрес должен начинаться с https://"
+        return
+    }
+    let url = models_url(s.provider, s.base)
+    let headers = auth_headers(s.provider, s.key)
+    if Net.start(url.as_bytes(), headers.as_bytes()) == 1 {
+        s.loading = true
+        s.status = "Загружаю..."
+    } else {
+        s.status = "Не удалось начать запрос"
+    }
+}
+
+fn finish_load(mut s: State) -> bool needs { Net } {
+    let result = Net.poll()
+    if result == 0u64 { return false }
+    s.loading = false
+    let code = result >> 32u64
+    let size = result & 0xFFFF_FFFFu64
+    let buf: Vec<u8> = [0u8 for _ in 0u64..size]
+    let n = Net.body(mut buf)
+    let body = try { buf[0u64..n].to_str()? } catch { _ => "" }
+    if code == 200u64 {
+        s.models = parse_models(body, s.provider == 2u64)
+        s.status = "Моделей: ${s.models.len()}"
+    } else {
+        let short: Vec<u8> = [buf[i] for i in 0u64..n if i < 300u64]
+        let detail = try { short.to_str()? } catch { _ => "" }
+        s.status = if code == 1u64 { "Нет связи: ${detail}" } else { "Ошибка ${code}: ${detail}" }
+    }
+    true
 }
 
 @export("blood_android_open")
 pub fn blood_android_open(snapshot: [u8]) -> u64 {
     let _ = snapshot
     let app = App {
-        state: State {}
+        state: State { models: [] }
         surface: ui.android.Surface.new<Msg>(256u64, .Dark)
     }
     std.hot.box_new<App>(move app)
@@ -88,27 +250,35 @@ pub fn blood_android_event(
     now_ns: u64,
     reduce_motion: bool,
     text: [u8],
-) -> u32 needs { Clipboard, ui.WindowHost } {
+) -> u32 needs { Clipboard, Net, ui.WindowHost } {
     let _ = text
     let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
     let result = std.hot.try_with_box_mut<App, u32>(handle) { mut app =>
         app.surface.inner.window.prefer(if reduce_motion { .Reduced } else { .Full })
         ui.android.route_with(mut app.surface.inner.window, mut app.state, ev, draw, on)
-        if app.state.want_paste {
-            app.state.want_paste = false
-            let buf = [0u8; 512]
-            let n = Clipboard.read(mut buf)
-            if n > 0u64 {
-                try { app.state.key = buf[0u64..n].to_str()? } catch { _ => {} }
-                app.surface.inner.window.invalidate()
+        if app.state.want_paste_key || app.state.want_paste_base {
+            let pasted = clipboard_text()
+            if pasted != "" {
+                if app.state.want_paste_key { app.state.key = move pasted } else { app.state.base = move pasted }
             }
+            app.state.want_paste_key = false
+            app.state.want_paste_base = false
+            app.surface.inner.window.invalidate()
+        }
+        if app.state.want_load {
+            app.state.want_load = false
+            begin_load(mut app.state)
+            app.surface.inner.window.invalidate()
         }
         if kind == ui.engine.EV_TICK {
-            if true {
-                ui.android.Surface.frame_with(mut app.surface, app.state, handle, draw)
+            if app.state.loading && finish_load(mut app.state) {
+                app.surface.inner.window.invalidate()
             }
+            ui.android.Surface.frame_with(mut app.surface, app.state, handle, draw)
         }
-        ui.android.Surface.requests(app.surface, 0u32, false)
+        let flags = ui.android.Surface.requests(app.surface, 0u32, false)
+        // keep ticking while an answer is on its way
+        if app.state.loading { flags | 1u32 } else { flags }
     }
     match result {
         .Some(flags) => flags
