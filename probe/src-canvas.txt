@@ -1,69 +1,77 @@
-=== ui.View.canvas
+=== ui.View.tris
  1 | namespace ui;
- 2 | /// A box `size` points large whose `paint` fills it with strokes, in the box's own coordinates,
- 3 | /// at the declaring frame's time (`ui.Time` / `Ctx.t_ns`). The painter runs during build before
- 4 | /// declaring the node, so an early exit leaves `v` untouched. Phase 3 (`paint_live`) resolves
- 5 | /// drift, accumulated clip, opacity (`shown.alpha`), and `Style.overlay` into `Shown.live` and
- 6 | /// `encode_gpu` translates them to `shown.presented[node]`, allocating nothing warm. A stroke
- 7 | /// whose style has a `Drift` sets `Rec.drifts` so subsequent `Paint` frames re-evaluate it with no `draw`.
- 8 | /// One canvas holds at most `ui.canvas.CTX_STROKES` (256) strokes and `ui.canvas.CTX_TRIS` (128)
- 9 | /// triangles; extras are not drawn, increment `Rec.dropped`, and are flagged by `ui.lint_layout`.
-10 | /// Split larger drawings across canvases or use `View.tris` for larger triangle meshes.
-11 | @inline
-12 | pub fn View.canvas<Msg>(
-13 |     mut v: ui.View<Msg>,
-14 |     key: str,
-15 |     size: ui.Size,
-16 |     paint: |mut ui.canvas.Ctx, ui.Time| -> (),
-17 | ) {
-18 |     let box = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, size.w, size.h), v.now_ns)
-19 |     paint(mut box, ui.Time.from_ns(v.now_ns))
-20 |     let (node, from) = ui.canvas_begin(mut v, key, size)
-21 |     ui.canvas_finish(mut v.decl, node, from, box)
-22 | }
-=== ui.View.on_drag
+ 2 | /// Appends a slice of local-space `TriInst`s attached to the enclosing open container (or last
+ 3 | /// declared node), inheriting its origin, clip slot, opacity, and overlay layer. Emits with that
+ 4 | /// owning container in stable node order (matching `View.paint_rect`); use `View.canvas` or a
+ 5 | /// child box when interleaving after earlier sibling nodes.
+ 6 | pub fn View.tris<Msg>(mut v: ui.View<Msg>, tris: [ui.engine.TriInst]) {
+ 7 |     if tris.len == 0u64 { return }
+ 8 |     let .Some(node) = ui.engine.enclosing_node(v) else { return }
+ 9 |     v.memo_edit(node.to_u64())
+10 |     for i in 0..tris.len {
+11 |         v.decl.tris.push(ui.engine.TriAt { node, tri: tris[i], clip: ui.Rect.zero() })
+12 |     }
+13 | }
+=== ui.DragEvent
  1 | namespace ui;
- 2 | /// Attaches a continuous pointer-drag handler to the current target node in `View.scope`
- 3 | /// (matching `View.on_click`: first inside an open container, right after a closed container, or
- 4 | /// right after a button, rect, text, or icon; no-op on empty scopes, `Scroll` containers, or
- 5 | /// text-field buttons).
- 6 | ///
- 7 | /// While pressed, `send` receives `Start`, `Move` (even outside the control), `End`, and `Cancel`
- 8 | /// events carrying logical coordinates and the control's presented rect at press time. Returning
- 9 | /// `.Some(msg)` dispatches `msg`; returning `.None` leaves app state untouched. Releasing a
-10 | /// dragged control suppresses its pointer click message (keyboard `Activate` still fires it).
-11 | /// If called more than once on the same node, the first handler wins (unlike `View.on_click`).
-12 | /// Pair drag-only nodes with `on_click` or `key` bindings for keyboard accessibility.
-13 | /// During scratch drag probes, container `body` closures outside this target's ancestor path
-14 | /// (or after the drag request is handled) are skipped; use explicit `open_*`/`end` when a probe
-15 | /// must execute a side effect inside a sibling body.
-16 | @inline
-17 | pub fn View.on_drag<Msg>(mut v: ui.View<Msg>, send: |ui.DragEvent| -> Option<Msg>) {
-18 |     if ui.engine.mark_draggable_last(mut v) {
-19 |         if ui.engine.take_drag_event(mut v) is .Some(ev) {
-20 |             if send(ev) is .Some(msg) { v.reply = .Some(move msg) }
-21 |         }
-22 |     }
-23 | }
-=== ui.canvas.Ctx.tri_solid
-1 | namespace ui.canvas;
-2 | /// Emits a flat-colored triangle sharing `ink` across all three vertices.
-3 | pub fn Ctx.tri_solid(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, p: ui.canvas.Pt, ink: ui.Color, flags: u32) {
-4 |     c.tri(a, b, p, ink, ink, ink, flags)
-5 | }
-=== ui.canvas.CTX_TRIS
-1 | namespace ui.canvas;
-2 | /// The most triangles one canvas box emits; extra triangles are counted in `Ctx.dropped` (and
-3 | /// preserved on `Rec.dropped`) like strokes past `CTX_STROKES`. For larger meshes use `View.tris`
-4 | /// or split across canvases.
-5 | pub const CTX_TRIS: u64 = 128u64
-=== ui.Drag
-error: not found: definition `ui.Drag` — branch main has no such definition; did you mean: ui.Prop, ui.run, ui.DragEvent, ui.DragKind, ui.engine.DragGrip (and 2 more)?
-=== ui.DragPhase
-error: not found: definition `ui.DragPhase` — branch main has no such definition
-=== ui.View.on_pinch
-error: not found: definition `ui.View.on_pinch` — branch main has no such definition
-=== ui.View.on_scroll
-error: not found: definition `ui.View.on_scroll` — branch main has no such definition; did you mean: ui.View.open_scroll, ui.View.scroll?
-=== ui.View.on_pointer
-error: not found: definition `ui.View.on_pointer` — branch main has no such definition; did you mean: ui.kit.TooltipState.on_pointer_down?
+ 2 | /// Snapshot of a pointer drag gesture passed to `View.on_drag`.
+ 3 | /// `rect` is the control's unclipped presented logical rect when the drag started.
+ 4 | @derive(Copy, Eq)
+ 5 | pub struct DragEvent {
+ 6 |     pub kind: ui.DragKind
+ 7 |     pub x: f32
+ 8 |     pub y: f32
+ 9 |     pub start_x: f32
+10 |     pub start_y: f32
+11 |     pub dx: f32
+12 |     pub dy: f32
+13 |     pub rect: ui.Rect
+14 | }
+=== ui.DragKind
+ 1 | namespace ui;
+ 2 | /// Lifecycle stage of a pointer drag gesture delivered to `View.on_drag`.
+ 3 | @derive(Copy, Eq, Show)
+ 4 | pub enum DragKind {
+ 5 |     /// Pointer pressed on the draggable control.
+ 6 |     Start
+ 7 |     /// Pointer moved while the drag is active (including outside the control).
+ 8 |     Move
+ 9 |     /// Pointer released while the drag was active.
+10 |     End
+11 |     /// Drag ended without a release (`Input.Cancel`, iOS blur/resize/scroll, or a new `Input.Down`).
+12 |     /// Authority revocation, unmount, `Activate`, and `resume_morph` release the drag silently.
+13 |     Cancel
+14 | }
+=== ui.engine.TriInst
+ 1 | namespace ui.engine;
+ 2 | /// One instanced Gouraud-shaded triangle as `mac/shaders.metal.inc` reads it: 64 bytes, 16-aligned,
+ 3 | /// no padding. Vertices are in points; per-vertex inks are linear-premultiplied sRGB.
+ 4 | @repr(C, nopad) @derive(abi.C, abi.Metal, Copy)
+ 5 | pub struct TriInst {
+ 6 |     pub a: simd<f32, 2>
+ 7 |     pub b: simd<f32, 2>
+ 8 |     pub c: simd<f32, 2>
+ 9 |     pub ink_a: simd<f16, 4>
+10 |     pub ink_b: simd<f16, 4>
+11 |     pub ink_c: simd<f16, 4>
+12 |     /// `[clip_ix, flags, 0, 0]`: clip index (`NO_CLIP` for none), `QUAD_OVERLAY` / `TRI_SHARP_*` / `TRI_BAND_MASK`.
+13 |     pub meta: simd<u32, 4>
+14 | }
+=== ui.canvas.Ctx.tri
+ 1 | namespace ui.canvas;
+ 2 | /// Emits a Gouraud-shaded triangle in canvas coordinates, respecting `c.clip`, `c.alpha`, and `c.overlay`.
+ 3 | /// Past `CTX_TRIS` (128) unculled triangles in one canvas, draws nothing and increments `Rec.dropped`.
+ 4 | pub fn Ctx.tri(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, p: ui.canvas.Pt, ink_a: ui.Color, ink_b: ui.Color, ink_c: ui.Color, flags: u32) {
+ 5 |     let alpha_mul: f32 = ui.clamp01(c.alpha)
+ 6 |     if alpha_mul <= 0.0 { return }
+ 7 |     let eff_flags: u32 = flags | (if c.overlay { ui.engine.QUAD_OVERLAY } else { 0u32 })
+ 8 |     let inst = ui.engine.tri_inst(a.x, a.y, b.x, b.y, p.x, p.y, ink_a, ink_b, ink_c, alpha_mul, ui.engine.NO_CLIP, eff_flags)
+ 9 |     if !ui.canvas.tri_in_clip(inst, 0.0, 0.0, c.clip) { return }
+10 |     if c.tri_n >= ui.canvas.CTX_TRIS {
+11 |         c.dropped = c.dropped + 1u64
+12 |         return
+13 |     }
+14 |     c.tris[c.tri_n] = inst
+15 |     c.tri_clips[c.tri_n] = c.clip
+16 |     c.tri_n = c.tri_n + 1u64
+17 | }
